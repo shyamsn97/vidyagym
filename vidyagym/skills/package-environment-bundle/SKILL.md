@@ -1,30 +1,22 @@
 ---
 name: vidyagym-package-environment-bundle
-description: Package a qualified game adapter and task as a clean VidyaGym Environment Bundle. Use only after qualification passes and before local installation or publication.
+description: Finish a VidyaGym environment package so another person or agent can install it from INSTALLATION.md. Use after qualification passes, as the last step of a build.
 ---
 
-# Package an Environment Bundle
+# Package the environment
 
-Include:
+The package directory is the deliverable. Finish it in this order:
 
-- resolved Game and Task Recipes;
-- adapter and game-side bridge source written for the integration;
-- action/observation contracts;
-- reward and evaluator definitions;
-- qualification tests and immutable report references;
-- checkpoint creation recipes and expected fingerprints;
-- exact game, loader, adapter, protocol, and skill provenance;
-- `EVIDENCE.md`, README, install/remove instructions, and licenses.
+1. Fill `vidyagym.yaml`: `display_name`, task descriptions, `requires` (host tools with minimum
+   versions), `game_dir` candidates for each OS you know, `notes` for real limitations, and
+   `troubleshooting` entries for problems you actually hit (symptom to fix).
+2. Record a trace and run offline tests:
+   `vidyagym record <id>/<task> --out evidence/traces/random.jsonl` then `pytest`.
+3. Qualify: `vidyagym qualify <id>/<task> --output evidence/qualification.json`.
+4. Generate docs: `vidyagym docs .` (writes README.md, INSTALLATION.md, AGENTS.md).
+5. Check: `vidyagym package check .` must print `OK`. It rejects game files, secrets, personal
+   absolute paths, stale docs, and missing or failing qualification.
 
-Exclude:
-
-- retail executables, ROMs, assets, caches, worlds, saves, or savestates;
-- decompiled source or leaked symbols/source;
-- secrets, local credentials, and personal absolute paths;
-- generated qualification claims not backed by runner output.
-
-Run the content/decompiler/secret scan and clean-room installation test. The receiving user supplies their
-own game; installation verifies supported hashes and creates local derived files and checkpoints.
-
-Publishing is always a separate human-approved operation. Local packing and installation do not imply
-permission to upload the bundle, trajectories, pixels, or model weights.
+Do not edit the generated docs; change the manifest or code and rerun `vidyagym docs`. Build
+outputs, run directories, and downloaded dependencies stay out (they are gitignored and ignored by
+the check). Publishing anywhere is a separate decision for the user.

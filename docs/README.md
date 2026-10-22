@@ -176,8 +176,9 @@ the architecture without making the hardest commercial title the critical path.
 
 - [SYSTEM_DESIGN.md](SYSTEM_DESIGN.md) — control plane, runtime interfaces, protocol, bundle format, and
   step semantics.
-- [ENVIRONMENT_PRIMITIVES.md](ENVIRONMENT_PRIMITIVES.md) — minimal generated adapter, task, and plugin
-  contracts that compose into one Gymnasium environment.
+- [ENVIRONMENT_PRIMITIVES.md](ENVIRONMENT_PRIMITIVES.md) — the implemented contract: adapter, task, and
+  plugin interfaces, the bridge, launchers, the generated package, and the build sandbox.
+- [BRIDGE_PROTOCOL.md](BRIDGE_PROTOCOL.md) — the wire protocol every game-side bridge speaks.
 - [LIBRARY_DESIGN.md](LIBRARY_DESIGN.md) — Python API, CLI, schemas, plugins, recipes, and terminology.
 - [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) — concrete MVP work plan, milestones, and acceptance
   criteria.
@@ -186,6 +187,8 @@ the architecture without making the hardest commercial title the critical path.
 - [CASE_STUDIES.md](CASE_STUDIES.md) — Skate 3, MW2, Minecraft, and Elden Ring feasibility analyses.
 - [REWARD_AND_VALIDATION.md](REWARD_AND_VALIDATION.md) — task contracts, rewards, oracles, tests, and
   reward-hacking defenses.
+- [TASK_VALIDATION.md](TASK_VALIDATION.md) — how other work proves generated tasks valid and solvable,
+  and the proposed task-validity checks for `vidyagym qualify`.
 - [SAFETY_LEGAL_AND_DISTRIBUTION.md](SAFETY_LEGAL_AND_DISTRIBUTION.md) — offline boundary, anti-cheat,
   provenance, ownership, and packaging.
 - [ROADMAP.md](ROADMAP.md) — phased implementation and evaluation plan.

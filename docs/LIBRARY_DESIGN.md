@@ -183,9 +183,9 @@ The core package must remain importable on a machine that has none of those game
 - Typer for the CLI.
 - Gymnasium and PettingZoo façades; neither protocol leaks into game-side bridges.
 - Python entry points for adapter and agent-backend plugins.
-- AnyIO for process supervision, cancellation, and IPC orchestration.
-- JSON first for control messages; MessagePack only after measurement shows a need.
-- Shared memory for high-rate pixel frames and large tensors.
+- Plain `subprocess` and blocking sockets for process supervision and IPC; no async runtime.
+- JSON lines for control messages and raw bytes for frames
+  ([bridge protocol](BRIDGE_PROTOCOL.md)); shared memory only after measurement shows a need.
 - Arrow/Parquet for trajectories and offline datasets.
 - `uv` for workspace and environment management.
 - pytest plus protocol conformance suites.
@@ -195,34 +195,31 @@ recoverable, then add a local process pool, and only then integrate existing clu
 
 ## 6. Core Python contracts
 
-The exact method signatures should be proven against the dummy adapter, but the ownership boundaries are:
+The implemented contracts (`vidyagym/runtime/contracts.py`) are synchronous and deliberately small:
 
 ```python
-class BackendDriver(Protocol):
-    capabilities: CapabilitySet
-    async def launch(self, config: LaunchConfig) -> Session: ...
-    async def close(self) -> None: ...
+class GameAdapter(Protocol):
+    observation_space: gym.Space
+    action_space: gym.Space
+    def reset(self, *, seed: int | None, options: dict | None) -> ResetResult: ...
+    def step(self, action: Any) -> Transition: ...
+    def close(self) -> None: ...
 
-class Clock(Protocol):
-    async def barrier(self) -> TickToken: ...
-    async def advance(self, action: Action, ticks: int) -> TickToken: ...
+class Task(Protocol):
+    id: str
+    max_steps: int | None
+    def reset_options(self, seed: int | None) -> dict: ...
+    def begin(self, initial: ResetResult) -> None: ...
+    def evaluate(self, transition: Transition) -> TaskResult: ...
 
-class Sensor(Protocol):
-    space: gym.Space
-    async def capture(self, tick: TickToken) -> ObservationPart: ...
-
-class Actuator(Protocol):
-    space: gym.Space
-    async def stage(self, action: Action) -> None: ...
-
-class ResetStrategy(Protocol):
-    async def reset(self, seed: int | None, task: TaskSpec) -> ResetResult: ...
-
-class EventSource(Protocol):
-    async def events_since(self, tick: TickToken) -> list[GameEvent]: ...
+class AdapterPlugin(Protocol):
+    descriptor: AdapterDescriptor
+    def create_adapter(self, config: AdapterConfig) -> GameAdapter: ...
+    def create_task(self, task_id: str) -> Task: ...
 ```
 
-An adapter composes these parts. A task owns reward and success semantics. This prevents a generic game
+For games with a bridge, `BridgeAdapter` is the `GameAdapter`, and `SimplePlugin.from_manifest` builds
+the plugin from `vidyagym.yaml`. A task owns reward and success semantics. This prevents a generic game
 bridge from silently baking in one benchmark's reward.
 
 The runtime step contract is strict:

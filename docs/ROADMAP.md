@@ -24,8 +24,8 @@ The proposed sequence is:
 ### Deliverables
 
 - `vidyagym-protocol` schemas and conformance tests;
-- `BackendDriver`, `Clock`, `Actuator`, `Sensor`, `EventSource`, `CheckpointStore`, and `TaskEvaluator`
-  interfaces;
+- `GameAdapter`, `Task`, and `AdapterPlugin` interfaces plus the bridge protocol (done; see
+  [ENVIRONMENT_PRIMITIVES.md](ENVIRONMENT_PRIMITIVES.md));
 - Gymnasium and PettingZoo wrappers;
 - Environment Bundle manifest and content digest;
 - reward DSL and isolated evaluator;
@@ -50,9 +50,8 @@ The test suite must detect those bugs before touching a real game.
 
 Audit and prototype against NVIDIA
 [NitroGen's universal simulator](https://github.com/MineDojo/NitroGen) before implementing new Windows
-capture, gamepad, and clock-control code. Wrap its mechanical `step`/pause surface behind VidyaGym's
-`BackendDriver`, `Clock`, `Sensor`, and `Actuator`; retain separate VidyaGym plugins for reset, semantic
-state, tasks, rewards, and qualification.
+capture, gamepad, and clock-control code. Wrap its mechanical `step`/pause surface behind a VidyaGym
+bridge (or a `GameAdapter`); keep reset, semantic state, tasks, rewards, and qualification in VidyaGym.
 
 ### Exit criteria
 

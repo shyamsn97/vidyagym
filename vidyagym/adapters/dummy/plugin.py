@@ -3,31 +3,23 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
 import gymnasium as gym
 import numpy as np
 
-from vidyagym.runtime import AdapterBuild
+from vidyagym.runtime import SimplePlugin
 from vidyagym.schemas import (
-    ActionReceipt,
     AdapterConfig,
     AdapterDescriptor,
     CapabilitySet,
     ClockMode,
-    Evaluation,
     GameEvent,
-    Health,
-    ResetReceipt,
-    StateView,
-    TaskSpec,
-    TickReceipt,
-    TickToken,
-    TransitionView,
-    VerificationResult,
-    Visibility,
+    PixelSync,
+    ResetResult,
+    TaskResult,
+    Transition,
 )
 
 
@@ -39,259 +31,168 @@ class DummyFault(StrEnum):
     DUPLICATE_EVENT = "duplicate_event"
     WRONG_TICKS = "wrong_ticks"
     CRASH = "crash"
+    BLANK_FRAMES = "blank_frames"
+    STALE_FRAMES = "stale_frames"
 
 
-@dataclass
-class DummyState:
-    fault: DummyFault
-    epoch: int = -1
-    tick: int = 0
-    counter: int = 0
-    previous_counter: int = 0
-    action_seq: int = -1
-    pending_action: int = 0
-    previous_action: int = 0
-    next_event_seq: int = 0
-    events: list[GameEvent] = field(default_factory=list)
-    closed: bool = False
-
-    @property
-    def fingerprint(self) -> str:
-        value = f"{self.epoch}:{self.tick}:{self.counter}".encode()
-        return hashlib.sha256(value).hexdigest()
+CAPABILITIES = CapabilitySet(
+    clock=ClockMode.EXACT_TICK,
+    exact_action_ticks=True,
+    reset="construct",
+    events_lossless=True,
+    pixels=PixelSync.SYNCED,
+    deterministic=True,
+    headless=True,
+    faster_than_realtime=1000.0,
+)
 
 
-class DummyActuator:
-    space = gym.spaces.Discrete(3)
+class DummyAdapter:
+    """A counter game: action 1 increments, 2 decrements, 0 does nothing."""
 
-    def __init__(self, state: DummyState):
-        self.state = state
-
-    async def stage(self, action: Any) -> ActionReceipt:
-        self.state.action_seq += 1
-        self.state.pending_action = int(action)
-        return ActionReceipt(action_seq=self.state.action_seq)
-
-
-class DummyClock:
-    def __init__(self, state: DummyState):
-        self.state = state
-
-    async def barrier(self) -> TickToken:
-        return TickToken(epoch=self.state.epoch, tick=self.state.tick)
-
-    async def advance(self, ticks: int) -> TickReceipt:
-        if self.state.fault == DummyFault.CRASH:
-            raise RuntimeError("injected dummy crash")
-        start = self.state.tick
-        self.state.previous_counter = self.state.counter
-        action = self.state.pending_action
-        if self.state.fault == DummyFault.OFF_BY_ONE_ACTION:
-            action, self.state.previous_action = (
-                self.state.previous_action,
-                action,
-            )
-        delta = {0: 0, 1: 1, 2: -1}[action] * ticks
-        self.state.counter = int(np.clip(self.state.counter + delta, -10, 10))
-        advanced = ticks + 1 if self.state.fault == DummyFault.WRONG_TICKS else ticks
-        self.state.tick += advanced
-        if self.state.counter != self.state.previous_counter:
-            event = GameEvent(
-                seq=self.state.next_event_seq,
-                epoch=self.state.epoch,
-                tick=self.state.tick,
-                kind="CounterChanged",
-                payload={
-                    "old": self.state.previous_counter,
-                    "new": self.state.counter,
-                },
-            )
-            self.state.events.append(event)
-            self.state.next_event_seq += 1
-            if self.state.fault == DummyFault.DUPLICATE_EVENT:
-                self.state.events.append(event)
-        return TickReceipt(
-            epoch=self.state.epoch,
-            start_tick=start,
-            end_tick=self.state.tick,
-            action_seq=self.state.action_seq,
-        )
-
-
-class CounterSensor:
-    space = gym.spaces.Box(low=-10, high=10, shape=(1,), dtype=np.int32)
-    visibility = Visibility.STRUCTURED_VISIBLE
-
-    def __init__(self, state: DummyState):
-        self.state = state
-
-    async def capture(self, receipt: TickReceipt | ResetReceipt) -> np.ndarray:
-        value = self.state.counter
-        if self.state.fault == DummyFault.STALE_OBSERVATION and isinstance(
-            receipt, TickReceipt
-        ):
-            value = self.state.previous_counter
-        return np.asarray([value], dtype=np.int32)
-
-
-class RgbSensor:
-    space = gym.spaces.Box(low=0, high=255, shape=(8, 8, 3), dtype=np.uint8)
-    visibility = Visibility.HUMAN
-
-    def __init__(self, state: DummyState):
-        self.state = state
-
-    async def capture(self, receipt: TickReceipt | ResetReceipt) -> np.ndarray:
-        value = self.state.counter
-        if self.state.fault == DummyFault.STALE_OBSERVATION and isinstance(
-            receipt, TickReceipt
-        ):
-            value = self.state.previous_counter
-        color = np.uint8((value + 10) * 12)
-        return np.full(self.space.shape, color, dtype=np.uint8)
-
-
-class DummyEvents:
-    def __init__(self, state: DummyState):
-        self.state = state
-
-    async def drain(self, after_seq: int, through_tick: int) -> list[GameEvent]:
-        return [
-            event
-            for event in self.state.events
-            if event.seq > after_seq and event.tick <= through_tick
-        ]
-
-
-class DummyReset:
-    def __init__(self, state: DummyState):
-        self.state = state
-
-    async def reset(self, seed: int | None, task: TaskSpec) -> ResetReceipt:
-        del seed, task
-        self.state.epoch += 1
-        self.state.tick = 0
-        self.state.previous_counter = self.state.counter
-        if self.state.fault != DummyFault.RESET_LEAK:
-            self.state.counter = 0
-        self.state.action_seq = -1
-        self.state.pending_action = 0
-        self.state.previous_action = 0
-        self.state.next_event_seq = 0
-        self.state.events.clear()
-        return ResetReceipt(
-            token=TickToken(epoch=self.state.epoch, tick=0),
-            fingerprint=self.state.fingerprint,
-            diagnostics={"counter": self.state.counter},
-        )
-
-    async def verify(self, expected_fingerprint: str) -> VerificationResult:
-        matches = self.state.fingerprint == expected_fingerprint
-        return VerificationResult(
-            passed=matches,
-            differences={} if matches else {"fingerprint": self.state.fingerprint},
-        )
-
-
-class DummySession:
-    def __init__(self, state: DummyState):
-        self.state = state
-        self.clock = DummyClock(state)
-        self.actuator = DummyActuator(state)
-        self.sensors = {
-            "counter": CounterSensor(state),
-            "rgb": RgbSensor(state),
+    observation_space = gym.spaces.Dict(
+        {
+            "pixels": gym.spaces.Box(0, 255, shape=(8, 8, 3), dtype=np.uint8),
+            "state": gym.spaces.Dict(
+                {"counter": gym.spaces.Box(-10, 10, shape=(1,), dtype=np.int32)}
+            ),
         }
-        self.events = DummyEvents(state)
-        self.reset_strategy = DummyReset(state)
-
-    async def health(self) -> Health:
-        return Health(healthy=not self.state.closed)
-
-    async def close(self) -> None:
-        self.state.closed = True
-
-
-class DummyDriver:
-    capabilities = CapabilitySet(
-        clock_mode=ClockMode.EXACT_TICK_BARRIER,
-        exact_action_ticks=True,
-        reset_mode="native_snapshot",
-        event_lossless=True,
-        headless=True,
-        faster_than_realtime=1000.0,
     )
+    action_space = gym.spaces.Discrete(3)
+    noop_action = 0
+    capabilities = CAPABILITIES
 
-    def __init__(self, fault: DummyFault):
-        self.fault = fault
-        self.session: DummySession | None = None
+    def __init__(self, config: AdapterConfig):
+        self.fault = DummyFault(config.options.get("fault", DummyFault.NONE))
+        self.ticks_per_step = config.ticks_per_step
+        self.epoch = -1
+        self.tick = 0
+        self.counter = 0
+        self.action_seq = -1
+        self.previous_action = 0
+        self.next_event_seq = 0
+        self.closed = False
 
-    async def launch(self, config: AdapterConfig) -> DummySession:
-        del config
-        if self.session is None:
-            self.session = DummySession(DummyState(fault=self.fault))
-        return self.session
+    def reset(
+        self, seed: int | None = None, options: dict | None = None
+    ) -> ResetResult:
+        del seed
+        if self.closed:
+            raise RuntimeError("adapter is closed")
+        self.epoch += 1
+        self.tick = 0
+        if self.fault != DummyFault.RESET_LEAK:
+            self.counter = int((options or {}).get("counter", 0))
+        self.action_seq = -1
+        self.previous_action = 0
+        self.next_event_seq = 0
+        return ResetResult(
+            observation=self._observation(self.counter),
+            info={"counter": self.counter},
+            epoch=self.epoch,
+            tick=0,
+            fingerprint=hashlib.sha256(f"{self.counter}".encode()).hexdigest(),
+        )
 
-    async def close(self) -> None:
-        if self.session is not None:
-            await self.session.close()
+    def step(self, action: Any) -> Transition:
+        if self.fault == DummyFault.CRASH:
+            raise RuntimeError("injected dummy crash")
+        action = int(action)
+        if self.fault == DummyFault.OFF_BY_ONE_ACTION:
+            action, self.previous_action = self.previous_action, action
+        self.action_seq += 1
+        start = self.tick
+        old = self.counter
+        delta = {0: 0, 1: 1, 2: -1}[action] * self.ticks_per_step
+        self.counter = int(np.clip(self.counter + delta, -10, 10))
+        ticks = self.ticks_per_step + (self.fault == DummyFault.WRONG_TICKS)
+        self.tick += ticks
+        events: list[GameEvent] = []
+        if self.counter != old:
+            event = GameEvent(
+                seq=self.next_event_seq,
+                epoch=self.epoch,
+                tick=self.tick,
+                kind="CounterChanged",
+                payload={"old": old, "new": self.counter},
+            )
+            self.next_event_seq += 1
+            events.append(event)
+            if self.fault == DummyFault.DUPLICATE_EVENT:
+                events.append(event)
+        shown = old if self.fault == DummyFault.STALE_OBSERVATION else self.counter
+        drawn = old if self.fault == DummyFault.STALE_FRAMES else None
+        return Transition(
+            observation=self._observation(shown, drawn),
+            events=tuple(events),
+            epoch=self.epoch,
+            tick_start=start,
+            tick_end=self.tick,
+            action_seq=self.action_seq,
+        )
+
+    def close(self) -> None:
+        self.closed = True
+
+    def _observation(self, counter: int, drawn: int | None = None) -> dict[str, Any]:
+        drawn = counter if drawn is None else drawn
+        color = np.uint8(
+            0 if self.fault == DummyFault.BLANK_FRAMES else (drawn + 10) * 12
+        )
+        return {
+            "pixels": np.full((8, 8, 3), color, dtype=np.uint8),
+            "state": {"counter": np.asarray([counter], dtype=np.int32)},
+        }
 
 
-class CounterEvaluator:
-    def __init__(self):
-        self.target = 3
+class CounterTask:
+    id = "counter"
+    max_steps = 10
 
-    def begin(self, task: TaskSpec, initial: StateView) -> None:
-        self.target = int(task.parameters["target"])
-        if int(initial.observation["counter"][0]) != 0:
-            raise RuntimeError("counter task requires a zero-valued reset")
+    def __init__(self, target: int = 3):
+        self.target = target
 
-    def evaluate(self, transition: TransitionView) -> Evaluation:
-        counter = int(transition.observation["counter"][0])
-        changed = [
-            event for event in transition.events if event.kind == "CounterChanged"
-        ]
+    def reset_options(self, seed: int | None = None) -> dict[str, Any]:
+        return {"counter": 0}
+
+    def begin(self, initial: ResetResult) -> None:
+        if int(initial.observation["state"]["counter"][0]) != 0:
+            raise RuntimeError("counter task requires a reset to 0")
+
+    def describe(self, state: Any) -> str:
+        counter = int(state["counter"][0])
+        return (
+            f"The counter is {counter}; reach {self.target}. "
+            "Action 1 adds one, 2 subtracts one, 0 waits."
+        )
+
+    def evaluate(self, transition: Transition) -> TaskResult:
+        counter = int(transition.observation["state"]["counter"][0])
+        changed = [e for e in transition.events if e.kind == "CounterChanged"]
         if changed and changed[-1].payload["new"] != counter:
             raise RuntimeError("CounterChanged event disagrees with the observation")
-        progress = 0.1 * sum(
-            event.payload["new"] - event.payload["old"] for event in changed
-        )
+        progress = 0.1 * sum(e.payload["new"] - e.payload["old"] for e in changed)
         success = counter >= self.target
-        return Evaluation(
-            reward_terms={
-                "progress": progress,
-                "success": 1.0 if success else 0.0,
-            },
+        return TaskResult(
+            reward_terms={"progress": progress, "success": 1.0 if success else 0.0},
             terminated=success,
             reason="task_success" if success else None,
             metrics={"counter": float(counter)},
+            progress=float(np.clip(counter / self.target, 0.0, 1.0)),
+            success=success,
         )
 
 
-class DummyPlugin:
-    descriptor = AdapterDescriptor(
-        id="dummy",
-        version="1.0.0",
-        display_name="VidyaGym deterministic counter",
-        tasks=("counter",),
-        observation_profiles=("pixels-and-semantic",),
-        action_profiles=("discrete",),
-        capabilities=DummyDriver.capabilities,
-    )
-
-    def create(self, config: AdapterConfig) -> AdapterBuild:
-        fault = DummyFault(config.options.get("fault", DummyFault.NONE))
-        sensors = {
-            "counter": CounterSensor(DummyState(fault=fault)),
-            "rgb": RgbSensor(DummyState(fault=fault)),
-        }
-        observation_space = gym.spaces.Dict(
-            {name: sensor.space for name, sensor in sensors.items()}
-        )
-        return AdapterBuild(
-            driver=DummyDriver(fault),
-            evaluator=CounterEvaluator(),
-            task=TaskSpec(id="counter", max_steps=10, parameters={"target": 3}),
-            observation_space=observation_space,
-            action_space=DummyActuator.space,
+class DummyPlugin(SimplePlugin):
+    def __init__(self):
+        super().__init__(
+            AdapterDescriptor(
+                id="dummy",
+                version="2.0.0",
+                display_name="VidyaGym deterministic counter",
+                tasks={"counter": "Reach a counter value of 3."},
+                capabilities=CAPABILITIES,
+            ),
+            adapter=DummyAdapter,
+            tasks={"counter": CounterTask},
         )

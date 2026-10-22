@@ -35,7 +35,7 @@ pause and advance frame-by-frame without modifying game code.
 
 The released runtime uses Windows process/window discovery, DX capture, virtual gamepad output, and a
 speed/clock-control dependency. It can attach to a user-owned game by executable name and is a strong
-Tier-0 `Clock + Sensor + Actuator` implementation precedent.
+Tier-0 precedent for a pixels-and-input bridge with clock control.
 
 Its scope must not be overstated:
 

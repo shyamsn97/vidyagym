@@ -1,0 +1,170 @@
+{
+  "$defs": {
+    "InstallStep": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "Built artifact, relative to the package root.",
+          "title": "From",
+          "type": "string"
+        },
+        "to": {
+          "description": "Destination directory, relative to the game directory.",
+          "title": "To",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "title": "InstallStep",
+      "type": "object"
+    },
+    "Platform": {
+      "enum": [
+        "any",
+        "windows",
+        "macos",
+        "linux"
+      ],
+      "title": "Platform",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Every field is read by a specific VidyaGym command.",
+  "properties": {
+    "id": {
+      "description": "Adapter id used by make('<id>/<task>').",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "title": "Id",
+      "type": "string"
+    },
+    "display_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Shown in generated docs.",
+      "title": "Display Name"
+    },
+    "platform": {
+      "$ref": "#/$defs/Platform",
+      "description": "What the game binary is; decides native, CrossOver, or Proton launch."
+    },
+    "requires": {
+      "description": "Host tools checked by install/doctor, e.g. 'java>=21'.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Requires",
+      "type": "array"
+    },
+    "game_dir": {
+      "description": "Candidate game install directories; '~' and $VARS are expanded.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Game Dir",
+      "type": "array"
+    },
+    "build": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Command that builds the bridge, run in the package root.",
+      "title": "Build"
+    },
+    "install": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InstallStep"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Copy a built artifact into the game directory."
+    },
+    "launch": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Command that starts the game with the bridge. Supports {game_dir} and {port}.",
+      "title": "Launch"
+    },
+    "port": {
+      "description": "TCP port the bridge listens on.",
+      "maximum": 65535,
+      "minimum": 1,
+      "title": "Port",
+      "type": "integer"
+    },
+    "ready_timeout_s": {
+      "default": 180,
+      "description": "How long to wait for the bridge after launch.",
+      "exclusiveMinimum": 0,
+      "title": "Ready Timeout S",
+      "type": "number"
+    },
+    "tasks": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Task id to one-line description.",
+      "minProperties": 1,
+      "title": "Tasks",
+      "type": "object"
+    },
+    "notes": {
+      "description": "Known limitations shown in generated docs.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+    },
+    "troubleshooting": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Extra symptom -> fix entries rendered into INSTALLATION.md.",
+      "title": "Troubleshooting",
+      "type": "object"
+    }
+  },
+  "required": [
+    "id",
+    "platform",
+    "port",
+    "tasks"
+  ],
+  "title": "vidyagym.yaml",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

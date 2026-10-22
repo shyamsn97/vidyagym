@@ -1,0 +1,216 @@
+"""Agent-neutral sandbox (workspace briefing, image tags, docker args) and platform detection."""
+
+from __future__ import annotations
+
+import struct
+from pathlib import Path
+
+import pytest
+
+from vidyagym.host import HostServer, HostService, auto_approve
+from vidyagym.launch import HostClient, LaunchError
+from vidyagym.launch.detect import classify_file, detect_game, host_info
+from vidyagym.sandbox.run import (
+    BEGIN,
+    END,
+    HOME_VOLUME,
+    IMAGE,
+    derived_dockerfile,
+    docker_command,
+    image_tag,
+    prepare_workspace,
+    run_sandbox,
+)
+from vidyagym.sandbox import SandboxError
+
+
+def test_prepare_workspace_writes_briefing_and_skills(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("# My notes\n\nKeep this.\n")
+    prepare_workspace(tmp_path)
+    text = (tmp_path / "AGENTS.md").read_text()
+    assert text.startswith("# My notes\n\nKeep this.\n")
+    assert text.count(BEGIN) == 1 and text.count(END) == 1
+    assert "vidyagym platform --json" in text
+    assert ".agents/skills/build-learning-environment/SKILL.md" in text
+    assert (tmp_path / ".agents/skills/build-game-bridge/SKILL.md").is_file()
+    assert (tmp_path / ".claude/skills/build-game-bridge/SKILL.md").is_file()
+    assert (tmp_path / "CLAUDE.md").read_text() == "@AGENTS.md\n"
+
+    (tmp_path / "AGENTS.md").write_text(text + "\nTrailing user note.\n")
+    (tmp_path / "CLAUDE.md").write_text("my own claude file\n")
+    prepare_workspace(tmp_path)
+    again = (tmp_path / "AGENTS.md").read_text()
+    assert again.count(BEGIN) == 1
+    assert "Keep this." in again and "Trailing user note." in again
+    assert (tmp_path / "CLAUDE.md").read_text() == "my own claude file\n"
+
+
+def test_image_tag_is_stable_per_install_list():
+    assert image_tag([]) == IMAGE
+    codex = image_tag(["npm i -g @openai/codex"])
+    assert codex.startswith(IMAGE + "-")
+    assert codex == image_tag(["npm i -g @openai/codex"])
+    assert codex != image_tag(["npm i -g @openai/codex", "pip install x"])
+    dockerfile = derived_dockerfile(["npm i -g @openai/codex"])
+    assert dockerfile.startswith(f"FROM {IMAGE}\nUSER root\n")
+    assert "RUN npm i -g @openai/codex" in dockerfile
+    assert dockerfile.rstrip().endswith("USER builder")
+
+
+def test_docker_command_is_agent_neutral(tmp_path):
+    args = docker_command(
+        docker_path="docker",
+        workspace=tmp_path,
+        source=tmp_path / "src",
+        image="vidyagym/builder:x-1234",
+        host_port=9999,
+        token="tok",
+        host_os="macos",
+        command=["bash", "-lc", "codex exec hi"],
+        env=["OPENAI_API_KEY"],
+    )
+    joined = " ".join(args)
+    assert f"{HOME_VOLUME}:/home/builder" in joined
+    assert f"{tmp_path}:/workspace" in joined
+    assert "VIDYAGYM_HOST_URL=http://host.docker.internal:9999" in joined
+    assert "VIDYAGYM_HOST_OS=macos" in joined
+    assert args[args.index("OPENAI_API_KEY") - 1] == "-e"
+    assert args[-4:] == ["vidyagym/builder:x-1234", "bash", "-lc", "codex exec hi"]
+    assert "claude" not in joined.lower()
+    assert "-t" not in args
+
+
+def test_prompt_approval_is_rejected_for_interactive_sessions(tmp_path):
+    with pytest.raises(SandboxError, match="--approve prompt"):
+        run_sandbox(tmp_path, approve="prompt")
+
+
+def test_headless_run_reports_unfinished_packages(tmp_path, monkeypatch):
+    from vidyagym.package.scaffold import scaffold
+    from vidyagym.sandbox import run
+
+    scaffold("demo", tmp_path / "vidyagym-demo")
+    monkeypatch.setattr(run, "ensure_image", lambda *a, **k: IMAGE)
+    monkeypatch.setattr(run, "docker", lambda: "docker")
+    monkeypatch.setattr(run, "stage_source", lambda: tmp_path)
+    monkeypatch.setattr(
+        run, "docker_command", lambda **k: ["sh", "-c", "echo agent done"]
+    )
+    lines: list[str] = []
+    code = run_sandbox(tmp_path, command="ignored", echo=lines.append)
+    assert code == 1
+    status = next(line for line in lines if "package check" in line)
+    assert "vidyagym-demo: NOT OK (" in status and "qualification" in status
+    log = next((tmp_path / ".vidyagym" / "runs").glob("*.log")).read_text()
+    assert "agent done" in log and status in log
+
+
+def _macho(filetype: int) -> bytes:
+    return struct.pack("<IiiI", 0xFEEDFACF, 0, 0, filetype) + b"\0" * 64
+
+
+def _fat(inner: bytes) -> bytes:
+    offset = 4096
+    header = struct.pack(">II", 0xCAFEBABE, 1) + struct.pack(
+        ">iiIII", 0, 0, offset, len(inner), 12
+    )
+    return header + b"\0" * (offset - len(header)) + inner
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "kind"),
+    [
+        ("Game.exe", b"MZ" + b"\0" * 64, "windows-exe"),
+        ("helper.dll", b"MZ" + b"\0" * 64, None),
+        ("game", b"\x7fELF" + b"\0" * 64, "linux-exe"),
+        ("libfoo.so.1", b"\x7fELF" + b"\0" * 64, None),
+        ("Game", _macho(2), "macos-exe"),
+        ("libgame", _macho(6), None),
+        ("Universal", _fat(_macho(2)), "macos-exe"),
+        ("UniversalLib", _fat(_macho(6)), None),
+        ("Main.class", b"\xca\xfe\xba\xbe\x00\x00\x00\x41" + b"\0" * 32, None),
+        ("game.jar", b"PK\x03\x04", "jar"),
+        ("readme.txt", b"hello", None),
+    ],
+)
+def test_classify_file_by_magic_bytes(tmp_path, name, data, kind):
+    path = tmp_path / name
+    path.write_bytes(data)
+    assert classify_file(path) == kind
+
+
+def test_detect_game_picks_the_game_over_a_launcher(tmp_path):
+    (tmp_path / "Launcher" / "Launcher.app" / "Contents" / "MacOS").mkdir(parents=True)
+    (
+        tmp_path / "Launcher" / "Launcher.app" / "Contents" / "MacOS" / "Launcher"
+    ).write_bytes(_macho(2) + b"\0" * 50_000)
+    (tmp_path / "Game").mkdir()
+    (tmp_path / "Game" / "Game.exe").write_bytes(b"MZ" + b"\0" * 20_000)
+    (tmp_path / "Game" / "Game_Data").mkdir()
+    (tmp_path / "Game" / "Game_Data" / "globalgamemanagers").write_bytes(b"x")
+    result = detect_game(tmp_path)
+    assert result["platform"] == "windows"
+    assert {c["platform"] for c in result["candidates"]} == {"windows", "macos"}
+    assert "unity" in result["engine_hints"]
+
+
+def test_detect_game_java_and_empty(tmp_path):
+    (tmp_path / "versions").mkdir()
+    (tmp_path / "versions" / "client.jar").write_bytes(b"PK\x03\x04" + b"\0" * 1000)
+    assert detect_game(tmp_path)["platform"] == "any"
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert detect_game(empty)["platform"] is None
+    with pytest.raises(FileNotFoundError):
+        detect_game(tmp_path / "missing")
+
+
+def test_host_info_shape():
+    info = host_info()
+    assert info["os"] in {"macos", "linux", "windows"}
+    assert info["arch"]
+    assert set(info["launchers"]) == {"native", "crossover", "proton"}
+
+
+def test_host_service_platform_and_detect_endpoints(tmp_path):
+    game = tmp_path / "game"
+    game.mkdir()
+    (game / "Game.exe").write_bytes(b"MZ" + b"\0" * 100)
+    package = tmp_path / "ws" / "vidyagym-detectme"
+    package.mkdir(parents=True)
+    (package / "vidyagym.yaml").write_text(
+        f"id: detectme\nplatform: any\nport: 1\ntasks: {{a: b}}\ngame_dir: [{game}]\n"
+    )
+    server = HostServer(
+        HostService(tmp_path / "ws", approve=auto_approve, log=lambda m: None)
+    ).start()
+    try:
+        client = HostClient(server.url, server.token)
+        assert client.call("GET", "/platform")["os"] == host_info()["os"]
+        detected = client.call("GET", "/detect/detectme")
+        assert detected["platform"] == "windows"
+        with pytest.raises(LaunchError, match="escapes"):
+            client.call("GET", "/detect/detectme?path=../..")
+        with pytest.raises(LaunchError, match="404"):
+            client.call("GET", "/detect/unknown")
+    finally:
+        server.stop()
+
+
+def test_platform_cli(tmp_path):
+    from typer.testing import CliRunner
+
+    from vidyagym.cli import app
+
+    (tmp_path / "Game.exe").write_bytes(b"MZ" + b"\0" * 100)
+    result = CliRunner().invoke(app, ["platform", "--path", str(tmp_path), "--json"])
+    assert result.exit_code == 0
+    assert '"platform": "windows"' in result.stdout
+    host = CliRunner().invoke(app, ["platform"])
+    assert host.exit_code == 0 and "Host:" in host.stdout
+
+
+def test_dockerfile_installs_nothing_under_home():
+    dockerfile = (Path(__file__).parents[1] / "vidyagym/sandbox/Dockerfile").read_text()
+    assert "/home/builder/.local" not in dockerfile
+    assert "claude.ai/install.sh" not in dockerfile

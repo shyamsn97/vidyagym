@@ -1,30 +1,14 @@
-"""Runtime contracts and the shared Gymnasium façade."""
+"""Runtime contracts and the shared Gymnasium environment."""
 
-from .contracts import (
-    Actuator,
-    AdapterBuild,
-    AdapterPlugin,
-    BackendDriver,
-    Clock,
-    EventSource,
-    ResetStrategy,
-    Sensor,
-    Session,
-    TaskEvaluator,
-)
-from .env import ContractViolation, VidyaEnv
+from .contracts import AdapterPlugin, GameAdapter, SimplePlugin, Task
+from .env import ContractViolation, VidyaEnv, require_observations
 
 __all__ = [
-    "Actuator",
-    "AdapterBuild",
     "AdapterPlugin",
-    "BackendDriver",
-    "Clock",
     "ContractViolation",
-    "EventSource",
-    "ResetStrategy",
-    "Sensor",
-    "Session",
-    "TaskEvaluator",
+    "GameAdapter",
+    "SimplePlugin",
+    "Task",
     "VidyaEnv",
+    "require_observations",
 ]

@@ -1,13 +1,14 @@
-"""Versioned public models shared by adapter plugins, bundles, and qualification."""
+"""Versioned public models shared by adapters, bridges, and qualification."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
-CORE_PROTOCOL_VERSION = "1"
+CORE_PROTOCOL_VERSION = "2"
 
 
 class StrictModel(BaseModel):
@@ -15,130 +16,90 @@ class StrictModel(BaseModel):
 
 
 class ClockMode(StrEnum):
-    EXACT_TICK_BARRIER = "exact_tick_barrier"
+    EXACT_TICK = "exact_tick"
     PAUSE_POLL = "pause_poll"
     REALTIME = "realtime"
 
 
-class Visibility(StrEnum):
-    HUMAN = "human"
-    STRUCTURED_VISIBLE = "structured_visible"
-    PRIVILEGED = "privileged"
-    DEBUG = "debug"
+class PixelSync(StrEnum):
+    SYNCED = "synced"
+    WINDOW = "window"
+    NONE = "none"
 
 
-class EvidenceLevel(StrEnum):
-    E0 = "E0"
-    E1 = "E1"
-    E2 = "E2"
-    E3 = "E3"
-    E4 = "E4"
-    E5 = "E5"
+class CapabilitySet(StrictModel):
+    """What an adapter or bridge claims; qualification gates checks on these claims."""
 
-
-class TickToken(StrictModel):
-    epoch: int = Field(ge=0)
-    tick: int = Field(ge=0)
-
-
-class TickReceipt(StrictModel):
-    epoch: int = Field(ge=0)
-    start_tick: int = Field(ge=0)
-    end_tick: int = Field(ge=0)
-    action_seq: int = Field(ge=0)
-
-    @model_validator(mode="after")
-    def ticks_advance(self) -> "TickReceipt":
-        if self.end_tick <= self.start_tick:
-            raise ValueError("end_tick must be greater than start_tick")
-        return self
-
-
-class ActionReceipt(StrictModel):
-    action_seq: int = Field(ge=0)
+    clock: ClockMode = ClockMode.REALTIME
+    exact_action_ticks: bool = False
+    reset: str = "unknown"
+    events_lossless: bool = False
+    pixels: PixelSync = PixelSync.NONE
+    deterministic: bool = False
+    snapshot: bool = False
+    headless: bool = False
+    faster_than_realtime: float | None = Field(default=None, gt=0)
 
 
 class GameEvent(StrictModel):
     seq: int = Field(ge=0)
-    epoch: int = Field(ge=0)
-    tick: int = Field(ge=0)
+    epoch: int | None = Field(default=None, ge=0)
+    tick: int | None = Field(default=None, ge=0)
     kind: str = Field(min_length=1)
     actor: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
-class ResetReceipt(StrictModel):
-    token: TickToken
-    fingerprint: str
-    diagnostics: dict[str, Any] = Field(default_factory=dict)
-
-
-class VerificationResult(StrictModel):
-    passed: bool
-    differences: dict[str, Any] = Field(default_factory=dict)
-
-
-class Health(StrictModel):
-    healthy: bool
-    detail: str | None = None
-
-
-class CapabilitySet(StrictModel):
-    clock_mode: ClockMode
-    exact_action_ticks: bool = False
-    reset_mode: str
-    event_lossless: bool = False
-    headless: bool = False
-    faster_than_realtime: float | None = Field(default=None, gt=0)
-
-
 class AdapterDescriptor(StrictModel):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
-    version: str
+    version: str = "0.0.0"
     protocol_version: str = CORE_PROTOCOL_VERSION
     display_name: str
-    tasks: tuple[str, ...]
-    observation_profiles: tuple[str, ...]
-    action_profiles: tuple[str, ...]
-    capabilities: CapabilitySet
+    tasks: dict[str, str] = Field(min_length=1)
+    capabilities: CapabilitySet = Field(default_factory=CapabilitySet)
 
 
 class AdapterConfig(StrictModel):
     game: str
     task: str
-    observation_profile: str | None = None
-    action_profile: str | None = None
+    ticks_per_step: int = Field(default=1, gt=0)
     render_mode: str | None = None
     options: dict[str, Any] = Field(default_factory=dict)
 
 
-class TaskSpec(StrictModel):
-    id: str
-    max_steps: int | None = Field(default=None, gt=0)
-    parameters: dict[str, Any] = Field(default_factory=dict)
+@dataclass(frozen=True)
+class ResetResult:
+    """The initial state produced by `GameAdapter.reset()`."""
 
-
-class StateView(StrictModel):
-    token: TickToken
     observation: Any
+    info: dict[str, Any] = field(default_factory=dict)
+    epoch: int | None = None
+    tick: int | None = None
     fingerprint: str | None = None
 
-    model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
 
+@dataclass(frozen=True)
+class Transition:
+    """One completed action. Unknown evidence is `None`, never invented."""
 
-class TransitionView(StrictModel):
-    receipt: TickReceipt
     observation: Any
-    events: tuple[GameEvent, ...]
+    events: tuple[GameEvent, ...] = ()
+    epoch: int | None = None
+    tick_start: int | None = None
+    tick_end: int | None = None
+    action_seq: int | None = None
+    info: dict[str, Any] = field(default_factory=dict)
 
-    model_config = ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
 
-
-class Evaluation(StrictModel):
-    reward_terms: dict[str, float] = Field(default_factory=dict)
+@dataclass(frozen=True)
+class TaskResult:
+    reward_terms: dict[str, float] = field(default_factory=dict)
     terminated: bool = False
     reason: str | None = None
-    metrics: dict[str, float] = Field(default_factory=dict)
+    metrics: dict[str, float] = field(default_factory=dict)
+    # Fraction of the way to success in [0, 1], separate from the reward; 1.0 iff success.
+    progress: float | None = None
+    success: bool = False
 
     @property
     def reward(self) -> float:
@@ -160,6 +121,9 @@ class QualificationCheck(StrictModel):
 
 class QualificationReport(StrictModel):
     adapter_id: str
+    task: str | None = None
+    vidyagym_version: str | None = None
+    capabilities: CapabilitySet | None = None
     checks: tuple[QualificationCheck, ...]
 
     @property

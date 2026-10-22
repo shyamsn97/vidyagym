@@ -1,37 +1,56 @@
 ---
 name: vidyagym-construct-and-verify-reset
-description: Construct and qualify episode reset for a VidyaGym task. Use when implementing checkpoints, fixture worlds, snapshots, savestates, scenario reset, save reload, or process restart and when testing leaked state.
+description: Implement and verify the bridge's reset so every episode starts from the task's start state. Use when building reset for a VidyaGym task (constructing worlds/levels, teleporting, clearing inventory, restoring snapshots).
 ---
 
 # Construct and verify reset
 
-Use the strongest available route:
+`reset` must leave nothing from the previous episode. Use the strongest route the game offers:
 
-1. game-native state constructor;
-2. engine snapshot;
-3. emulator savestate;
-4. scenario/console reset;
-5. dedicated lab save;
-6. process restart plus menu automation.
+1. construct the state through game APIs (load or generate the level, place the player, set
+   health, inventory, time, and weather, clear entities and velocity);
+2. engine or emulator snapshots;
+3. reload a lab save the bridge creates itself on first run;
+4. restart the process (slow; last resort).
 
-Reset is a transaction:
+Build the start state from code at runtime. Never ship game saves or worlds in the package.
+The whole task spec (layout, spawn, goal, start position) arrives in reset `options` from
+`Task.reset_options(seed, start)`; `tasks.py` is its only source, and the bridge builds it
+without task constants of its own (`vidyagym-design-task-and-reward`).
 
-1. quarantine input;
-2. restore or construct the task state;
-3. apply seed and allowed randomization;
-4. clear actions and event ledger;
-5. run declared settling ticks;
-6. sample a state fingerprint;
-7. verify it independently;
-8. begin a new episode epoch.
+`start` asks for an episode that begins partway through the task. The task turns it into concrete
+options (a spawn point along the course, items already collected) and the bridge must build a
+state that looks like it was reached by playing: same world, the player placed and oriented as a
+player would be there, no leftover velocity or damage. Qualification starts episodes at several
+points and relies on them being faithful.
 
-Fingerprint more than policy observations: player pose/velocity/resources, task flags, relevant entities,
-AI targets/phase, physics contacts, timers/cooldowns, RNG when available, menus, queued events, and input
-latches.
+## Snapshot and restore
 
-Test reset after ordinary play, success, death, pause, timeout, and bridge failure. Repeat a fixed first
-action after reset to expose hidden differences. Report success rate and latency; if exact reset is
-impossible, define and test a distributional contract.
+Implement the protocol's `snapshot` and `restore` commands and claim `snapshot: true` whenever the
+world is static during an episode (courses, arenas, puzzles) or all task-relevant state fits in a
+few fields. Qualification then searches for a way through each stretch of the task; random play
+cannot cross anything that needs a run-up or timing, so without snapshots precise tasks fail
+`stretches_witnessed`.
 
-Never distribute a retail-derived save or memory snapshot. Bundle the construction recipe and expected
-hash; keep bytes local.
+For a static world a snapshot is small: the player's position, velocity, rotation, on-ground and
+fall state, plus any bridge-side episode counters (last platform, sent events). Keep snapshots in
+memory keyed by id; `restore` puts all of it back and replies like `reset`. Verify it: snapshot,
+step a few times, restore, and the state and fingerprint must match the snapshot.
+
+Skip snapshots only when the state is genuinely large or opaque (an open world with running
+simulation), and record why in `.vidyagym/NOTES.md`.
+
+As part of reset: release held inputs, clear the event queue, let the world settle, then compute
+the `fingerprint` as a hash of task-relevant state (the built layout, player position rounded
+sensibly, velocity, health, key world blocks or entities). Equal start states must give equal
+fingerprints, and different layouts different ones. Echo the options as applied in
+`info.built`.
+
+## Verify
+
+- `vidyagym bridge check <id>` resets twice and requires the same fingerprint with a new epoch.
+- `vidyagym qualify` (`spec_drives_world`) resets with the specs for two seeds: the fingerprints
+  must differ and `info.built` must match what was sent.
+- Reset after success, after failure, and mid-episode; the first observation must match each time.
+- `vidyagym qualify` always runs the fingerprint check. It runs determinism checks only if
+  `hello` claims `deterministic: true`, so claim it only if repeated runs really match.

@@ -144,6 +144,10 @@ Independence is more valuable than adding a second copy of the same generated pr
 
 ## 7. Required reward tests
 
+[TASK_VALIDATION.md](TASK_VALIDATION.md) supersedes the scripted success and failure baselines below:
+solvability is shown by search or random play crossing each stretch of the task, not by a per-task
+solver.
+
 ### Sanity baselines
 
 - no-op policy;

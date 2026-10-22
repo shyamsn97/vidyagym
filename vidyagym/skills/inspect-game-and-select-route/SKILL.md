@@ -1,50 +1,50 @@
 ---
 name: vidyagym-inspect-game-and-select-route
-description: Inspect an owned game installation and select the safest integration route that can satisfy a VidyaGym task. Use at the beginning of every new game integration, before writing adapter or mod code.
+description: Inspect an owned game installation and choose the least invasive integration route that can carry the VidyaGym bridge protocol. Use at the start of a new game integration, before writing bridge code.
 ---
 
 # Inspect a game and select a route
 
-## Inventory first
+## Inventory (read only)
 
-Read only. Record:
+Find out, with evidence:
 
-- platform, store/title ID, game version, executable and critical hashes;
-- engine/runtime, architecture, renderer, input backend;
-- installed loaders and mod directories;
-- anti-cheat, launcher, online-only, and ownership constraints;
-- saves/config/logs and an isolated lab-profile strategy;
-- existing pause/tick, scripting, reflection, replay, emulator, or source surfaces.
+- the game binary's platform (this is the manifest `platform`), version, and install location;
+- engine/runtime (Unity, Unreal, Godot, JVM, .NET/XNA, Source, native, emulator, ...);
+- existing mod loaders, scripting, console, replay, or debug surfaces, and which versions are
+  current and maintained for this game version;
+- how the game is normally launched, and whether a development launch exists;
+- anti-cheat, online-only, or DRM constraints.
 
-Use VidyaGym's vendored scanner as a starting point, not as proof. Research current official docs and
-maintained community projects, recording commit/tag, license, supported game version, and required files.
+Start with `vidyagym platform --json` (host OS, architecture, launchers) and
+`vidyagym platform --game <id> --json` (platform of the game's executables, read from file headers,
+plus engine hints such as Unity, Unreal, or Godot). Use `--subpath` to scan one folder of the
+install. Do not infer the platform from folder names.
+
+In the sandbox, look at the host install through `vidyagym host game-dirs <id>` and
+`vidyagym host ls <id> <path>`; scaffold first so the package is declared. Use web research for
+current loader versions and APIs. VidyaGym ships engine notes and field reports:
+`vidyagym skills path --vendor` (start with `skills/mod-any-game/references/engines/`). Treat
+them as leads, not proof.
 
 ## Rank routes
 
 Prefer, in order:
 
-1. official game API, editor, scripting, or source integration;
-2. maintained community mod loader;
-3. emulator frame/memory API;
-4. source port, recompilation, or clean reimplementation anchored to the original;
-5. native offline hook;
-6. pixels plus physical input.
+1. official API, scripting, or source access;
+2. a maintained community mod loader;
+3. an emulator's scripting/memory API;
+4. a native offline hook;
+5. pixels plus synthetic input (last resort; declare `realtime`).
 
-Score semantic access, action fidelity, clock control, reset quality, determinism, throughput, maintenance
-risk, safety, and effort. Choose the least invasive route that meets the intended task—not the route with
-the highest theoretical capability.
+Choose the least invasive route that can implement the protocol: a TCP server in the game
+process, a per-step action hook, a framebuffer readback for `pixels`, and a way to construct the
+start state for `reset`.
 
 ## Output
 
-Write an inventory and route proposal with:
+Write to `.vidyagym/NOTES.md`: the chosen route and exact versions, how the bridge will advance
+time (exact ticks, pause and poll, or realtime), how reset will work, how pixels are captured, the
+launch command, and known risks. Then continue; this is not a stopping point.
 
-- chosen route and concrete APIs;
-- capability target per subsystem;
-- first vertical-slice experiment;
-- reset strategy;
-- fallback and upgrade paths;
-- known safety or distribution constraints;
-- assumptions that still need experiments.
-
-Stop if there is no verified offline route. Never treat absence of a local anti-cheat file as proof that
-instrumentation is safe.
+Stop with `unsupported` only if there is no offline route the user is allowed to modify.

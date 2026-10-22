@@ -6,72 +6,63 @@ from typing import Any
 
 from vidyagym.registry import get_plugin
 from vidyagym.runtime import VidyaEnv
+from vidyagym.runtime.env import ObsMode
 from vidyagym.schemas import AdapterConfig
+
+
+def split_env_id(game: str, task: str | None = None) -> tuple[str, str | None]:
+    if "/" not in game:
+        return game, task
+    adapter_id, shorthand = game.split("/", 1)
+    if task is not None and task != shorthand:
+        raise ValueError(
+            "task was provided both in game and as task= with different values"
+        )
+    return adapter_id, shorthand
 
 
 def make(
     game: str,
     *,
     task: str | None = None,
-    observation_profile: str | None = None,
-    action_profile: str | None = None,
+    obs_mode: ObsMode = "both",
     render_mode: str | None = None,
     ticks_per_step: int = 1,
+    task_kwargs: dict[str, Any] | None = None,
     **options: Any,
 ) -> VidyaEnv:
-    """Create a qualified adapter through the shared Gymnasium façade.
+    """Create an environment: `make("minecraft/parkour")` or `make("minecraft", task="parkour")`.
 
-    `game` may be an adapter id (`"minecraft"`) or an adapter/task shorthand
-    (`"minecraft/tree-to-crafting-table-v1"`).
+    `task_kwargs` are task parameters (for example `{"gaps": (2, 4)}`), passed to the task
+    class. Extra keyword arguments are passed to the adapter as `config.options`.
     """
 
-    if "/" in game:
-        adapter_id, shorthand_task = game.split("/", 1)
-        if task is not None and task != shorthand_task:
-            raise ValueError(
-                "task was provided both in game and as task= with different values"
-            )
-        task = shorthand_task
-    else:
-        adapter_id = game
-
+    adapter_id, task = split_env_id(game, task)
     plugin = get_plugin(adapter_id)
     descriptor = plugin.descriptor
     if task is None:
         if len(descriptor.tasks) != 1:
             raise ValueError(
-                f"adapter {adapter_id!r} provides tasks {descriptor.tasks}; pass task="
+                f"adapter {adapter_id!r} provides tasks {sorted(descriptor.tasks)}; pass task="
             )
-        task = descriptor.tasks[0]
+        task = next(iter(descriptor.tasks))
     if task not in descriptor.tasks:
         raise ValueError(
             f"adapter {adapter_id!r} does not provide task {task!r}; "
-            f"available: {descriptor.tasks}"
-        )
-    if (
-        observation_profile is not None
-        and observation_profile not in descriptor.observation_profiles
-    ):
-        raise ValueError(
-            f"unknown observation profile {observation_profile!r}; "
-            f"available: {descriptor.observation_profiles}"
-        )
-    if action_profile is not None and action_profile not in descriptor.action_profiles:
-        raise ValueError(
-            f"unknown action profile {action_profile!r}; "
-            f"available: {descriptor.action_profiles}"
+            f"available: {sorted(descriptor.tasks)}"
         )
 
     config = AdapterConfig(
         game=adapter_id,
         task=task,
-        observation_profile=observation_profile,
-        action_profile=action_profile,
+        ticks_per_step=ticks_per_step,
         render_mode=render_mode,
         options=options,
     )
     return VidyaEnv(
-        plugin.create(config),
+        plugin.create_adapter(config),
+        plugin.create_task(task, **(task_kwargs or {})),
         config,
-        ticks_per_step=ticks_per_step,
+        obs_mode=obs_mode,
+        capabilities=descriptor.capabilities,
     )

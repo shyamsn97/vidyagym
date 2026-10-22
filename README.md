@@ -2,43 +2,59 @@
 
 Agent-built, qualified Gymnasium environments for games you own.
 
-VidyaGym gives Claude Code first-party skills for creating game-side mods/bridges, separately installable
-adapter plugins, task recipes, and evidence-backed Environment Bundles. Training and evaluation use a
-deterministic runtime and never require an LLM.
-
-The project is in early development. The first executable SDK slice includes:
-
-- backend-neutral asynchronous adapter contracts;
-- Python entry-point adapter discovery;
-- a shared Gymnasium façade through `vidyagym.make()`;
-- a deterministic dummy adapter with seeded synchronization, reset, event, and crash faults;
-- executable qualification;
-- project-scoped Claude Code skill installation;
-- curated universal-modder tools and references vendored under the MIT license.
+You describe the environment you want; a coding agent of your choice (Claude Code, Codex, pi, ...),
+following VidyaGym's skills, writes the game-side bridge, the Python package, and the task, qualifies
+it against the real game, and leaves a registered environment that `vidyagym.make()` returns.
+Training and evaluation never need an LLM.
 
 ```bash
-uv sync --extra dev
-uv run vidyagym doctor
-uv run vidyagym adapters list
-uv run vidyagym qualify dummy/counter
-uv run vidyagym skills install --project .
+vidyagym sandbox shell --workspace ~/vidyagym-envs
+builder$ claude          # preinstalled; or add others with --install "npm i -g @openai/codex"
+> I have Minecraft Java on my Mac. Make a Minecraft parkour learning environment.
 ```
+
+The agent runs in a Docker sandbox that sees only the workspace; VidyaGym writes the briefing to the
+workspace `AGENTS.md` and the skills to `.agents/skills/`, so any agent finds them. Logins persist in
+a Docker volume. Games run on your machine through a small host service that launches only packages
+declared in that workspace. For a headless run, pass the agent's non-interactive command with `-c`
+and forward its API key with `--env`; when it exits, the sandbox reports whether each package
+passes `vidyagym package check`. You can also skip the sandbox: `vidyagym skills install`, then
+run any agent in the workspace directly.
+
+The result is a package directory with a generated `INSTALLATION.md` that any person or agent can
+follow:
 
 ```python
 import vidyagym
 
-env = vidyagym.make("dummy/counter")
-observation, info = env.reset(seed=7)
-observation, reward, terminated, truncated, info = env.step(1)
-env.close()
+env = vidyagym.make("minecraft/parkour")             # launches the game if needed
+obs, info = env.reset(seed=0)                        # {"pixels": HxWx3 uint8, "state": {...}}
+obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+env.close()                                          # stops the game
 ```
 
-The target Builder experience is a request such as:
+## What is in the library
 
-> I installed Minecraft on my Mac. Make a cool learning environment.
+- Three interfaces (`GameAdapter`, `Task`, `AdapterPlugin`) and `VidyaEnv`, which validates every
+  transition (epochs, action sequence, ticks, events) and returns the Gymnasium five-tuple.
+- One [bridge protocol](docs/BRIDGE_PROTOCOL.md) for every game mod, with a generic `BridgeAdapter`,
+  a reference fake bridge, and `vidyagym bridge check`.
+- Launchers chosen from the game's platform and your OS: native, CrossOver (Windows games on macOS),
+  or Proton via umu-launcher (Windows games on Linux).
+- The generated package layout, manifest schema (`vidyagym schema`), `vidyagym new`, `install` /
+  `uninstall` with receipts and stable error codes, generated docs, and `vidyagym package check`.
+- Executable qualification (`vidyagym qualify`), including task validity: it shows a task's reward is
+  dense and honest and the task is solvable, using search and random play instead of a solver
+  ([docs/TASK_VALIDATION.md](docs/TASK_VALIDATION.md)).
+- A deterministic dummy adapter with seeded faults.
+- `vidyagym platform`: host OS and launchers, and a game's platform detected from executable headers.
+- First-party agent skills as plain markdown, and curated universal-modder references (MIT).
 
-Claude follows VidyaGym's skills, generates a Minecraft mod/bridge and adapter plugin outside the core
-package, qualifies it against the real game, and leaves an environment usable through
-`vidyagym.make("minecraft", task="...")` after Claude exits.
+```bash
+uv sync --extra dev
+uv run vidyagym doctor                 # host OS, launchers, Docker
+uv run vidyagym qualify dummy/counter
+uv run pytest
+```
 
-See [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
+See [docs/ENVIRONMENT_PRIMITIVES.md](docs/ENVIRONMENT_PRIMITIVES.md) for how the pieces fit.

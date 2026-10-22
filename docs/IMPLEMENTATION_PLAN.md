@@ -186,62 +186,39 @@ version therefore matches the CLI and SDK version that they describe.
 
 ## 5. Canonical runtime contracts
 
-The implementation must settle the conflicting synchronous and asynchronous sketches in the design docs.
-The public low-level adapter protocols are asynchronous because process launch, IPC, game stepping, reset,
-and capture are inherently cancellable I/O operations. The Gymnasium façade provides synchronous
-`reset()` and `step()` through a dedicated runtime thread or portal.
-
-The canonical ownership boundaries are:
+Settled: the contracts are synchronous and there are three of them (core protocol version 2). Game I/O
+happens in the bridge; the Python side is a blocking socket client, so an async runtime bought nothing.
 
 ```python
+class GameAdapter(Protocol):
+    observation_space: gym.Space
+    action_space: gym.Space
+    def reset(self, *, seed: int | None, options: dict | None) -> ResetResult: ...
+    def step(self, action: Any) -> Transition: ...
+    def close(self) -> None: ...
+
+class Task(Protocol):
+    id: str
+    max_steps: int | None
+    def reset_options(self, seed: int | None) -> dict: ...
+    def begin(self, initial: ResetResult) -> None: ...
+    def evaluate(self, transition: Transition) -> TaskResult: ...
+
 class AdapterPlugin(Protocol):
     descriptor: AdapterDescriptor
-    def detect(self, install: InstallInventory) -> DetectionResult: ...
-    def create(self, bundle: ResolvedBundle) -> BackendDriver: ...
-    def qualification(self) -> list[QualificationFactory]: ...
-
-class BackendDriver(Protocol):
-    capabilities: CapabilitySet
-    async def launch(self, config: LaunchConfig) -> Session: ...
-    async def health(self) -> Health: ...
-    async def close(self) -> None: ...
-
-class Clock(Protocol):
-    mode: ClockMode
-    async def barrier(self) -> TickToken: ...
-    async def advance(self, ticks: int) -> TickReceipt: ...
-
-class Actuator(Protocol):
-    space: gym.Space
-    async def stage(self, action: Action) -> ActionReceipt: ...
-
-class Sensor(Protocol):
-    space: gym.Space
-    visibility: Visibility
-    async def capture(self, receipt: TickReceipt) -> ObservationPart: ...
-
-class EventSource(Protocol):
-    async def drain(self, after_seq: int, through_tick: int) -> list[GameEvent]: ...
-
-class ResetStrategy(Protocol):
-    async def reset(self, seed: int | None, task: TaskSpec) -> ResetReceipt: ...
-    async def verify(self, expected: StateFingerprint) -> VerificationResult: ...
-
-class TaskEvaluator(Protocol):
-    def begin(self, task: TaskSpec, initial: StateView) -> None: ...
-    def evaluate(self, transition: TransitionView) -> Evaluation: ...
+    def create_adapter(self, config: AdapterConfig) -> GameAdapter: ...
+    def create_task(self, task_id: str) -> Task: ...
 ```
 
-The runtime owns the transaction:
+`VidyaEnv` owns the transaction:
 
-1. validate and stage an action;
-2. advance the declared number of ticks;
-3. receive a tick receipt;
-4. capture every sensor against that receipt;
-5. drain exactly the events in the transition interval;
-6. evaluate reward and task termination;
-7. append the transition to the trace;
-8. return the Gymnasium five-tuple.
+1. send the action to the adapter;
+2. check the transition: epoch, contiguous `action_seq`, tick interval (exact when claimed), and
+   ordered, in-interval events;
+3. evaluate reward and termination with the task;
+4. turn adapter exceptions into `truncated` with `truncation_reason="adapter_error"` and contract
+   violations into `ContractViolation`;
+5. return the Gymnasium five-tuple.
 
 An adapter must not implement its own alternative `gym.Env` semantics. It supplies components; VidyaGym
 supplies the façade.

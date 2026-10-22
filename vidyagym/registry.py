@@ -21,10 +21,14 @@ class IncompatibleAdapter(RuntimeError):
 
 def _coerce_plugin(value: Any) -> AdapterPlugin:
     plugin = value() if isinstance(value, type) else value
-    if not hasattr(plugin, "descriptor") or not callable(
-        getattr(plugin, "create", None)
+    if (
+        not hasattr(plugin, "descriptor")
+        or not callable(getattr(plugin, "create_adapter", None))
+        or not callable(getattr(plugin, "create_task", None))
     ):
-        raise TypeError("adapter entry point must provide descriptor and create()")
+        raise TypeError(
+            "adapter entry point must provide descriptor, create_adapter(), and create_task()"
+        )
     if plugin.descriptor.protocol_version != CORE_PROTOCOL_VERSION:
         raise IncompatibleAdapter(
             f"adapter {plugin.descriptor.id!r} uses protocol "

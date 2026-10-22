@@ -1,121 +1,164 @@
-"""The strict Gymnasium façade shared by every adapter plugin."""
+"""The Gymnasium environment shared by every adapter plugin."""
 
 from __future__ import annotations
 
-from typing import Any, Callable, TypeVar
+import string
+from copy import deepcopy
+from typing import Any, Literal
 
 import gymnasium as gym
 import numpy as np
-from anyio.from_thread import start_blocking_portal
 
-from vidyagym.runtime.contracts import AdapterBuild, Session
-from vidyagym.schemas import (
-    AdapterConfig,
-    GameEvent,
-    ResetReceipt,
-    StateView,
-    TickReceipt,
-    TransitionView,
-)
+from vidyagym.runtime.contracts import GameAdapter, Task
+from vidyagym.schemas import AdapterConfig, CapabilitySet, GameEvent, Transition
 
-T = TypeVar("T")
+ObsMode = Literal["both", "pixels", "text", "state"]
+TEXT_SPACE = gym.spaces.Text(max_length=4096, min_length=1, charset=string.printable)
 
 
 class ContractViolation(RuntimeError):
-    """An adapter violated an invariant required by its declared capabilities."""
+    """An adapter violated an invariant required by the contract or its claims."""
+
+
+def require_frames(space: gym.Space) -> None:
+    """Every environment observes RGB frames: a Dict space with an HxWx3 uint8 `pixels` Box."""
+
+    pixels = space.spaces.get("pixels") if isinstance(space, gym.spaces.Dict) else None
+    if not (
+        isinstance(pixels, gym.spaces.Box)
+        and pixels.dtype == np.uint8
+        and len(pixels.shape) == 3
+        and pixels.shape[2] == 3
+    ):
+        raise ContractViolation(
+            "observation_space must be a Dict with a 'pixels' Box of shape (H, W, 3) and "
+            f"dtype uint8 (frames from the game), got {space}"
+        )
+
+
+def require_observations(space: gym.Space, task: Any) -> None:
+    """Every environment observes frames (from the game) and text (from `task.describe`)."""
+
+    require_frames(space)
+    if "text" in space.spaces:
+        raise ContractViolation(
+            "the adapter must not provide 'text'; the task builds it with describe(state)"
+        )
+    if not callable(getattr(task, "describe", None)):
+        raise ContractViolation(
+            f"task {getattr(task, 'id', task)!r} needs describe(state) -> str, the text "
+            "observation"
+        )
 
 
 class VidyaEnv(gym.Env):
-    """Synchronous Gymnasium view over asynchronous game integration components."""
+    """Composes one `GameAdapter` and one `Task` into a validated Gymnasium environment."""
 
     metadata = {"render_modes": ["rgb_array"]}
 
     def __init__(
-        self, build: AdapterBuild, config: AdapterConfig, ticks_per_step: int = 1
+        self,
+        adapter: GameAdapter,
+        task: Task,
+        config: AdapterConfig,
+        *,
+        obs_mode: ObsMode = "both",
+        capabilities: CapabilitySet | None = None,
     ):
-        if ticks_per_step <= 0:
-            raise ValueError("ticks_per_step must be positive")
-        self._build = build
-        self._config = config
-        self._ticks_per_step = ticks_per_step
-        self.observation_space = build.observation_space
-        self.action_space = build.action_space
+        require_observations(adapter.observation_space, task)
+        self.adapter = adapter
+        self.task = task
+        self.config = config
+        self.obs_mode = obs_mode
+        self._declared_capabilities = capabilities or CapabilitySet()
+        self.action_space = adapter.action_space
+        self.observation_space = self._select_space(
+            gym.spaces.Dict({**adapter.observation_space.spaces, "text": TEXT_SPACE})
+        )
         self.render_mode = config.render_mode
 
-        self._portal_context = start_blocking_portal(backend="asyncio")
-        self._portal = self._portal_context.__enter__()
-        self._session: Session | None = None
+        self._last_raw: Any = None
         self._last_observation: Any = None
         self._epoch: int | None = None
         self._tick: int | None = None
+        self._action_seq: int | None = None
         self._event_seq = -1
         self._steps = 0
         self._done = True
         self._closed = False
 
-    def _call(self, func: Callable[..., T], *args: Any) -> T:
-        return self._portal.call(func, *args)
+    @property
+    def capabilities(self) -> CapabilitySet:
+        """Live claims reported by the adapter (e.g. a bridge `hello`), else declared ones."""
 
-    def _ensure_session(self) -> Session:
-        if self._session is None:
-            self._session = self._call(self._build.driver.launch, self._config)
-            if self._session.actuator.space != self.action_space:
-                raise ContractViolation(
-                    "plugin action_space does not match the launched actuator"
-                )
-            sensor_space = gym.spaces.Dict(
-                {name: sensor.space for name, sensor in self._session.sensors.items()}
-            )
-            if sensor_space != self.observation_space:
-                raise ContractViolation(
-                    "plugin observation_space does not match the launched sensors"
-                )
-        return self._session
+        live = getattr(self.adapter, "capabilities", None)
+        return live if isinstance(live, CapabilitySet) else self._declared_capabilities
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         super().reset(seed=seed)
         if self._closed:
             raise RuntimeError("reset() called after close()")
-        session = self._ensure_session()
-        try:
-            health = self._call(session.health)
-            if not health.healthy:
-                raise RuntimeError(health.detail or "adapter session is unhealthy")
-            receipt = self._call(session.reset_strategy.reset, seed, self._build.task)
-            verification = self._call(
-                session.reset_strategy.verify, receipt.fingerprint
-            )
-            if not verification.passed:
-                raise ContractViolation(
-                    f"reset verification failed: {verification.differences}"
-                )
-            observation = self._capture(session, receipt)
-            self._check_observation(observation)
-            self._build.evaluator.begin(
-                self._build.task,
-                StateView(
-                    token=receipt.token,
-                    observation=observation,
-                    fingerprint=receipt.fingerprint,
-                ),
-            )
-        except Exception:
-            self._done = True
-            raise
-
-        self._last_observation = observation
-        self._epoch = receipt.token.epoch
-        self._tick = receipt.token.tick
-        self._event_seq = -1
-        self._steps = 0
-        self._done = False
-        return observation, {
-            "tick": self._tick,
-            "reset": receipt.diagnostics,
+        self._done = True
+        task_options = self.task.reset_options(seed)
+        result = self.adapter.reset(seed=seed, options={**task_options, **(options or {})})
+        self._check_raw_observation(result.observation, "reset")
+        self.task.begin(result)
+        self._begin(result, steps=0)
+        return self._last_observation, {
+            "tick": result.tick,
+            "epoch": result.epoch,
+            "fingerprint": result.fingerprint,
+            "reset": dict(result.info),
         }
 
+    @property
+    def noop_action(self) -> Any:
+        """The plugin's do-nothing action, or None if it declares none."""
+
+        return getattr(self.adapter, "noop_action", None)
+
+    @property
+    def can_snapshot(self) -> bool:
+        return self.capabilities.snapshot and callable(
+            getattr(self.adapter, "snapshot", None)
+        )
+
+    def snapshot(self) -> dict[str, Any]:
+        """Save the game and task state mid-episode; `restore()` returns to it."""
+
+        if not self.can_snapshot:
+            raise RuntimeError("adapter does not support snapshot/restore")
+        if self._done:
+            raise RuntimeError("snapshot() needs a running episode")
+        return {
+            "adapter": self.adapter.snapshot(),
+            "task": deepcopy(self.task),
+            "steps": self._steps,
+        }
+
+    def restore(self, token: dict[str, Any]) -> Any:
+        """Return to a snapshot; the episode continues from there. Returns the observation."""
+
+        if self._closed:
+            raise RuntimeError("restore() called after close()")
+        result = self.adapter.restore(token["adapter"])
+        self._check_raw_observation(result.observation, "restore")
+        self.task = deepcopy(token["task"])
+        self._begin(result, steps=token["steps"])
+        return self._last_observation
+
+    def _begin(self, result: Any, *, steps: int) -> None:
+        self._last_raw = result.observation
+        self._last_observation = self._select(self._with_text(result.observation))
+        self._epoch = result.epoch
+        self._tick = result.tick
+        self._action_seq = None
+        self._event_seq = -1
+        self._steps = steps
+        self._done = False
+
     def step(self, action: Any):
-        if self._done or self._session is None:
+        if self._done:
             raise RuntimeError(
                 "step() called before reset() or after the episode ended"
             )
@@ -123,30 +166,16 @@ class VidyaEnv(gym.Env):
             raise ValueError(f"action outside action_space: {action!r}")
 
         try:
-            action_receipt = self._call(self._session.actuator.stage, action)
-            receipt = self._call(self._session.clock.advance, self._ticks_per_step)
-            self._check_receipt(receipt, action_receipt.action_seq)
-            observation = self._capture(self._session, receipt)
-            self._check_observation(observation)
-            events = self._call(
-                self._session.events.drain,
-                self._event_seq,
-                receipt.end_tick,
-            )
-            self._check_events(events, receipt)
-            evaluation = self._build.evaluator.evaluate(
-                TransitionView(
-                    receipt=receipt,
-                    observation=observation,
-                    events=tuple(events),
-                )
-            )
+            transition = self.adapter.step(action)
+            self._check_raw_observation(transition.observation, "step")
+            self._check_transition(transition)
+            self._check_events(transition)
+            result = self.task.evaluate(transition)
         except ContractViolation:
             self._done = True
             raise
         except Exception as exc:
             self._done = True
-            cause = f"{type(exc).__name__}: {exc}"
             return (
                 self._last_observation,
                 0.0,
@@ -155,46 +184,51 @@ class VidyaEnv(gym.Env):
                 {
                     "tick": self._tick,
                     "truncation_reason": "adapter_error",
-                    "error": cause,
+                    "error": f"{type(exc).__name__}: {exc}",
                 },
             )
 
         self._steps += 1
+        max_steps = getattr(self.task, "max_steps", None)
         time_limit = (
-            not evaluation.terminated
-            and self._build.task.max_steps is not None
-            and self._steps >= self._build.task.max_steps
+            not result.terminated and max_steps is not None and self._steps >= max_steps
         )
-        self._last_observation = observation
-        self._tick = receipt.end_tick
+        self._last_raw = transition.observation
+        self._last_observation = self._select(self._with_text(transition.observation))
+        if transition.tick_end is not None:
+            self._tick = transition.tick_end
+        if transition.action_seq is not None:
+            self._action_seq = transition.action_seq
+        events = transition.events
         if events:
             self._event_seq = events[-1].seq
-        self._done = evaluation.terminated or time_limit
-        info = {
-            "tick": receipt.end_tick,
-            "action_seq": receipt.action_seq,
-            "event_range": (events[0].seq, events[-1].seq) if events else None,
-            "events": [
-                event.model_dump(mode="json", exclude={"epoch"}) for event in events
-            ],
-            "reward_terms": evaluation.reward_terms,
-            "metrics": evaluation.metrics,
+        self._done = result.terminated or time_limit
+        info: dict[str, Any] = {
+            "tick": self._tick,
+            "action_seq": transition.action_seq,
+            "events": [event.model_dump(mode="json") for event in events],
+            "reward_terms": dict(result.reward_terms),
+            "metrics": dict(result.metrics),
+            **transition.info,
         }
-        if evaluation.terminated:
-            info["terminal_reason"] = evaluation.reason
+        if result.progress is not None:
+            info["progress"] = float(result.progress)
+        if result.terminated:
+            info["terminal_reason"] = result.reason
+            info["success"] = result.success
         if time_limit:
             info["truncation_reason"] = "time_limit"
         return (
-            observation,
-            evaluation.reward,
-            evaluation.terminated,
+            self._last_observation,
+            result.reward,
+            result.terminated,
             time_limit,
             info,
         )
 
     def render(self):
-        if isinstance(self._last_observation, dict):
-            frame = self._last_observation.get("rgb")
+        if isinstance(self._last_raw, dict):
+            frame = self._last_raw.get("pixels")
             if isinstance(frame, np.ndarray):
                 return frame
         return None
@@ -203,59 +237,83 @@ class VidyaEnv(gym.Env):
         if self._closed:
             return
         self._closed = True
-        try:
-            if self._session is not None:
-                self._call(self._session.close)
-            self._call(self._build.driver.close)
-        finally:
-            self._portal_context.__exit__(None, None, None)
+        self._done = True
+        self.adapter.close()
 
-    def _capture(
-        self, session: Session, receipt: TickReceipt | ResetReceipt
-    ) -> dict[str, Any]:
-        return {
-            name: self._call(sensor.capture, receipt)
-            for name, sensor in session.sensors.items()
-        }
+    def _with_text(self, observation: dict[str, Any]) -> dict[str, Any]:
+        text = self.task.describe(observation.get("state"))
+        if not isinstance(text, str) or text not in TEXT_SPACE:
+            raise ContractViolation(
+                f"describe() must return 1-{TEXT_SPACE.max_length} printable ASCII "
+                f"characters, got {text!r:.80}"
+            )
+        return {**observation, "text": text}
 
-    def _check_observation(self, observation: dict[str, Any]) -> None:
-        if not self.observation_space.contains(observation):
-            raise ContractViolation("captured observation is outside observation_space")
+    def _select_space(self, space: gym.spaces.Dict) -> gym.Space:
+        if self.obs_mode == "both":
+            return space
+        if self.obs_mode not in space.spaces:
+            raise ValueError(f"obs_mode={self.obs_mode!r} needs a {self.obs_mode!r} key")
+        return space[self.obs_mode]
 
-    def _check_receipt(self, receipt: TickReceipt, action_seq: int) -> None:
-        if receipt.epoch != self._epoch:
+    def _select(self, observation: Any) -> Any:
+        return observation if self.obs_mode == "both" else observation[self.obs_mode]
+
+    def _check_raw_observation(self, observation: Any, where: str) -> None:
+        if not self.adapter.observation_space.contains(observation):
             raise ContractViolation(
-                f"step epoch {receipt.epoch} does not match reset epoch {self._epoch}"
+                f"{where} observation is outside the adapter observation_space"
             )
-        if receipt.start_tick != self._tick:
+
+    def _check_transition(self, t: Transition) -> None:
+        if t.epoch is not None and self._epoch is not None and t.epoch != self._epoch:
             raise ContractViolation(
-                f"step starts at {receipt.start_tick}, previous step ended at {self._tick}"
+                f"step epoch {t.epoch} does not match reset epoch {self._epoch}"
             )
-        if receipt.action_seq != action_seq:
-            raise ContractViolation(
-                f"clock receipt action_seq {receipt.action_seq} != staged action_seq {action_seq}"
-            )
-        if self._build.driver.capabilities.exact_action_ticks:
-            actual = receipt.end_tick - receipt.start_tick
-            if actual != self._ticks_per_step:
+        if t.tick_start is not None and self._tick is not None:
+            if t.tick_start != self._tick:
                 raise ContractViolation(
-                    f"exact clock advanced {actual} ticks, expected {self._ticks_per_step}"
+                    f"step starts at tick {t.tick_start}, previous state was tick {self._tick}"
+                )
+        if t.tick_start is not None and t.tick_end is not None:
+            if t.tick_end <= t.tick_start:
+                raise ContractViolation(
+                    f"tick_end {t.tick_end} must be greater than tick_start {t.tick_start}"
+                )
+            if self.capabilities.exact_action_ticks:
+                actual = t.tick_end - t.tick_start
+                if actual != self.config.ticks_per_step:
+                    raise ContractViolation(
+                        f"exact clock advanced {actual} ticks, expected "
+                        f"{self.config.ticks_per_step}"
+                    )
+        if t.action_seq is not None and self._action_seq is not None:
+            if t.action_seq != self._action_seq + 1:
+                raise ContractViolation(
+                    f"action_seq {t.action_seq} does not follow {self._action_seq}"
                 )
 
-    def _check_events(self, events: list[GameEvent], receipt: TickReceipt) -> None:
+    def _check_events(self, t: Transition) -> None:
         previous = self._event_seq
-        for event in events:
-            if event.epoch != receipt.epoch:
-                raise ContractViolation(
-                    f"event {event.seq} belongs to epoch {event.epoch}, expected {receipt.epoch}"
-                )
-            if not receipt.start_tick < event.tick <= receipt.end_tick:
-                raise ContractViolation(
-                    f"event {event.seq}@{event.tick} is outside "
-                    f"({receipt.start_tick}, {receipt.end_tick}]"
-                )
-            if event.seq <= previous:
-                raise ContractViolation(
-                    f"event sequence is not strictly increasing: {event.seq} after {previous}"
-                )
+        for event in t.events:
+            self._check_event(event, t, previous)
             previous = event.seq
+
+    def _check_event(self, event: GameEvent, t: Transition, previous: int) -> None:
+        if event.seq <= previous:
+            raise ContractViolation(
+                f"event sequence is not strictly increasing: {event.seq} after {previous}"
+            )
+        if event.epoch is not None and t.epoch is not None and event.epoch != t.epoch:
+            raise ContractViolation(
+                f"event {event.seq} belongs to epoch {event.epoch}, expected {t.epoch}"
+            )
+        if (
+            event.tick is not None
+            and t.tick_start is not None
+            and t.tick_end is not None
+            and not t.tick_start < event.tick <= t.tick_end
+        ):
+            raise ContractViolation(
+                f"event {event.seq}@{event.tick} is outside ({t.tick_start}, {t.tick_end}]"
+            )

@@ -1,38 +1,31 @@
 ---
 name: vidyagym-discover-game-signals
-description: Discover and validate semantic game observations and events for a VidyaGym adapter. Use when a task needs game state not yet exposed by the bridge, including reflection fields, memory values, hooks, logs, replay data, or vision-derived signals.
+description: Find and validate the game values and events a VidyaGym task needs (positions, health, progress, success/failure). Use when the bridge must expose state or events not yet available.
 ---
 
 # Discover game signals
 
-Prefer named game-owned surfaces: official APIs, scripting, reflected fields, loader hooks, replay or
-spectator telemetry, emulator memory, process memory, then vision.
+Prefer named game-owned sources: official APIs, loader hooks and events, reflected fields, then
+memory, then vision.
 
-For an unknown signal, run controlled paired experiments such as before/after damage, grounded/airborne,
-inventory absent/present, objective incomplete/complete, alive/dead, or same visible state with one hidden
-variable changed.
+For each value or event you add to the bridge:
 
-For every field/event record:
+1. Name it after what it means (`on_ground`, `checkpoint_reached`), not where it came from.
+2. Prove it with a controlled experiment against the live game: perform the action that should
+   change it and confirm it changes, and confirm it does not change otherwise. Use
+   `vidyagym run` or a short `vidyagym.make()` script that prints `obs["state"]` and
+   `info["events"]` per step.
+3. Prefer native events (the game says it happened) over polling deltas. If you derive an event
+   by polling, note it in `.vidyagym/NOTES.md`.
+4. Add it to `state` (and to `plugin.py`) or emit it as an event with a stable `kind` and a small
+   `payload`.
 
-- source and data type;
-- update boundary and lifetime;
-- supported game builds;
-- policy visibility (`human`, `structured_visible`, `privileged`, `debug`);
-- evidence level E0–E5;
-- experiments and independent oracle;
-- known failure modes.
+Every task needs a **continuous progress quantity**: something that changes a little on most
+steps an agent moves toward the goal, such as distance along the path to the goal, enemy health
+removed, or ticks survived. Expose the finest one the game has, not just milestones (platforms,
+checkpoints, rooms). Put it in `state` if the policy may see it, otherwise in the reply's `info`
+(the task reads `transition.info`).
 
-Evidence levels:
-
-- E0: plausible name/address;
-- E1: correlated;
-- E2: controlled action changes it;
-- E3: valid across checkpoints, seeds, levels, and restarts;
-- E4: agrees with an independent oracle;
-- E5: symbolically resolved or validated across supported builds.
-
-Only E3+ signals may drive benchmark termination. E2 shaping signals must be capped and labeled. A memory
-address or plausible field name alone is not evidence.
-
-Prefer native semantic events. If polling deltas, label events as derived and document missed intermediate
-transitions or ambiguous causes.
+Only proven signals may end episodes. A plausible field name is not proof. Keep anything that
+would reveal the answer to the policy (hidden goal coordinates, debug flags) out of `state` unless
+the task intends it to be visible.
