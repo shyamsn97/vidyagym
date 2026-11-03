@@ -1,0 +1,39 @@
+"""Spaces and plugin for this environment."""
+
+from pathlib import Path
+
+import gymnasium as gym
+import numpy as np
+
+from vidyagym import SimplePlugin
+
+from .tasks import TASKS
+
+MANIFEST = Path(__file__).resolve().parents[2] / "vidyagym.yaml"
+
+# Standard observation: "pixels" (RGB frame from the bridge) + "state" (named game values).
+# The pixels size comes from `frame` in vidyagym.yaml (or make(..., frame=...)).
+OBSERVATION_SPACE = gym.spaces.Dict(
+    {
+        "pixels": gym.spaces.Box(0, 255, shape=(128, 128, 3), dtype=np.uint8),
+        "state": gym.spaces.Dict(
+            {
+                # TODO: the values the bridge sends in "state"
+                "x": gym.spaces.Box(-np.inf, np.inf, shape=(), dtype=np.float32),
+            }
+        ),
+    }
+)
+
+# TODO: the actions the bridge accepts
+ACTION_SPACE = gym.spaces.Dict({"move": gym.spaces.Discrete(3)})
+# The action that does nothing; qualification checks that doing nothing earns nothing.
+NOOP_ACTION = {"move": 0}
+
+plugin = SimplePlugin.from_manifest(
+    MANIFEST,
+    observation_space=OBSERVATION_SPACE,
+    action_space=ACTION_SPACE,
+    tasks=TASKS,
+    noop_action=NOOP_ACTION,
+)

@@ -15,10 +15,9 @@ import pytest
 from vidyagym.bridge import BridgeAdapter, check_bridge
 from vidyagym.bridge.codec import from_wire, to_wire
 from vidyagym.bridge.fake import ACTION_SPACE, OBSERVATION_SPACE, FakeBridgeServer
-from vidyagym.host import HostServer, HostService, auto_approve
+from vidyagym.host import HostServer, RemoteHost, auto_approve
 from vidyagym.launch import (
     CrossOverLauncher,
-    HostClient,
     LaunchError,
     ProtonLauncher,
     UnsupportedPlatform,
@@ -40,18 +39,27 @@ def free_port() -> int:
 
 
 def write_package(
-    directory: Path, adapter_id: str = "fakejump", port: int | None = None
+    directory: Path,
+    adapter_id: str = "fakejump",
+    port: int | None = None,
+    extra: str = "",
+    exit_on_close: bool = False,
+    timing: str = "{step_hz: 15}",
 ) -> Path:
+    """A package for the fake game; 15 Hz keeps the 60 fps fake within `min_fps`."""
+
     directory.mkdir(parents=True, exist_ok=True)
+    flag = ', "--exit-on-close"' if exit_on_close else ""
     (directory / "vidyagym.yaml").write_text(
         f"""\
 id: {adapter_id}
 display_name: Fake Jump
 platform: any
-launch: ["{{python}}", "-m", "vidyagym.bridge.fake", "--port", "{{port}}"]
+launch: ["{{python}}", "-m", "vidyagym.bridge.fake", "--port", "{{port}}"{flag}]
 port: {port or free_port()}
 ready_timeout_s: 20
-tasks:
+timing: {timing}
+{extra}tasks:
   cross: reach the end of the course
 """,
         encoding="utf-8",
@@ -82,6 +90,9 @@ class Cross:
     def begin(self, initial):
         pass
 
+    def describe(self, state):
+        return f"x={float(state['x']):g}"
+
     def evaluate(self, transition):
         done = any(event.kind == "goal_reached" for event in transition.events)
         return TaskResult(
@@ -90,7 +101,9 @@ class Cross:
 
 
 def make_env(manifest, **options) -> VidyaEnv:
-    config = AdapterConfig(game=manifest.id, task="cross", options=options)
+    config = AdapterConfig(
+        game=manifest.id, task="cross", options=options, timing=manifest.timing
+    )
     adapter = BridgeAdapter(
         manifest,
         observation_space=OBSERVATION_SPACE,
@@ -112,12 +125,18 @@ def test_bridge_adapter_attaches_and_returns_pixels_and_state(tmp_path):
             assert observation["pixels"].dtype == np.uint8
             assert float(observation["state"]["x"]) == 0.0
             assert info["fingerprint"]
-            assert env.capabilities.deterministic
-            terminated = False
-            for _ in range(12):
+            assert env.capabilities.ready and env.capabilities.frame_times
+            terminated, steps, xs = False, 0, []
+            while not terminated and steps < 60:
                 observation, reward, terminated, truncated, info = env.step(MOVE)
+                xs.append(float(observation["state"]["x"]))
+                steps += 1
             assert terminated and reward == 1.0
             assert info["terminal_reason"] == "goal"
+            assert xs == sorted(xs) and xs[-1] == 12.0
+            goal = next(e for e in info["events"] if e["kind"] == "goal_reached")
+            assert 0 < goal["t"] <= info["t"] + 0.005
+            assert info["timing"]["frame_interval"] == pytest.approx(1 / 60, rel=0.3)
         finally:
             env.close()
 
@@ -151,7 +170,8 @@ def test_stale_seq_is_a_contract_violation(tmp_path):
         try:
             env.reset(seed=0)
             with pytest.raises(ContractViolation, match="stale"):
-                env.step(MOVE)
+                for _ in range(5):
+                    env.step(MOVE)
         finally:
             env.close()
 
@@ -163,10 +183,11 @@ def test_bridge_crash_becomes_truncation(tmp_path):
         )
         try:
             env.reset(seed=0)
-            env.step(MOVE)
-            env.step(MOVE)
-            *_, truncated, info = env.step(MOVE)
-            assert truncated
+            truncated, steps = False, 0
+            while not truncated and steps < 6:
+                *_, truncated, info = env.step(MOVE)
+                steps += 1
+            assert truncated and steps == 4
             assert info["truncation_reason"] == "adapter_error"
         finally:
             env.close()
@@ -178,7 +199,7 @@ def test_bridge_adapter_launches_and_stops_the_game(tmp_path):
     try:
         env.reset(seed=0)
         env.step(MOVE)
-        game = env.adapter._game
+        game = env.adapter.game
         assert game is not None and game.alive()
     finally:
         env.close()
@@ -201,7 +222,7 @@ def test_detached_game_outlives_the_env_for_the_next_attach(tmp_path):
         second = make_env(manifest, attach=True)
         try:
             second.reset(seed=0)
-            assert second.adapter._game is None
+            assert second.adapter.game is None
         finally:
             second.close()
         assert game.alive()
@@ -217,6 +238,95 @@ def test_attach_only_fails_without_a_bridge(tmp_path):
     env.close()
 
 
+def test_hung_observe_ends_the_episode_at_the_step_timeout(tmp_path):
+    with FakeBridgeServer(faults={"hang_observe"}) as server:
+        manifest = load_manifest(
+            write_package(tmp_path, port=server.port, extra="step_timeout_s: 0.3\n")
+        )
+        env = make_env(manifest, attach=True)
+        try:
+            env.reset(seed=0)
+            started = time.monotonic()
+            *_, truncated, info = env.step(MOVE)
+            assert truncated and info["truncation_reason"] == "step_timeout"
+            assert time.monotonic() - started < 1.5
+        finally:
+            env.close()
+
+
+def test_bridge_check_leaves_the_game_running_until_install_stops_it(
+    tmp_path, monkeypatch
+):
+    from typer.testing import CliRunner
+
+    from vidyagym.bridge import BridgeClient
+    from vidyagym.cli import app
+    from vidyagym.launch.game import stop_leftovers
+    from vidyagym.runtime import SimplePlugin
+
+    manifest_path = write_package(tmp_path, exit_on_close=True)
+    plugin = SimplePlugin.from_manifest(
+        manifest_path,
+        observation_space=OBSERVATION_SPACE,
+        action_space=ACTION_SPACE,
+        tasks={"cross": Cross},
+        noop_action={"move": 0, "jump": 0},
+    )
+    monkeypatch.setattr("vidyagym.registry.get_plugin", lambda adapter_id: plugin)
+    result = CliRunner().invoke(app, ["bridge", "check", "fakejump"])
+    client = BridgeClient("127.0.0.1", load_manifest(manifest_path).port)
+    try:
+        assert result.exit_code == 0, result.output
+        assert "launching fakejump" in result.stderr and "BRIDGE OK" in result.stdout
+        assert client.try_connect()
+        client.close()
+        assert len(stop_leftovers("fakejump")) == 1
+        assert not client.try_connect(timeout=0.5)
+        assert stop_leftovers("fakejump") == []
+    finally:
+        if client.try_connect(timeout=0.2):
+            client.request({"cmd": "close"})
+            client.close()
+
+
+def test_until_ready_waits_for_the_game(tmp_path):
+    for faults, ok in ((set(), True), ({"not_ready"}, False)):
+        with FakeBridgeServer(faults=faults) as server:
+            report = check_bridge(
+                "127.0.0.1",
+                server.port,
+                action_space=ACTION_SPACE,
+                observation_space=OBSERVATION_SPACE,
+                action=MOVE,
+                steps=5,
+                reset_options=COURSE,
+                until="ready",
+            )
+            assert report.passed is ok, report.model_dump()
+            manifest = load_manifest(
+                write_package(
+                    tmp_path / str(ok),
+                    port=server.port,
+                    timing="{step_hz: 15, until: ready}",
+                    extra="step_timeout_s: 0.5\n",
+                )
+            )
+            env = make_env(manifest, attach=True)
+            try:
+                env.reset(seed=0)
+                jump = {"move": 1, "jump": 1}
+                *_, truncated, info = env.step(jump)
+                if ok:
+                    assert not truncated and info["action_seq"] == 0
+                    assert info["timing"]["time_step_duration"] is None
+                    *_, info = env.step(MOVE)
+                    assert info["timing"]["time_step_duration"] >= 1 / 15 - 0.005
+                else:
+                    assert truncated and info["truncation_reason"] == "step_timeout"
+            finally:
+                env.close()
+
+
 def test_bridge_check_passes_clean_and_catches_faults():
     with FakeBridgeServer() as server:
         report = check_bridge(
@@ -229,7 +339,7 @@ def test_bridge_check_passes_clean_and_catches_faults():
             reset_options=COURSE,
         )
         assert report.passed, report.model_dump()
-    for fault in ("bad_ticks", "stale_seq", "no_pixels"):
+    for fault in ("stale_seq", "no_pixels", "hang_observe"):
         with FakeBridgeServer(faults={fault}) as server:
             report = check_bridge(
                 "127.0.0.1",
@@ -305,12 +415,11 @@ def test_platform_enum_values():
 def test_host_service_auth_scope_and_launch(tmp_path):
     workspace = tmp_path / "ws"
     write_package(workspace / "vidyagym-fakejump")
-    service = HostService(workspace, approve=auto_approve, log=lambda message: None)
-    server = HostServer(service).start()
+    server = HostServer(workspace, approve=auto_approve, log=lambda message: None).start()
     try:
         with pytest.raises(LaunchError, match="401"):
-            HostClient(server.url, "wrong").call("GET", "/packages")
-        client = HostClient(server.url, server.token)
+            RemoteHost(server.url, "wrong").call("GET", "/packages")
+        client = RemoteHost(server.url, server.token)
         assert client.call("GET", "/packages")["packages"] == {
             "fakejump": "vidyagym-fakejump"
         }

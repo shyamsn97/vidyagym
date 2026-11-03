@@ -2,197 +2,270 @@
 
 from __future__ import annotations
 
+import contextlib
+import time
 from collections.abc import Callable
 from typing import Any
 
 import gymnasium as gym
 
-from vidyagym.bridge.client import BRIDGE_PROTOCOL_VERSION, BridgeClient, BridgeError
+from vidyagym.bridge.client import BridgeClient, BridgeError, frame_option
 from vidyagym.bridge.codec import from_wire, to_wire
-from vidyagym.schemas import (
-    CapabilitySet,
-    QualificationCheck,
-    QualificationReport,
-    QualificationStatus,
-)
+from vidyagym.checks import Checklist, CheckSuite, Fail, check
+from vidyagym.runtime.env import ContractViolation
+from vidyagym.schemas import CapabilitySet, QualificationReport
+
+POLL_S = 0.01
+APPLY_WITHIN = 2.0
+"""Seconds a game may take to apply an action before `observe` reports it."""
 
 
-def check_bridge(
-    host: str,
-    port: int,
-    *,
-    action_space: gym.Space | None = None,
-    observation_space: gym.Space | None = None,
-    action: Any = None,
-    steps: int = 20,
-    seed: int = 0,
-    reset_options: dict[str, Any] | None = None,
-    name: str | None = None,
-    wait: float = 0.0,
-) -> QualificationReport:
-    """Run handshake, reset, and step checks; never launches anything.
+class BridgeChecks(CheckSuite):
+    """Handshake, reset, act and observe checks against a running bridge; never launches
+    anything.
 
     `wait` seconds are spent retrying the connection, for a game that is still starting.
+    `until="ready"` also waits for `ready: true` after each action.
     """
 
-    checks: list[QualificationCheck] = []
-    client = BridgeClient(host, port, timeout=30)
-    if (
-        isinstance(observation_space, gym.spaces.Dict)
-        and "pixels" in observation_space.spaces
+    report_kind = QualificationReport
+
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        *,
+        action_space: gym.Space | None = None,
+        observation_space: gym.Space | None = None,
+        action: Any = None,
+        steps: int = 20,
+        seed: int = 0,
+        reset_options: dict[str, Any] | None = None,
+        name: str | None = None,
+        wait: float = 0.0,
+        until: str = "period",
     ):
-        height, width, _ = observation_space["pixels"].shape
-        reset_options = {"frame": [height, width], **(reset_options or {})}
-    state: dict[str, Any] = {}
+        self.host, self.port = host, port
+        self.action_space, self.observation_space = action_space, observation_space
+        self.action, self.steps, self.seed = action, steps, seed
+        self.reset_options = {**frame_option(observation_space), **(reset_options or {})}
+        self.name, self.wait, self.until = name, wait, until
+        self.client = BridgeClient(host, port, timeout=30)
+        self.capabilities: CapabilitySet | None = None
+        self.fingerprint: Any = None
+        self.epoch: Any = None
+        self.tick: Any = None
 
-    def record(check_name: str, fn: Callable[[], str | None]) -> bool:
-        try:
-            detail = fn()
-        except Exception as exc:
-            checks.append(
-                QualificationCheck(
-                    name=check_name,
-                    status=QualificationStatus.FAILED,
-                    detail=f"{type(exc).__name__}: {exc}",
-                )
-            )
-            return False
-        checks.append(
-            QualificationCheck(
-                name=check_name, status=QualificationStatus.PASSED, detail=detail
-            )
-        )
-        return True
+    def teardown(self, checklist: Checklist) -> None:
+        if self.capabilities is not None:
+            with contextlib.suppress(Exception):
+                self.client.reset(self.seed, self.reset_options)
+        self.client.close()
 
-    def connect() -> str:
-        if wait > 0:
+    def report_fields(self) -> dict[str, Any]:
+        return {
+            "adapter_id": self.name or f"{self.host}:{self.port}",
+            "capabilities": self.capabilities,
+        }
+
+    @check("connect")
+    def connect(self) -> str:
+        where = f"{self.host}:{self.port}"
+        if self.wait > 0:
             try:
-                client.connect(wait)
+                self.client.connect(self.wait)
             except BridgeError as exc:
-                raise ConnectionError(
-                    f"nothing listened on {host}:{port} within {wait}s"
-                ) from exc
-        elif not client.try_connect(timeout=3):
-            raise ConnectionError(f"nothing is listening on {host}:{port}")
-        return f"{host}:{port}"
+                raise Fail(f"nothing listened on {where} within {self.wait}s") from exc
+        elif not self.client.try_connect(timeout=3):
+            raise Fail(f"nothing is listening on {where}")
+        return where
 
-    def hello() -> str:
-        reply, _ = client.request({"cmd": "hello", "protocol": BRIDGE_PROTOCOL_VERSION})
-        if reply.get("protocol") != BRIDGE_PROTOCOL_VERSION:
-            raise AssertionError(
-                f"protocol {reply.get('protocol')!r} != {BRIDGE_PROTOCOL_VERSION}"
-            )
+    @check("hello")
+    def hello(self) -> str:
+        reply = self.client.hello()
         for key in ("game", "game_version", "bridge_version", "capabilities"):
             if key not in reply:
-                raise AssertionError(f"hello reply is missing {key!r}")
-        state["capabilities"] = CapabilitySet.model_validate(reply["capabilities"])
+                raise Fail(f"hello reply is missing {key!r}")
+        self.capabilities = CapabilitySet.model_validate(reply["capabilities"])
         return f"{reply['game']} {reply['game_version']}"
 
-    def reset(label: str) -> Callable[[], str]:
-        def run() -> str:
-            reply, pixels = client.request(
-                {"cmd": "reset", "seed": seed, "options": to_wire(reset_options or {})}
-            )
-            for key in ("epoch", "tick", "fingerprint", "state"):
-                if key not in reply:
-                    raise AssertionError(f"reset reply is missing {key!r}")
-            if label == "first":
-                state["fingerprint"] = reply["fingerprint"]
-            else:
-                if reply["fingerprint"] != state["fingerprint"]:
-                    raise AssertionError(
-                        f"same-seed reset fingerprints differ: {state['fingerprint']} != "
-                        f"{reply['fingerprint']}"
+    @check("reset")
+    def reset(self) -> str:
+        reply = self._reset()
+        self.fingerprint = reply["fingerprint"]
+        return f"fingerprint {str(reply['fingerprint'])[:12]}"
+
+    @check("stepping", name="step_protocol")
+    def stepping(self) -> str:
+        """`act` then `observe`, `steps` times: the reply echoes the seq, the game applies it
+        within `APPLY_WITHIN` seconds, and events arrive in order with ages."""
+
+        if self.action is None and self.action_space is None:
+            raise Fail("pass an adapter id or --action so steps can be sent")
+        if self.action_space is not None:
+            self.action_space.seed(self.seed)
+        assert self.capabilities is not None
+        event_seq, applied_in = -1, []
+        for seq in range(self.steps):
+            value = self.action if self.action is not None else to_wire(self.action_space.sample())
+            try:
+                self.client.act(seq, value)
+            except ContractViolation as exc:
+                raise Fail(f"act {seq}: {exc}") from None
+            sent = time.perf_counter()
+            while True:
+                time.sleep(POLL_S)
+                reply, pixels, t = self.client.observe()
+                for key in ("epoch", "state"):
+                    if reply.get(key) is None:
+                        raise Fail(f"observe reply after act {seq} is missing {key!r}")
+                if reply["epoch"] != self.epoch:
+                    raise Fail(f"observe epoch {reply['epoch']} is not the reset's {self.epoch}")
+                event_seq = self._check_events(reply, event_seq)
+                self._check_timing_fields(reply)
+                applied = reply.get("seq")
+                if applied is not None and applied > seq:
+                    raise Fail(f"observe reports seq {applied}, but only {seq} was sent")
+                if applied == seq and (self.until != "ready" or reply["ready"] is True):
+                    break
+                if t - sent > APPLY_WITHIN:
+                    if applied == seq:
+                        raise Fail(
+                            f"{APPLY_WITHIN:g}s after act {seq} the bridge never reported "
+                            "ready: true; report it once the game accepts input again"
+                        )
+                    raise Fail(
+                        f"{APPLY_WITHIN:g}s after act {seq} the bridge still reports seq "
+                        f"{applied!r}; observe must report the newest action the game applied"
                     )
-                if reply["epoch"] == state["epoch"]:
-                    raise AssertionError("epoch did not change across resets")
-            state["epoch"] = reply["epoch"]
-            state["tick"] = reply["tick"]
-            _check_observation(reply, pixels)
-            return f"fingerprint {str(reply['fingerprint'])[:12]}"
+            applied_in.append(t - sent)
+            self._check_observation(reply, pixels)
+        slowest = max(applied_in) * 1000
+        return f"{self.steps} actions applied, slowest seen after {slowest:.0f} ms"
 
-        return run
+    def _check_events(self, reply: dict[str, Any], previous: int) -> int:
+        for event in reply.get("events", []):
+            for key in ("seq", "kind", "age_ms"):
+                if key not in event:
+                    raise Fail(f"event {event!r} is missing {key!r}")
+            if event["seq"] <= previous:
+                raise Fail(f"event seq {event['seq']} does not follow {previous}")
+            if not isinstance(event["age_ms"], (int, float)) or event["age_ms"] < 0:
+                raise Fail(f"event age_ms must be a non-negative number, got {event['age_ms']!r}")
+            previous = event["seq"]
+        return previous
 
-    def _check_observation(reply: dict[str, Any], pixels: Any) -> None:
-        if observation_space is None or not isinstance(
-            observation_space, gym.spaces.Dict
-        ):
+    def _check_timing_fields(self, reply: dict[str, Any]) -> None:
+        assert self.capabilities is not None
+        needed = []
+        if self.capabilities.ready or self.until == "ready":
+            needed.append("ready")
+        if self.capabilities.frame_times:
+            needed += ["frame_age_ms", "frame_interval_ms"]
+        for key in needed:
+            if reply.get(key) is None:
+                raise Fail(f"observe reply is missing {key!r} (see the capabilities claimed)")
+        if "ready" in needed and not isinstance(reply["ready"], bool):
+            raise Fail(f"ready must be true or false, got {reply['ready']!r}")
+
+    @check("stepping")
+    def reset_fingerprint(self) -> str:
+        first_epoch = self.epoch
+        reply = self._reset()
+        if reply["fingerprint"] != self.fingerprint:
+            raise Fail(
+                f"same-seed reset fingerprints differ: {self.fingerprint} != "
+                f"{reply['fingerprint']}"
+            )
+        if reply["epoch"] == first_epoch:
+            raise Fail("epoch did not change across resets")
+        return f"fingerprint {str(reply['fingerprint'])[:12]}"
+
+    def _reset(self) -> dict[str, Any]:
+        reply, pixels = self.client.reset(self.seed, self.reset_options)
+        for key in ("epoch", "tick", "fingerprint", "state"):
+            if key not in reply:
+                raise Fail(f"reset reply is missing {key!r}")
+        self.epoch, self.tick = reply["epoch"], reply["tick"]
+        self._check_observation(reply, pixels)
+        return reply
+
+    def _check_observation(self, reply: dict[str, Any], pixels: Any) -> None:
+        space = self.observation_space
+        if not isinstance(space, gym.spaces.Dict):
             return
-        if "pixels" in observation_space.spaces:
+        if "pixels" in space.spaces:
             if pixels is None:
-                raise AssertionError("observation_space has pixels but none were sent")
-            if pixels not in observation_space["pixels"]:
-                raise AssertionError(
+                raise Fail("observation_space has pixels but none were sent")
+            if pixels not in space["pixels"]:
+                raise Fail(
                     f"pixels shape {pixels.shape}/{pixels.dtype} do not match "
-                    f"{observation_space['pixels']}"
+                    f"{space['pixels']}"
                 )
-        if "state" in observation_space.spaces:
-            value = from_wire(reply.get("state"), observation_space["state"])
-            if value not in observation_space["state"]:
-                raise AssertionError(
-                    f"state {reply.get('state')!r} is outside the state space"
-                )
+        if "state" in space.spaces:
+            value = from_wire(reply.get("state"), space["state"])
+            if value not in space["state"]:
+                raise Fail(f"state {reply.get('state')!r} is outside the state space")
 
-    def stepping() -> str:
-        if action is None and action_space is None:
-            raise AssertionError("pass an adapter id or --action so steps can be sent")
-        if action_space is not None:
-            action_space.seed(seed)
-        tick = state["tick"]
-        last_event = -1
-        sent = 0
-        for seq in range(steps):
-            value = action if action is not None else to_wire(action_space.sample())
-            reply, pixels = client.request(
-                {"cmd": "step", "seq": seq, "action": value, "ticks": 1}
-            )
-            if reply.get("seq") != seq:
-                raise AssertionError(
-                    f"step {seq} was answered with seq {reply.get('seq')!r}"
-                )
-            if reply.get("epoch") != state["epoch"]:
-                raise AssertionError(
-                    f"step epoch {reply.get('epoch')} != {state['epoch']}"
-                )
-            start, end = reply.get("start_tick"), reply.get("end_tick")
-            if start != tick:
-                raise AssertionError(
-                    f"step {seq} starts at tick {start}, expected {tick}"
-                )
-            if end is None or end <= start:
-                raise AssertionError(
-                    f"step {seq} end_tick {end} must exceed start {start}"
-                )
-            if state["capabilities"].exact_action_ticks and end - start != 1:
-                raise AssertionError(
-                    f"exact_action_ticks claimed but advanced {end - start}"
-                )
-            for event in reply.get("events", []):
-                if event["seq"] <= last_event:
-                    raise AssertionError(f"event seq {event['seq']} after {last_event}")
-                if event.get("tick") is not None and not start < event["tick"] <= end:
-                    raise AssertionError(
-                        f"event at tick {event['tick']} outside ({start}, {end}]"
-                    )
-                last_event = event["seq"]
-            _check_observation(reply, pixels)
-            tick = end
-            sent += 1
-        return f"{sent} steps, tick {state['tick']} -> {tick}"
 
-    if record("connect", connect) and record("hello", hello):
-        if record("reset", reset("first")):
-            record("step_protocol", stepping)
-            record("reset_fingerprint", reset("again"))
-        try:
-            client.request(
-                {"cmd": "reset", "seed": seed, "options": to_wire(reset_options or {})}
+def check_bridge(host: str, port: int, **settings: Any) -> QualificationReport:
+    """Run `BridgeChecks` (see its settings) against a running bridge."""
+
+    return BridgeChecks(host, port, **settings).run()  # type: ignore[return-value]
+
+
+def check_installed_bridge(
+    adapter: str | None = None,
+    *,
+    port: int | None = None,
+    host: str | None = None,
+    action: Any = None,
+    reset_options: dict[str, Any] | None = None,
+    steps: int = 20,
+    on_launch: Callable[[str], None] = print,
+) -> QualificationReport:
+    """`check_bridge` for an installed adapter: its port, spaces and first task's reset options.
+
+    Launches the game if nothing listens on the port, and leaves it running afterwards.
+    """
+
+    from vidyagym.bridge.client import bridge_host, listening
+    from vidyagym.bridge.connection import BridgeConnection
+    from vidyagym.registry import get_plugin
+    from vidyagym.schemas import AdapterConfig
+
+    observation_space = action_space = manifest = None
+    if adapter:
+        plugin = get_plugin(adapter)
+        task_id = next(iter(plugin.descriptor.tasks))
+        built = plugin.create_adapter(AdapterConfig(game=adapter, task=task_id))
+        observation_space, action_space = built.observation_space, built.action_space
+        manifest = getattr(built, "manifest", None)
+        port = port or getattr(manifest, "port", None)
+        if reset_options is None:
+            reset_options = plugin.create_task(task_id).reset_options(0)
+    if port is None:
+        raise ValueError("pass an adapter id or a port")
+    host = host or bridge_host()
+    if manifest is not None and manifest.launch and not listening(host, port):
+        connection = BridgeConnection.open(
+            manifest, port=port, host=host, attach=False, on_launch=on_launch
+        )
+        game = connection.detach()
+        connection.disconnect()
+        if game is not None:
+            on_launch(
+                f"game is up (instance {getattr(game, 'instance', None) or game.pid}); "
+                "it stays running for the next command"
             )
-        except Exception:
-            pass
-    client.close()
-    return QualificationReport(
-        adapter_id=name or f"{host}:{port}",
-        capabilities=state.get("capabilities"),
-        checks=tuple(checks),
+    return check_bridge(
+        host,
+        port,
+        action_space=action_space,
+        observation_space=observation_space,
+        action=action,
+        steps=steps,
+        reset_options=reset_options or {},
+        name=adapter,
+        until=(manifest.timing.get("until", "period") if manifest else "period"),
     )

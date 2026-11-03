@@ -16,16 +16,44 @@ Find out, with evidence:
 - how the game is normally launched, and whether a development launch exists;
 - anti-cheat, online-only, or DRM constraints.
 
-Start with `vidyagym platform --json` (host OS, architecture, launchers) and
-`vidyagym platform --game <id> --json` (platform of the game's executables, read from file headers,
-plus engine hints such as Unity, Unreal, or Godot). Use `--subpath` to scan one folder of the
-install. Do not infer the platform from folder names.
+Start with `vidyagym games scan "<Game>"` (`--json` for everything): install path, store and app
+id, the platform of the executables read from file headers and the executable to launch, engine
+and version, anti-cheat, installed mod loaders and folders, settings folders, the launch methods
+that work on this host, and ranked modding routes with the playbook to read. It runs on the
+host, also from the sandbox. `vidyagym platform --json` adds the host OS, architecture and
+launchers. Do not infer the platform from folder names; `vidyagym platform --game <id> --subpath
+<dir>` scans one folder of the install.
 
-In the sandbox, look at the host install through `vidyagym host game-dirs <id>` and
-`vidyagym host ls <id> <path>`; scaffold first so the package is declared. Use web research for
-current loader versions and APIs. VidyaGym ships engine notes and field reports:
-`vidyagym skills path --vendor` (start with `skills/mod-any-game/references/engines/`). Treat
-them as leads, not proof.
+## Starting the game
+
+Never run the game's binary, Steam, `wine`, or a Wine prefix yourself, and never kill game
+processes by hand. `vidyagym host methods <id>` lists the launch methods for this game on this
+host, whether each works and why not, and the recommended one:
+
+- `native-steam`, `crossover-steam`, `proton-steam`: VidyaGym runs `launch` itself with the right
+  Steam client running and `SteamAppId` set, so the game finds Steam as if Steam had started it.
+  Logs, stop and the settings snapshot all work. The default for Steam games.
+- `native`, `crossover`, `proton`: run `launch` without Steam (games that don't need it).
+- `steam`: the Steam client starts the game and VidyaGym adopts its process. No extra environment
+  and no game log. Use it only when the game refuses every other way.
+
+`vidyagym host launch <id> [--via <method>] [-- <game args>]` starts the game and leaves it
+running; `vidyagym host status`, `host logs <instance>` and `host stop <instance>` follow it.
+Extra game arguments (rendering driver, skip intro, dev flags) go after `--` while you
+experiment; move the ones you keep into `launch`. If the recommended method fails, read the
+log, try the next available method, and record the one that works in `launch_via`. Windows games
+on macOS need the CrossOver bottle from `vidyagym runtime setup <id>` (Windows Steam installed,
+your Mac Steam libraries linked, so nothing is downloaded again). Don't build bottles by hand.
+
+Launches run on the user's real profile: VidyaGym snapshots the install, Steam userdata and
+`settings_dirs` before each launch and restores them after. Make sure every folder the game
+writes settings or saves to is in `settings_dirs` before the first launch, and don't point
+`HOME` or the game's data folder somewhere else to dodge this.
+
+In the sandbox, look further into the host install with `vidyagym host ls <id> <path>`;
+scaffold first so the package is declared. Use web research for current loader versions and
+APIs. VidyaGym ships engine notes and field reports: `vidyagym skills path --vendor` (start
+with `skills/mod-any-game/references/engines/`). Treat them as leads, not proof.
 
 ## Rank routes
 
@@ -43,8 +71,11 @@ start state for `reset`.
 
 ## Output
 
-Write to `.vidyagym/NOTES.md`: the chosen route and exact versions, how the bridge will advance
-time (exact ticks, pause and poll, or realtime), how reset will work, how pixels are captured, the
-launch command, and known risks. Then continue; this is not a stopping point.
+Write to `.vidyagym/NOTES.md`: the chosen route and exact versions, whether the game is real-time
+(`until: period`, and a `step_hz` it can sustain) or turn-based (`until: ready`, and how the
+bridge tells the game accepts input), how reset will work, how pixels are captured, the
+launch command, and known risks, plus the next-ranked route to fall back on. Then continue
+with the chosen route; this is not a stopping point. Only with `$VIDYAGYM_INTERACTIVE` set do
+you present the route and wait for a go-ahead.
 
 Stop with `unsupported` only if there is no offline route the user is allowed to modify.

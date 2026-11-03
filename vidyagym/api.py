@@ -7,6 +7,7 @@ from typing import Any
 from vidyagym.registry import get_plugin
 from vidyagym.runtime import VidyaEnv
 from vidyagym.runtime.env import ObsMode
+from vidyagym.runtime.timing import Timing, TimingError, resolve_timing
 from vidyagym.schemas import AdapterConfig
 
 
@@ -27,14 +28,17 @@ def make(
     task: str | None = None,
     obs_mode: ObsMode = "both",
     render_mode: str | None = None,
-    ticks_per_step: int = 1,
+    timing: Timing | dict[str, Any] | str | None = None,
     task_kwargs: dict[str, Any] | None = None,
     **options: Any,
 ) -> VidyaEnv:
     """Create an environment: `make("minecraft/parkour")` or `make("minecraft", task="parkour")`.
 
+    `timing` is a `Timing`, a dict of `Timing` fields, or a profile name (`"slow-host"`); it
+    overrides the package's `timing:` and this host's `~/.vidyagym/timing.yaml`.
     `task_kwargs` are task parameters (for example `{"gaps": (2, 4)}`), passed to the task
-    class. Extra keyword arguments are passed to the adapter as `config.options`.
+    class. Extra keyword arguments are passed to the adapter as `config.options`, for example
+    `frame="640x360"` (observation size) and `window="1920x1080"` (game window size).
     """
 
     adapter_id, task = split_env_id(game, task)
@@ -52,17 +56,27 @@ def make(
             f"available: {sorted(descriptor.tasks)}"
         )
 
+    resolved = resolve_timing(adapter_id, descriptor.timing, timing)
     config = AdapterConfig(
         game=adapter_id,
         task=task,
-        ticks_per_step=ticks_per_step,
         render_mode=render_mode,
+        timing=resolved.timing.to_dict(),
         options=options,
     )
+    adapter = plugin.create_adapter(config)
+    if resolved.timing.fps_cap is not None and not getattr(adapter, "supports_fps_cap", False):
+        adapter.close()
+        raise TimingError(
+            f"fps_cap={resolved.timing.fps_cap:g}: adapter {adapter_id!r} cannot cap the "
+            "game's frame rate"
+        )
     return VidyaEnv(
-        plugin.create_adapter(config),
+        adapter,
         plugin.create_task(task, **(task_kwargs or {})),
         config,
         obs_mode=obs_mode,
         capabilities=descriptor.capabilities,
+        timing=resolved.timing,
+        timing_sources=resolved.sources,
     )

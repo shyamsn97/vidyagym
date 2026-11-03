@@ -7,9 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from vidyagym.host import HostServer, HostService, auto_approve
-from vidyagym.launch import HostClient, LaunchError
+from vidyagym.host import HostServer, RemoteHost, auto_approve
+from vidyagym.launch import LaunchError
 from vidyagym.launch.detect import classify_file, detect_game, host_info
+from vidyagym.sandbox import SandboxError
 from vidyagym.sandbox.run import (
     BEGIN,
     END,
@@ -21,7 +22,6 @@ from vidyagym.sandbox.run import (
     prepare_workspace,
     run_sandbox,
 )
-from vidyagym.sandbox import SandboxError
 
 
 def test_prepare_workspace_writes_briefing_and_skills(tmp_path):
@@ -78,6 +78,32 @@ def test_docker_command_is_agent_neutral(tmp_path):
     assert args[-4:] == ["vidyagym/builder:x-1234", "bash", "-lc", "codex exec hi"]
     assert "claude" not in joined.lower()
     assert "-t" not in args
+    assert "VIDYAGYM_INTERACTIVE" not in joined
+
+
+def test_hands_off_by_default_and_interactive_on_request(tmp_path):
+    prepare_workspace(tmp_path)
+    text = (tmp_path / "AGENTS.md").read_text()
+    assert "## Mode: hands-off" in text and "Never ask the user" in text
+    assert "Mode: interactive" not in text
+
+    prepare_workspace(tmp_path, interactive=True)
+    text = (tmp_path / "AGENTS.md").read_text()
+    assert "## Mode: interactive" in text and "Mode: hands-off" not in text
+    assert text.count(BEGIN) == 1
+
+    args = docker_command(
+        docker_path="docker",
+        workspace=tmp_path,
+        source=tmp_path / "src",
+        image="img",
+        host_port=1,
+        token="t",
+        host_os="macos",
+        command=["bash"],
+        ask_user=True,
+    )
+    assert args[args.index("VIDYAGYM_INTERACTIVE=1") - 1] == "-e"
 
 
 def test_prompt_approval_is_rejected_for_interactive_sessions(tmp_path):
@@ -182,10 +208,10 @@ def test_host_service_platform_and_detect_endpoints(tmp_path):
         f"id: detectme\nplatform: any\nport: 1\ntasks: {{a: b}}\ngame_dir: [{game}]\n"
     )
     server = HostServer(
-        HostService(tmp_path / "ws", approve=auto_approve, log=lambda m: None)
+        tmp_path / "ws", approve=auto_approve, log=lambda m: None
     ).start()
     try:
-        client = HostClient(server.url, server.token)
+        client = RemoteHost(server.url, server.token)
         assert client.call("GET", "/platform")["os"] == host_info()["os"]
         detected = client.call("GET", "/detect/detectme")
         assert detected["platform"] == "windows"

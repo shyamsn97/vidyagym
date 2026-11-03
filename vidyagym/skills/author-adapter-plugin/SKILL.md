@@ -33,7 +33,7 @@ description: Write the Python side of a VidyaGym environment package (plugin.py 
 ```bash
 vidyagym install vidyagym-<id> --json          # editable install; re-run after manifest changes
 vidyagym adapters list                          # shows <id> with its tasks
-vidyagym bridge check <id> --wait 600           # validates replies against your spaces
+vidyagym bridge check <id>                      # validates replies against your spaces
 vidyagym run <id>/<task> --max-steps 50
 ```
 

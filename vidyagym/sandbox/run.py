@@ -7,6 +7,7 @@ service, the skills as plain files, and a briefing in the workspace's AGENTS.md.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -38,10 +39,13 @@ When you run inside the builder sandbox (`$VIDYAGYM_IN_SANDBOX` is set):
 - Games run on the host machine, never in this container. Run `vidyagym platform --json` to
   learn the host OS and available launchers, and `vidyagym platform --game <id> --json` to
   detect what platform a game's binaries are for. Do not guess either.
-- Reach games only through `vidyagym host ...` (packages, game-dirs, ls, launch, stop, status,
-  logs, install-mod), `vidyagym install`, `vidyagym run`, `vidyagym bridge check`,
+- Find and inspect games with `vidyagym games list` and `vidyagym games scan "<Game>"`, and
+  scaffold with `vidyagym new <id> --game "<Game>"`.
+- Reach games only through `vidyagym host ...` (packages, methods, game-dirs, ls, launch, stop,
+  status, logs, install-mod), `vidyagym install`, `vidyagym run`, `vidyagym bridge check`,
   `vidyagym qualify`, and `vidyagym.make()`. They go through the host service, which only acts
-  on packages declared by a `vidyagym.yaml` in `/workspace`.
+  on packages declared by a `vidyagym.yaml` in `/workspace`. Never start the game, Steam or Wine
+  yourself: `vidyagym host launch <id> [--via <method>] [-- <game args>]` does it.
 - Bridge ports on the host are reachable as `host.docker.internal` (`VIDYAGYM_BRIDGE_HOST` is
   set), so `vidyagym.make`, `bridge check`, and `qualify` work from here.
 - Run builds, installs, and `qualify` in the foreground and read their result before moving on;
@@ -49,13 +53,42 @@ When you run inside the builder sandbox (`$VIDYAGYM_IN_SANDBOX` is set):
   `vidyagym package check` prints `OK`: after a headless run the sandbox checks every package and
   reports the ones that aren't done.
 
+{mode}
+
 ## Skills
 
-Read the relevant skill file before each stage; start with
-`.agents/skills/build-learning-environment/SKILL.md` and follow it to completion.
+Read the relevant skill file before each stage and follow it to completion. Start with
+`.agents/skills/build-learning-environment/SKILL.md` for a new game, or
+`.agents/skills/extend-environment/SKILL.md` when the user wants a new or changed environment
+for a game that already has a `vidyagym-<id>/` package here.
 
 {skills}
 """
+
+HANDS_OFF = """\
+## Mode: hands-off
+
+Nobody is watching this run and nobody can answer a question. Never ask the user anything and
+never end with a question or a menu of options. Make every choice yourself (route, loader,
+versions, observation, actions, task, reward), write it and your reasoning in
+`.vidyagym/NOTES.md`, and keep building. If a route fails, try the next one. Long build and test
+loops against the live game are the job, not a reason to stop. The only things that end a run
+early are an `unsupported` verdict (online-only play, anti-cheat you would have to touch, or a
+protection you would have to bypass) and `ACTION NEEDED` lines from `vidyagym runtime setup`,
+which only the user can do (log into Steam, start the CrossOver trial)."""
+
+INTERACTIVE = """\
+## Mode: interactive (`$VIDYAGYM_INTERACTIVE` is set)
+
+The user is watching and wants a say in important steps. Before each of these, state what you
+plan and why in two or three sentences and ask for a go-ahead:
+
+- the integration route (mod loader, plugin, console, pixels and input), after inspection;
+- changing files in the game's install directory, outside what `vidyagym install` places;
+- the task and reward design, before writing `tasks.py`.
+
+Decide everything else yourself, including small fixes, retries, and versions. Don't ask
+about anything the skills already answer."""
 
 
 class SandboxError(RuntimeError):
@@ -65,14 +98,16 @@ class SandboxError(RuntimeError):
 # --------------------------------------------------------------------------- workspace
 
 
-def briefing() -> str:
+def briefing(interactive: bool = False) -> str:
     from vidyagym.skill_resources import skill_description, skill_names
 
     skills = "\n".join(
         f"- `.agents/skills/{name}/SKILL.md`: {skill_description(name)}"
         for name in skill_names()
     )
-    return BRIEFING.format(skills=skills)
+    return BRIEFING.format(
+        skills=skills, mode=INTERACTIVE if interactive else HANDS_OFF
+    )
 
 
 def write_agents_section(path: Path, text: str) -> None:
@@ -91,7 +126,9 @@ def write_agents_section(path: Path, text: str) -> None:
     path.write_text(updated, encoding="utf-8")
 
 
-def prepare_workspace(workspace: str | Path) -> list[Path]:
+def prepare_workspace(
+    workspace: str | Path, *, interactive: bool = False
+) -> list[Path]:
     """Install skills as plain files and write the AGENTS.md briefing; returns written paths."""
 
     from vidyagym.skill_resources import install_skills
@@ -100,7 +137,7 @@ def prepare_workspace(workspace: str | Path) -> list[Path]:
     root.mkdir(parents=True, exist_ok=True)
     written = install_skills(root, force=True)
     agents = root / "AGENTS.md"
-    write_agents_section(agents, briefing())
+    write_agents_section(agents, briefing(interactive))
     written.append(agents)
     claude = root / "CLAUDE.md"
     if not claude.exists():
@@ -176,6 +213,14 @@ def ensure_image(
     return tag
 
 
+def _dependencies() -> list[str]:
+    """VidyaGym's own requirements (without extras), from its installed metadata."""
+
+    from importlib.metadata import requires
+
+    return [r for r in requires("vidyagym") or [] if "extra ==" not in r]
+
+
 def stage_source() -> Path:
     """Copy this VidyaGym into a mountable source tree, whether installed from a wheel or a checkout."""
 
@@ -195,10 +240,9 @@ def stage_source() -> Path:
             [
                 "[project]",
                 'name = "vidyagym"',
-                f'version = "{__version__}"',
+                f"version = {json.dumps(__version__)}",
                 'requires-python = ">=3.11"',
-                'dependencies = ["gymnasium>=1.0", "numpy>=1.26", "pydantic>=2.8", '
-                '"pyyaml>=6", "typer>=0.12"]',
+                f"dependencies = {json.dumps(_dependencies())}",
                 "[project.scripts]",
                 'vidyagym = "vidyagym.cli:main"',
                 "[build-system]",
@@ -228,7 +272,8 @@ def docker_command(
     host_os: str,
     command: Sequence[str],
     env: Sequence[str] = (),
-    interactive: bool = False,
+    tty: bool = False,
+    ask_user: bool = False,
 ) -> list[str]:
     """The `docker run` argument list. Pure: builds arguments, runs nothing."""
 
@@ -237,7 +282,7 @@ def docker_command(
         "run",
         "--rm",
         "-i",
-        *(["-t"] if interactive else []),
+        *(["-t"] if tty else []),
         "--name",
         f"vidyagym-sandbox-{int(time.time())}",
         "--add-host",
@@ -259,6 +304,8 @@ def docker_command(
         "-e",
         f"VIDYAGYM_HOST_OS={host_os}",
     ]
+    if ask_user:
+        args += ["-e", "VIDYAGYM_INTERACTIVE=1"]
     for name in env:
         args += ["-e", name]
     return args + [image, *command]
@@ -271,7 +318,7 @@ def package_status(manifests: Iterable[Manifest]) -> tuple[list[str], bool]:
 
     lines, done = [], True
     for manifest in manifests:
-        failed = [r["check"] for r in check_package(manifest.root) if not r["ok"]]
+        failed = [c.name for c in check_package(manifest.root).failed()]
         done = done and not failed
         verdict = "OK" if not failed else "NOT OK (" + ", ".join(failed) + ")"
         lines.append(f"[vidyagym] package check {manifest.root}: {verdict}")
@@ -286,11 +333,15 @@ def run_sandbox(
     env: Sequence[str] = (),
     approve: str | None = None,
     rebuild: bool = False,
+    ask_user: bool = False,
     echo: Callable[[str], None] = print,
 ) -> int:
-    """Open the sandbox: interactive bash, or run `command` headless. Returns its exit code."""
+    """Open the sandbox: interactive bash, or run `command` headless. Returns its exit code.
 
-    from vidyagym.host import HostServer, HostService, auto_approve, prompt_approve
+    The agent works hands-off unless `ask_user`, which lets it ask before important steps.
+    """
+
+    from vidyagym.host import HostServer, auto_approve, prompt_approve
     from vidyagym.launch.launchers import host_os
 
     interactive = command is None
@@ -302,7 +353,7 @@ def run_sandbox(
             "use it with --command, or review launches in .vidyagym/host.log"
         )
     root = Path(workspace).expanduser().resolve()
-    prepare_workspace(root)
+    prepare_workspace(root, interactive=ask_user)
     for name in env:
         if name not in os.environ:
             echo(f"warning: --env {name} is not set on the host; it will be empty")
@@ -318,10 +369,9 @@ def run_sandbox(
         if not interactive:
             echo(message)
 
-    service = HostService(
+    server = HostServer(
         root, approve=auto_approve if approve == "auto" else prompt_approve, log=log
-    )
-    server = HostServer(service).start()
+    ).start()
     log(f"[vidyagym host] serving {root} on {server.url} (approve={approve})")
     args = docker_command(
         docker_path=docker(),
@@ -333,7 +383,8 @@ def run_sandbox(
         host_os=host_os().value,
         command=["bash"] if interactive else ["bash", "-lc", command],
         env=env,
-        interactive=interactive and sys.stdin.isatty(),
+        tty=interactive and sys.stdin.isatty(),
+        ask_user=ask_user,
     )
     try:
         if interactive:
@@ -356,7 +407,7 @@ def run_sandbox(
                 out.flush()
                 echo(line.rstrip("\n"))
             code = process.wait()
-            lines, done = package_status(service.packages().values())
+            lines, done = package_status(server.packages().values())
             for line in lines:
                 out.write(line + "\n")
                 echo(line)

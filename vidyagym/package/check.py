@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
-from vidyagym.package.loader import (
-    entry_point,
-    load_plugin,
-    module_name,
-    read_pyproject,
+from vidyagym.checks import CheckSuite, Fail, check
+from vidyagym.package.manifest import (
+    Manifest,
+    ManifestError,
+    load_manifest,
+    qualification_path,
 )
-from vidyagym.package.manifest import Manifest, ManifestError, load_manifest
+from vidyagym.package.package import Package
+from vidyagym.schemas import Report
 
 IGNORED_DIRS = {
     ".git",
@@ -102,92 +102,85 @@ def _files(root: Path):
             yield path, relative
 
 
-def check_package(
-    directory: str | Path, *, require_qualification: bool = True
-) -> list[dict[str, Any]]:
-    root = Path(directory).expanduser().resolve()
-    results: list[dict[str, Any]] = []
-    manifest: Manifest | None = None
+class PackageChecks(CheckSuite):
+    """Is a package folder complete, consistent, and clean? Nothing is launched."""
 
-    def record(name: str, fn: Callable[[], str | None]) -> bool:
-        try:
-            detail = fn()
-        except Exception as exc:
-            results.append(
-                {"check": name, "ok": False, "detail": f"{type(exc).__name__}: {exc}"}
-            )
-            return False
-        results.append({"check": name, "ok": True, "detail": detail})
-        return True
+    manifest: Manifest
+    package: Package
+    """Set by the manifest check; later stages run only if it passed."""
 
-    def manifest_valid() -> str:
-        nonlocal manifest
-        manifest = load_manifest(root)
-        return f"id {manifest.id}, tasks {sorted(manifest.tasks)}"
+    def __init__(self, directory: str | Path, *, require_qualification: bool = True):
+        self.root = Path(directory).expanduser().resolve()
+        self.require_qualification = require_qualification
 
-    if not record("manifest", manifest_valid):
-        return results
-    assert manifest is not None
-    module = module_name(manifest.id)
+    @check("manifest", name="manifest")
+    def manifest_valid(self) -> str:
+        self.manifest = load_manifest(self.root)
+        self.package = Package(self.manifest)
+        return f"id {self.manifest.id}, tasks {sorted(self.manifest.tasks)}"
 
-    def layout() -> str:
+    @check("package")
+    def layout(self) -> str:
         required = [
             "pyproject.toml",
-            f"src/{module}/__init__.py",
-            f"src/{module}/plugin.py",
-            f"src/{module}/tasks.py",
+            f"src/{self.package.module}/__init__.py",
+            f"src/{self.package.module}/plugin.py",
+            f"src/{self.package.module}/tasks.py",
             "tests",
             "evidence",
         ]
-        if manifest.build or manifest.install:
+        if self.manifest.build or self.manifest.install:
             required.append("bridge")
-        missing = [item for item in required if not (root / item).exists()]
+        missing = [item for item in required if not (self.root / item).exists()]
         if missing:
-            raise AssertionError(f"missing {missing}")
+            raise Fail(f"missing {missing}")
         return "standard layout"
 
-    def pyproject() -> str:
-        project = read_pyproject(root).get("project", {})
-        expected = f"vidyagym-{manifest.id}"
+    @check("package")
+    def pyproject(self) -> str:
+        project = self.package.pyproject().get("project", {})
+        expected = f"vidyagym-{self.manifest.id}"
         if project.get("name") != expected:
-            raise AssertionError(
+            raise Fail(
                 f"project.name is {project.get('name')!r}, expected {expected!r}"
             )
-        target = entry_point(root, manifest.id)
+        target = self.package.entry_point()
         if target is None:
-            raise AssertionError(
-                f'no [project.entry-points."vidyagym.adapters"] {manifest.id}'
+            raise Fail(
+                f'no [project.entry-points."vidyagym.adapters"] {self.manifest.id}'
             )
         return target
 
-    def plugin_matches() -> str:
+    @check("package", name="plugin")
+    def plugin_matches(self) -> str:
         from vidyagym.runtime import require_observations
         from vidyagym.schemas import AdapterConfig
 
-        plugin = load_plugin(root, manifest.id)
+        plugin = self.package.plugin()
         declared = set(plugin.descriptor.tasks)
-        if plugin.descriptor.id != manifest.id:
-            raise AssertionError(
-                f"plugin id {plugin.descriptor.id!r} != {manifest.id!r}"
+        if plugin.descriptor.id != self.manifest.id:
+            raise Fail(
+                f"plugin id {plugin.descriptor.id!r} != {self.manifest.id!r}"
             )
-        if declared != set(manifest.tasks):
-            raise AssertionError(
-                f"plugin tasks {sorted(declared)} != manifest {sorted(manifest.tasks)}"
+        if declared != set(self.manifest.tasks):
+            raise Fail(
+                f"plugin tasks {sorted(declared)} != manifest {sorted(self.manifest.tasks)}"
             )
-        for task_id in manifest.tasks:
+        for task_id in self.manifest.tasks:
             task = plugin.create_task(task_id)
             if getattr(task, "id", None) != task_id:
-                raise AssertionError(
+                raise Fail(
                     f"task class for {task_id!r} has id {getattr(task, 'id', None)!r}"
                 )
-            config = AdapterConfig(game=manifest.id, task=task_id)
+            config = AdapterConfig(game=self.manifest.id, task=task_id)
             require_observations(plugin.create_adapter(config).observation_space, task)
         return f"{len(declared)} task(s), frames and text in the observation"
 
-    def clean_content() -> str:
+    @check("package")
+    def clean_content(self) -> str:
         problems = []
         scanned = 0
-        for path, relative in _files(root):
+        for path, relative in _files(self.root):
             scanned += 1
             name = str(relative)
             if path.suffix.lower() in RETAIL_SUFFIXES:
@@ -212,47 +205,59 @@ def check_package(
                             f"{name}: personal absolute path {match.group(0)!r}"
                         )
         if problems:
-            raise AssertionError("; ".join(problems[:20]))
+            raise Fail("; ".join(problems[:20]))
         return f"{scanned} files scanned"
 
-    def docs_current() -> str:
+    @check("package")
+    def docs_current(self) -> str:
         from vidyagym.package.docs import render_docs
 
         stale = []
-        for name, text in render_docs(root).items():
-            path = root / name
+        for name, text in render_docs(self.root).items():
+            path = self.root / name
             if not path.is_file() or path.read_text(encoding="utf-8") != text:
                 stale.append(name)
         if stale:
-            raise AssertionError(f"{stale} out of date; run `vidyagym docs {root}`")
-        return "README.md, INSTALLATION.md, AGENTS.md current"
+            raise Fail(f"{stale} out of date; run `vidyagym docs {self.root}`")
+        return "README.md, INSTALLATION.md, AGENTS.md, EVIDENCE.md current"
 
-    def qualification() -> str:
-        path = root / "evidence" / "qualification.json"
-        if not path.is_file():
-            if not require_qualification:
-                return "not qualified yet (allowed)"
-            raise AssertionError(
-                "evidence/qualification.json missing; run `vidyagym qualify <id>/<task> "
-                "--output evidence/qualification.json`"
-            )
-        report = json.loads(path.read_text(encoding="utf-8"))
-        if report.get("adapter_id") != manifest.id:
-            raise AssertionError(f"report is for {report.get('adapter_id')!r}")
-        failed = [
-            c["name"] for c in report.get("checks", []) if c["status"] == "failed"
-        ]
-        if failed:
-            raise AssertionError(f"qualification failed: {failed}")
-        return f"passed for task {report.get('task')}"
+    @check("package")
+    def qualification(self) -> str:
+        problems, passed = [], []
+        for task in self.manifest.tasks:
+            relative = qualification_path(task)
+            path = self.root / relative
+            if not path.is_file():
+                if self.require_qualification:
+                    problems.append(
+                        f"{relative} missing; run `vidyagym qualify {self.manifest.id}/{task} "
+                        f"--output {relative}`"
+                    )
+                continue
+            report = json.loads(path.read_text(encoding="utf-8"))
+            if (report.get("adapter_id"), report.get("task")) != (self.manifest.id, task):
+                problems.append(
+                    f"{relative} is for {report.get('adapter_id')}/{report.get('task')}"
+                )
+                continue
+            failed = [
+                c["name"] for c in report.get("checks", []) if c["status"] == "failed"
+            ]
+            if failed:
+                problems.append(f"{task}: qualification failed: {failed}")
+            else:
+                passed.append(task)
+        if problems:
+            raise Fail("; ".join(problems))
+        return (
+            f"passed for {', '.join(passed)}"
+            if passed
+            else "not qualified yet (allowed)"
+        )
 
-    record("layout", layout)
-    record("pyproject", pyproject)
-    record("plugin", plugin_matches)
-    record("clean_content", clean_content)
-    record("docs_current", docs_current)
-    record("qualification", qualification)
-    return results
+
+def check_package(directory: str | Path, *, require_qualification: bool = True) -> Report:
+    return PackageChecks(directory, require_qualification=require_qualification).run()
 
 
-__all__ = ["ManifestError", "check_package"]
+__all__ = ["ManifestError", "PackageChecks", "check_package"]

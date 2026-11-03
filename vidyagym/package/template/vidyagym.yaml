@@ -1,0 +1,49 @@
+# vidyagym.yaml: read by `vidyagym install`, the launcher, and make(). Schema: `vidyagym schema`.
+id: template
+display_name: Template
+# What the game binary is (windows | macos | linux | any); picks native, CrossOver, or Proton.
+platform: any
+# Host tools checked by install, e.g. ["java>=21"].
+requires: []
+# Candidate game install dirs, first existing wins; ~ and $VARS expand.
+game_dir: []
+# Builds the bridge, run in this directory, e.g. ["./gradlew", "build"].
+# build: []
+# Copies the built artifact into game_dir, e.g. {from: bridge/build/libs/*.jar, to: mods/}.
+# install: {}
+# Starts game + bridge, run in this directory. Expands {port}, {game_dir}, {python}, {steam},
+# and {width} {height} from window. `vidyagym new --game` fills in the game's executable.
+# launch: []
+# Game window size (WIDTHxHEIGHT) for {width} and {height}; make(..., window="1920x1080") overrides.
+window: 1280x720
+# Size of the pixels observation (WIDTHxHEIGHT); the bridge gets it as options.frame [height, width]
+# on every reset and scales its capture to it. make(..., frame="640x360") overrides.
+frame: 128x128
+# How launch is started: a method from `vidyagym host methods <id>` (native, native-steam,
+# steam, crossover, crossover-steam, proton, proton-steam), or auto for the recommended one.
+launch_via: auto
+port: 7777
+# Steam games: the app id (`vidyagym new --game` fills it in). Enables the *-steam methods,
+# which start Steam first and set SteamAppId, and steam, where the Steam client starts the game.
+# steam_app: 730
+# The game install, its Steam userdata, and settings_dirs are snapshotted before each launch and
+# restored after it. List here only paths under game_dir the game may keep changing, e.g. logs/*.
+# game_writes: []
+# settings_dirs: []
+# Seconds: game boot to bridge listening; longest reset; longest step (a slower step ends the
+# episode as step_timeout).
+ready_timeout_s: 180
+reset_timeout_s: 120
+step_timeout_s: 30
+# The decision clock (docs/REAL_TIME_STEPPING.md). The game always runs live. Real-time games:
+# step_hz decisions per second (the game's tick rate or less). Turn-based or animated games:
+# `until: ready`, so a step returns once the game accepts input again (one step, one decision).
+timing:
+  step_hz: 10
+  until: period
+tasks:
+  template-task: TODO one-line description of the task.
+# Known limitations, shown in README.md and INSTALLATION.md.
+notes: []
+# Extra "symptom": "fix" entries for INSTALLATION.md.
+troubleshooting: {}

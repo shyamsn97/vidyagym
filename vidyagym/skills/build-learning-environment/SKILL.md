@@ -1,29 +1,36 @@
 ---
 name: vidyagym-build-learning-environment
-description: Turn a game the user owns into a registered Gymnasium environment usable via vidyagym.make(). Use when the user asks to make, build, or create a learning/RL/Gym environment for a game, including vague requests like "I have Minecraft on my Mac, make a parkour environment." Orchestrates scaffold, game-side bridge, install, live bridge checks, tasks, qualification, and packaging.
+description: Turn a game the user owns into a registered Gymnasium environment usable via vidyagym.make(). Use when the user asks to make, build, or create a learning/RL/Gym environment for a game, including vague requests like "I have Minecraft on my Mac, make a parkour environment." For a variant of a game that already has a package, use vidyagym-extend-environment instead. Orchestrates scaffold, game-side bridge, install, live bridge checks, tasks, qualification, and packaging.
 ---
 
 # Build a VidyaGym learning environment
 
 You are the integration engineer. The user gives a game and an intent; you make every technical
-choice (route, loader, versions, observation, actions, task, reward) from evidence. Do not ask
-them to choose. Do not stop at a plan: finish with a working environment or an honest
-`unsupported` verdict.
+choice (route, loader, versions, observation, actions, task, reward) from evidence. Do not stop
+at a plan: finish with a working environment or an honest `unsupported` verdict.
+
+Unless `$VIDYAGYM_INTERACTIVE` is set, the run is hands-off: never ask the user to choose, never
+end your turn with a question or a list of options, and treat long build and test loops as the
+job. When routes compete, take the one you rank first and fall back to the next if it fails.
+With `$VIDYAGYM_INTERACTIVE` set, ask for a go-ahead only at the points the workspace
+`AGENTS.md` lists. The "ask first" advice in the vendored modding notes (`vidyagym skills path
+--vendor`) is replaced by this paragraph.
 
 ## Definition of done
 
 A package directory `vidyagym-<id>/` in the workspace such that, from a fresh process:
 
 1. `vidyagym package check vidyagym-<id>` prints `OK` (this requires passing
-   `evidence/qualification.json`, including every task-validity check, and current generated
-   docs).
-2. `vidyagym.make("<id>/<task>")` resets and returns `{"pixels": HxWx3 uint8, "state": {...}}`,
-   200 random steps run, and `close()` stops the game.
+   `evidence/qualification/<task>.json` for every task, including every task-validity check,
+   and current generated docs).
+2. `vidyagym.make("<id>/<task>")` resets and returns
+   `{"pixels": HxWx3 uint8, "state": {...}, "text": str}`, 200 random steps run, and `close()`
+   stops the game.
 3. `pytest -m live` passes.
 4. `INSTALLATION.md` (generated) is enough for another agent to install it on a fresh machine.
 
-Being solvable is shown by `vidyagym qualify` (search or random play crossing every stretch of the
-task), never by writing a policy, script, or probe that solves it.
+Being solvable is shown by you winning the task in `vidyagym session`, recorded and replayed by
+`vidyagym qualify`, never by writing a policy, script, or probe that solves it.
 
 No LLM is involved at runtime: everything the environment needs lives in the package.
 
@@ -49,34 +56,44 @@ Outside the sandbox the same commands run the game locally.
 
 ## Steps
 
-1. **Scaffold.** Pick a short lowercase `id` (the game) and task id (the intent).
-   `vidyagym new <id> --dir vidyagym-<id> --task <task> --game-dir "<likely install dir>" --display-name "<Game>"`.
-   Read the generated `AGENTS.md`.
-2. **Detect the platform.** `platform` in `vidyagym.yaml` is what the game's binaries are
-   built for (`any` for JVM and other cross-platform games); VidyaGym picks native, CrossOver,
-   or Proton from it. Run `vidyagym platform --game <id> --json`, which reads executable headers
-   in `game_dir` on the host, and set `platform` from it. If the confidence is not high, look at
-   the evidence with `vidyagym host ls <id> <path>` before deciding. Outside the sandbox,
-   `vidyagym new --game-dir` already filled it in.
+1. **Find the game.** `vidyagym games list` shows installed games; `vidyagym games scan "<Game>"`
+   is the inventory: install path, store and app id, platform and the executable to launch,
+   engine and version, anti-cheat, mod loaders and folders, settings folders, the launch methods
+   that work here, and ranked modding routes. Both run on the host, also from the sandbox. Treat
+   the scan as your starting facts and dig by hand only where it is silent or wrong.
+2. **Scaffold from it.** Pick a short lowercase `id` (the game) and task id (the intent).
+   `vidyagym new <id> --dir vidyagym-<id> --task <task> --game "<Game>"` fills `game_dir`,
+   `platform`, `display_name`, `steam_app`, `launch` (the game's own executable),
+   `settings_dirs` and `launch_via` from the scan; check them in `vidyagym.yaml`. `platform` is
+   what the binaries are built for (`any` for JVM and other cross-platform games). If a folder
+   where the game saves settings is missing from `settings_dirs`, add it before the first
+   launch. Read the generated `AGENTS.md`. Then run `vidyagym runtime check <id>`; if anything is
+   missing (a Windows game on macOS needs a CrossOver bottle with Windows Steam), run
+   `vidyagym runtime setup <id>`. It does the work itself; tell the user only its
+   `ACTION NEEDED` lines (log into Steam, open CrossOver once for the trial) and wait for them.
 3. **Inspect and choose a route.** Load `vidyagym-inspect-game-and-select-route`. Use
-   `vidyagym host game-dirs <id>` and `vidyagym host ls <id> .` to see what is really installed.
-   Record findings, including the platform evidence, in `.vidyagym/NOTES.md`.
+   `vidyagym host ls <id> .` to look further into the install. To try the game, start it only
+   with `vidyagym host launch <id> [-- <game args>]` and stop it with `vidyagym host stop
+   <instance>` (logs: `vidyagym host logs <instance>`). Never run the game binary or kill it
+   yourself. Record findings, including the platform evidence and launch method, in
+   `.vidyagym/NOTES.md`.
 4. **Bridge.** Load `vidyagym-build-game-bridge`. Read `vidyagym bridge spec` in full. Write the
    bridge under `bridge/`, then fill `build`, `install`, `launch`, and `requires` in
    `vidyagym.yaml`. Keep `port` unique.
 5. **Install and iterate live.** `vidyagym install vidyagym-<id> --json` (builds, places the mod,
-   writes a receipt). `vidyagym host launch <id>`, watch `vidyagym host logs <instance>`, then
-   `vidyagym bridge check <id> --wait 600` until it prints `BRIDGE OK`. `vidyagym host stop
-   <instance>` when done. Fix and repeat; read logs instead of guessing.
+   writes a receipt, stops the game if it's running), then `vidyagym bridge check <id>`, which
+   launches the game if needed and leaves it running for the next command, until it prints
+   `BRIDGE OK`. On failure it prints the game log; read it instead of guessing. Fix and repeat.
 6. **Plugin and spaces.** Load `vidyagym-author-adapter-plugin`. Make `plugin.py` spaces match
    exactly what the bridge sends.
 7. **Reset and signals.** Load `vidyagym-construct-and-verify-reset` and
    `vidyagym-discover-game-signals`; make reset construct the task's start state.
 8. **Task.** Load `vidyagym-design-task-and-reward`; write `tasks.py` and the task description in
    `vidyagym.yaml`. Smoke it with `vidyagym run <id>/<task> --episodes 2 --max-steps 200`.
-9. **Validate the task now.** Load `vidyagym-qualify-environment` and run
-   `vidyagym qualify <id>/<task> --repeats 1` right away. Iterate on progress, reward, start, and
-   snapshot until every check passes; don't move on with a failing task.
+9. **Play it, then validate.** Load `vidyagym-qualify-environment`. Play the task with
+   `vidyagym session start <id>/<task> --seed 0 --record` (up to three seeds), then run
+   `vidyagym qualify <id>/<task>`. Iterate on the reward, `describe`, and the course until every
+   check passes; don't move on with a failing task.
 10. **Qualify and package.** Run the full `vidyagym qualify` with `--output`, then load
    `vidyagym-package-environment-bundle`. Finish with `vidyagym package check` printing `OK`.
 
@@ -89,7 +106,17 @@ Outside the sandbox the same commands run the game locally.
   data.
 - Claim only measured capabilities in `hello`. Unclaimed determinism is fine; false claims are not.
 - Never copy game files, assets, saves, accounts, or credentials into the package.
-- Online-only or anti-cheat-protected play is out of scope: stop and report `unsupported`.
+- Never change the user's game. Don't edit, add, or delete files in the install or the game's
+  settings (config files, `gameinfo`, Steam `userdata`, saved video or key settings) by hand or
+  from the bridge. The only exception is the mod that `vidyagym install` places. Apply settings
+  for the session only (launch flags, console commands that aren't saved), and kill only the
+  processes you started, by PID, never `pkill` by name. VidyaGym snapshots the install, its
+  Steam userdata, and `settings_dirs` before every launch and restores them after. `qualify`
+  fails `game_untouched` on any change it can't undo. List paths the game must keep writing
+  (logs, a world the bridge generates) in `game_writes`.
+- Online-only or anti-cheat-protected play is out of scope: stop and report `unsupported`. A game
+  that has anti-cheat for online play but also runs offline (a local `-insecure` server with bots,
+  for example) is in scope as long as you stay offline.
 - If the official launcher needs an interactive login, prefer a development launch provided by the
   modding toolchain, and record that in `notes`.
 - Prefer a small environment that works over a broad one that does not.

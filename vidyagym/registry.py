@@ -65,6 +65,17 @@ def plugins() -> dict[str, AdapterPlugin]:
 
 
 def get_plugin(adapter_id: str) -> AdapterPlugin:
+    """The plugin for `adapter_id`; loads only its own entry point when one is named after it,
+    so a broken package elsewhere does not get in the way."""
+
+    for plugin in _builtins():
+        if plugin.descriptor.id == adapter_id:
+            return plugin
+    for entry_point in entry_points(group=ENTRY_POINT_GROUP):
+        if entry_point.name == adapter_id:
+            plugin = _coerce_plugin(entry_point.load())
+            if plugin.descriptor.id == adapter_id:
+                return plugin
     try:
         return plugins()[adapter_id]
     except KeyError as exc:

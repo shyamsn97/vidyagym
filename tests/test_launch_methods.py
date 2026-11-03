@@ -1,0 +1,321 @@
+"""Launch methods (native, *-steam, steam), local instances, and game discovery."""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import gymnasium as gym
+import numpy as np
+import pytest
+from typer.testing import CliRunner
+
+from vidyagym.bridge.client import frame_option
+from vidyagym.cli import app
+from vidyagym.host import HostServer, LocalHost, RemoteHost, auto_approve
+from vidyagym.launch import game as game_module
+from vidyagym.launch import methods, runtime
+from vidyagym.launch.game import Game, LaunchError, _running
+from vidyagym.launch.launchers import UnsupportedPlatform
+from vidyagym.package.manifest import Manifest, Platform, load_manifest, parse_resolution
+from vidyagym.paths import games_dir
+from vidyagym.runtime.env import with_frame
+from vidyagym.vendor.universal_modder.um import scan as um_scan
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+
+ENV_SCRIPT = """\
+import json, os, pathlib, sys, time
+out = pathlib.Path(sys.argv[1])
+keys = ["SteamAppId", "SteamGameId", "VIDYAGYM_BRIDGE_PORT"]
+out.write_text(json.dumps({"env": {k: os.environ.get(k) for k in keys}, "argv": sys.argv[2:]}))
+time.sleep(60)
+"""
+
+
+def manifest(**fields) -> Manifest:
+    base = {"id": "m", "platform": "any", "port": 1, "tasks": {"a": "b"}}
+    return Manifest.model_validate({**base, **fields})
+
+
+@pytest.fixture
+def steam_here(monkeypatch, tmp_path):
+    """A Steam client "installed" here that never needs starting."""
+
+    exe = tmp_path / "steam-client"
+    exe.write_text("")
+    monkeypatch.setattr(runtime, "native_steam_exe", lambda: str(exe))
+    started = []
+    monkeypatch.setattr(runtime, "ensure_native_steam", lambda: started.append(True))
+    return started
+
+
+def env_package(tmp_path: Path, extra: str = "", argv: str = "") -> Path:
+    game = tmp_path / "Game"
+    game.mkdir()
+    package = tmp_path / "ws" / "pkg"
+    package.mkdir(parents=True)
+    (package / "envgame.py").write_text(ENV_SCRIPT)
+    (package / "vidyagym.yaml").write_text(f"""\
+id: envgame
+platform: any
+game_dir: ["{game}"]
+launch: ["{{python}}", "envgame.py", "{tmp_path / 'env.json'}"{argv}]
+port: 47124
+steam_app: 4242
+{extra}tasks:
+  main: x
+""")
+    return package
+
+
+def read_env(tmp_path: Path) -> dict:
+    path = tmp_path / "env.json"
+    deadline = time.monotonic() + 20
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return json.loads(path.read_text())
+
+
+# --------------------------------------------------------------------------- choosing
+
+
+def test_steam_games_recommend_steam_env_then_plain_then_client(steam_here, tmp_path):
+    m = manifest(steam_app=730, launch=["{game_dir}/game"], game_dir=[str(tmp_path)])
+    found = {c.name: c for c in methods.choices(m, Platform.MACOS)}
+    assert found["native-steam"].available and "SteamAppId=730" in found["native-steam"].reason
+    assert found["native"].available and found["steam"].available
+    assert not found["crossover"].available and not found["proton-steam"].available
+    assert methods.recommended(m, Platform.MACOS).name == "native-steam"
+
+    assert methods.recommended(manifest(launch=["x"]), Platform.MACOS).name == "native"
+    no_launch = methods.choices(manifest(steam_app=730, game_dir=[str(tmp_path)]), Platform.MACOS)
+    assert [c.name for c in no_launch if c.available] == ["steam"]
+    assert "no launch command" in next(c for c in no_launch if c.name == "native").reason
+
+
+def test_resolve_by_method_launcher_alias_and_errors(steam_here, monkeypatch):
+    monkeypatch.delenv("VIDYAGYM_LAUNCHER", raising=False)
+    m = manifest(steam_app=730, launch=["x"], platform="macos")
+    assert methods.resolve(m, host=Platform.MACOS).name == "native-steam"
+    assert methods.resolve(m, "native", host=Platform.MACOS).name == "native"
+    assert methods.resolve(m, launcher="native", host=Platform.MACOS).name == "native-steam"
+    monkeypatch.setenv("VIDYAGYM_LAUNCH_VIA", "native")
+    assert methods.resolve(m, host=Platform.MACOS).name == "native"
+    with pytest.raises(UnsupportedPlatform, match="unknown launch method"):
+        methods.resolve(m, "warp", host=Platform.MACOS)
+    with pytest.raises(LaunchError, match="proton"):
+        methods.resolve(m, "proton", host=Platform.MACOS)
+    with pytest.raises(LaunchError, match="no steam_app"):
+        methods.resolve(manifest(launch=["x"]), "native-steam", host=Platform.MACOS)
+
+
+def test_windows_game_on_linux_can_use_steams_own_proton(steam_here, monkeypatch, tmp_path):
+    monkeypatch.setenv("VIDYAGYM_UMU_RUN", "no-such-umu")
+    m = manifest(platform="windows", steam_app=730, launch=["x"], game_dir=[str(tmp_path)])
+    found = {c.name: c for c in methods.choices(m, Platform.LINUX)}
+    assert not found["proton-steam"].available and "umu" in found["proton-steam"].reason
+    assert found["steam"].available
+    assert methods.recommended(m, Platform.LINUX).name == "steam"
+
+
+# --------------------------------------------------------------------------- launching
+
+
+def test_steam_env_method_sets_app_id_and_passes_args(tmp_path, steam_here):
+    package = load_manifest(env_package(tmp_path))
+    handle = Game(package, via="native-steam").launch(args=["--fast"])
+    try:
+        seen = read_env(tmp_path)
+    finally:
+        handle.stop()
+    assert seen["env"]["SteamAppId"] == seen["env"]["SteamGameId"] == "4242"
+    assert seen["argv"] == ["--fast"]
+    assert steam_here == [True]
+    state = json.loads((games_dir() / "envgame-47124.json").read_text())
+    assert state["method"] == "native-steam" and state["command"][-1] == "--fast"
+
+
+def test_plain_method_sets_no_steam_env(tmp_path, steam_here):
+    package = load_manifest(env_package(tmp_path))
+    handle = Game(package, via="native").launch()
+    try:
+        assert read_env(tmp_path)["env"]["SteamAppId"] is None
+    finally:
+        handle.stop()
+    assert steam_here == []
+
+
+def test_steam_client_method_adopts_and_stops_the_game(tmp_path, steam_here, monkeypatch):
+    package_dir = env_package(tmp_path, "ready_timeout_s: 15\n")
+    fake = tmp_path / "Game" / "fakegame.sh"
+    fake.write_text("#!/bin/sh\nsleep 60\n")
+    fake.chmod(0o755)
+    starter = (
+        "import subprocess, sys; "
+        f"subprocess.Popen([{str(fake)!r}], start_new_session=True)"
+    )
+    monkeypatch.setattr(
+        game_module, "steam_client_command", lambda m, l, a=(): [sys.executable, "-c", starter]
+    )
+    handle = Game(load_manifest(package_dir), via="steam").launch()
+    assert handle.adopted and _running(handle.pid)
+    assert "adopted" in (games_dir() / "envgame-47124.pid").read_text()
+    with pytest.raises(LaunchError, match="already running"):
+        Game(load_manifest(package_dir), via="steam").launch()
+    handle.stop()
+    assert not _running(handle.pid)
+
+
+def test_local_host_start_status_logs_stop(tmp_path, steam_here):
+    package_dir = env_package(tmp_path)
+    local = LocalHost(package_dir.parent)
+    started = local.start("envgame", via="native", args=["x"])
+    assert started["instance"] == "envgame-47124" and started["method"] == "native"
+    read_env(tmp_path)
+    assert local.status("envgame-47124")["alive"]
+    assert "envgame-47124" in [i["instance"] for i in local.instances()["instances"]]
+    assert local.logs("envgame-47124")["instance"] == "envgame-47124"
+    stopped = local.stop("envgame-47124")
+    assert stopped["stopped"] == started["pid"] and stopped["guard"] is not None
+    assert not local.status("envgame-47124")["alive"]
+
+
+def test_host_service_methods_launch_via_args_and_scan_limits(tmp_path, steam_here):
+    package_dir = env_package(tmp_path)
+    server = HostServer(package_dir.parent, approve=auto_approve, log=lambda m: None).start()
+    try:
+        client = RemoteHost(server.url, server.token)
+        listed = client.methods("envgame")
+        assert listed["recommended"] == "native-steam"
+        reply = client.start("envgame", via="native", args=["--windowed"])
+        assert reply["method"] == "native" and reply["command"][-1] == "--windowed"
+        assert read_env(tmp_path)["argv"] == ["--windowed"]
+        client.stop(reply["instance"])
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        with pytest.raises(LaunchError, match="403"):
+            client.scan(str(elsewhere))
+        assert client.scan(str(tmp_path / "Game"))["path"] == str(tmp_path / "Game")
+    finally:
+        server.stop()
+
+
+# --------------------------------------------------------------------------- resolution
+
+
+def test_parse_resolution():
+    assert parse_resolution("1920x1080") == (1920, 1080)
+    assert parse_resolution((640, 360)) == (640, 360)
+    for bad in ("1920", "0x10", "10 x 10", (0, 5)):
+        with pytest.raises(ValueError):
+            parse_resolution(bad)
+    with pytest.raises(ValueError):
+        manifest(window="big")
+
+
+def test_window_fills_width_and_height_in_launch(tmp_path):
+    m = load_manifest(env_package(tmp_path, argv=', "-w", "{width}", "-h", "{height}"'))
+    assert Game(m, via="native").command(1)[-4:] == ["-w", "1280", "-h", "720"]
+    assert Game(m, via="native", window="800x600").command(1)[-4:] == ["-w", "800", "-h", "600"]
+    with pytest.raises(LaunchError, match="window"):
+        Game(m, via="native", window="huge")
+
+
+def test_host_service_passes_the_window_through(tmp_path, steam_here):
+    package_dir = env_package(tmp_path, argv=', "{width}x{height}"')
+    server = HostServer(package_dir.parent, approve=auto_approve, log=lambda m: None).start()
+    try:
+        client = RemoteHost(server.url, server.token)
+        reply = client.start("envgame", via="native", window="1024x576")
+        assert reply["command"][-1] == "1024x576"
+        assert read_env(tmp_path)["argv"] == ["1024x576"]
+        client.stop(reply["instance"])
+    finally:
+        server.stop()
+
+
+def test_frame_from_manifest_and_per_environment(tmp_path):
+    from vidyagym import SimplePlugin
+    from vidyagym.schemas import AdapterConfig
+
+    package = env_package(tmp_path, extra="frame: 320x180\n")
+    space = gym.spaces.Dict(
+        {
+            "pixels": gym.spaces.Box(0, 255, shape=(8, 8, 3), dtype=np.uint8),
+            "state": gym.spaces.Box(0, 1, shape=(1,)),
+        }
+    )
+    plugin = SimplePlugin.from_manifest(
+        package, observation_space=space, action_space=gym.spaces.Discrete(2), tasks={"main": object}
+    )
+    config = AdapterConfig(game="envgame", task="main")
+    adapter = plugin.create_adapter(config)
+    assert adapter.observation_space["pixels"].shape == (180, 320, 3)
+    assert frame_option(adapter.observation_space) == {"frame": [180, 320]}
+    assert "state" in adapter.observation_space.spaces
+    wide = plugin.create_adapter(config.model_copy(update={"options": {"frame": "640x360"}}))
+    assert wide.observation_space["pixels"].shape == (360, 640, 3)
+    assert with_frame(space, None) is space
+
+
+# --------------------------------------------------------------------------- discovery
+
+
+MACHO = b"\xcf\xfa\xed\xfe" + b"\x0c\x00\x00\x01" + b"\0" * 4 + (2).to_bytes(4, "little")
+
+
+@pytest.fixture
+def steam_library(tmp_path, monkeypatch):
+    root = tmp_path / "Steam"
+    apps = root / "steamapps"
+    game = apps / "common" / "Fake Game 2"
+    bundle = game / "FakeGame2.app" / "Contents"
+    (bundle / "MacOS").mkdir(parents=True)
+    (bundle / "MacOS" / "Fake Game 2").write_bytes(MACHO + b"\0" * 4096)
+    (bundle / "MacOS" / "CrashReporter").write_bytes(MACHO + b"\0" * 8192)
+    import plistlib
+
+    (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "Fake Game 2"}))
+    (apps / "appmanifest_4242.acf").write_text(
+        '"AppState"\n{\n\t"appid"\t\t"4242"\n\t"name"\t\t"Fake Game 2"\n'
+        '\t"installdir"\t\t"Fake Game 2"\n}\n'
+    )
+    monkeypatch.setattr(um_scan, "steam_roots", lambda: [root])
+    monkeypatch.setattr(um_scan, "is_mac", lambda: True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "user"))
+    (tmp_path / "user" / "Library/Application Support/FakeGame2").mkdir(parents=True)
+    return game
+
+
+def test_scan_finds_app_id_bundle_executable_and_compact_settings(steam_library, steam_here):
+    from vidyagym.games import list_games, scan_game
+
+    assert [g["appid"] for g in list_games()] == ["4242"]
+    report = scan_game("fake game 2")
+    assert report["appid"] == "4242" and report["platform"] == "macos"
+    assert report["executable"] == "FakeGame2.app/Contents/MacOS/Fake Game 2"
+    assert report["settings_dirs"] == ["~/Library/Application Support/FakeGame2"]
+    assert {m["method"] for m in report["launch_methods"]} == set(methods.BY_NAME)
+
+
+def test_new_from_game_fills_the_manifest(steam_library, steam_here, tmp_path, monkeypatch):
+    monkeypatch.setattr(methods, "host_os", lambda: Platform.MACOS)
+    root = tmp_path / "pkg"
+    result = CliRunner().invoke(app, ["new", "fake", "--dir", str(root), "--game", "Fake Game 2"])
+    assert result.exit_code == 0, result.stdout
+    m = load_manifest(root)
+    assert m.steam_app == 4242 and m.platform is Platform.MACOS
+    assert m.launch == ["{game_dir}/FakeGame2.app/Contents/MacOS/Fake Game 2"]
+    assert m.settings_dirs == ["~/Library/Application Support/FakeGame2"]
+    assert m.launch_via == "native-steam" and m.display_name == "Fake Game 2"
+    missing = CliRunner().invoke(app, ["new", "nope", "--dir", str(tmp_path / "n"), "--game", "zzz"])
+    assert missing.exit_code == 1 and "no installed game" in missing.output
+
+
+def test_known_games_skip_sequels():
+    assert um_scan.known_game("slay the spire") is not None
+    assert um_scan.known_game("slay the spire 2") is None
+    assert um_scan.known_game("terraria: journey's end") is not None

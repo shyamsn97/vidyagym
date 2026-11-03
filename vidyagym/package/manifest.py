@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import re
+from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -15,11 +17,46 @@ from vidyagym.schemas import AdapterDescriptor
 MANIFEST_NAME = "vidyagym.yaml"
 
 
+def qualification_path(task: str) -> str:
+    """Where a package keeps `vidyagym qualify --output` for one task, relative to its root."""
+
+    return f"evidence/qualification/{task}.json"
+
+
+RESOLUTION = r"^[1-9][0-9]*x[1-9][0-9]*$"
+
+
+def parse_resolution(value: str | Sequence[int]) -> tuple[int, int]:
+    """`'1280x720'` or `(1280, 720)` as `(width, height)`."""
+
+    if isinstance(value, str):
+        if not re.match(RESOLUTION, value.strip()):
+            raise ValueError(f"resolution must look like 1280x720, got {value!r}")
+        width, height = value.strip().split("x")
+        return int(width), int(height)
+    width, height = (int(v) for v in value)
+    if width < 1 or height < 1:
+        raise ValueError(f"resolution must be positive, got {value!r}")
+    return width, height
+
+
 class Platform(StrEnum):
     ANY = "any"
     WINDOWS = "windows"
     MACOS = "macos"
     LINUX = "linux"
+
+
+LaunchVia = Literal[
+    "auto",
+    "native",
+    "native-steam",
+    "steam",
+    "crossover",
+    "crossover-steam",
+    "proton",
+    "proton-steam",
+]
 
 
 class InstallStep(BaseModel):
@@ -65,12 +102,108 @@ class Manifest(BaseModel):
     )
     launch: list[str] | None = Field(
         default=None,
-        description="Command that starts the game with the bridge. Supports {game_dir} and {port}.",
+        description=(
+            "Command that starts the game with the bridge. Supports {game_dir}, {port}, "
+            "{python}, {steam}, and {width} and {height} from window."
+        ),
+    )
+    window: str = Field(
+        default="1280x720",
+        pattern=RESOLUTION,
+        description=(
+            "Game window size as WIDTHxHEIGHT; fills {width} and {height} in launch. "
+            "Override it per launch with make(..., window='1920x1080') or "
+            "`vidyagym host launch --window 1920x1080`."
+        ),
+    )
+    frame: str | None = Field(
+        default=None,
+        pattern=RESOLUTION,
+        description=(
+            "Size of the pixels observation as WIDTHxHEIGHT, e.g. '320x180'; replaces the "
+            "plugin's pixels shape. Override it per environment with "
+            "make(..., frame='640x360'). The bridge receives it as options.frame "
+            "[height, width] on every reset and scales its capture to it."
+        ),
+    )
+    launch_via: LaunchVia = Field(
+        default="auto",
+        description=(
+            "How the launch command is started: a method from `vidyagym host methods <id>` "
+            "(native, native-steam, steam, crossover, crossover-steam, proton, proton-steam), "
+            "or auto for the recommended one."
+        ),
     )
     port: int = Field(ge=1, le=65535, description="TCP port the bridge listens on.")
+    steam_app: int | None = Field(
+        default=None,
+        description=(
+            "Steam app id of a Steam game (`vidyagym new --game` fills it in). It enables the "
+            "*-steam launch methods, which start the right Steam client first and set "
+            "SteamAppId, and the steam method, where Steam starts the game. On macOS, "
+            "`vidyagym runtime setup` prepares Windows Steam in a CrossOver bottle. `{steam}` "
+            "in launch is the Steam executable."
+        ),
+    )
+    game_writes: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Globs under the game directory the game may change at runtime and keep, e.g. "
+            "'logs/*'. Everything else there, and in the game's Steam userdata and "
+            "settings_dirs, is snapshotted before each launch and restored after it."
+        ),
+    )
+    settings_dirs: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Extra folders where the game saves user settings outside the game directory "
+            "(Steam userdata is found automatically); restored after each launch."
+        ),
+    )
     ready_timeout_s: float = Field(
         default=180, gt=0, description="How long to wait for the bridge after launch."
     )
+    reset_timeout_s: float = Field(
+        default=120, gt=0, description="Longest a reset may take before it fails."
+    )
+    step_timeout_s: float = Field(
+        default=30,
+        gt=0,
+        description=(
+            "Longest a bridge request may take (with timing until: ready, the wait for the "
+            "game to accept input); a slower one ends the episode."
+        ),
+    )
+    timing: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "Decision-clock settings the game needs, over VidyaGym's defaults (see "
+            "docs/REAL_TIME_STEPPING.md): step_hz, capture_at, max_overrun, until ('period' "
+            "for real time, 'ready' for turn-based or animated games: a step returns once the "
+            "game accepts input again), action_buffer, frame_stack, wait_on_done, fps_cap, "
+            "latency_ms, benchmark, smoothing, limits, on_violation. The host file "
+            "~/.vidyagym/timing.yaml and make(..., timing=...) override it."
+        ),
+    )
+    fps_cap_args: list[str] | None = Field(
+        default=None,
+        description=(
+            "Launch arguments that cap the game's own frame rate, with {fps} for the cap, "
+            "e.g. ['+fps_max', '{fps}']; used when timing.fps_cap is set. Without them "
+            "VidyaGym uses DXVK's limiter under CrossOver or Proton, or MangoHud on Linux."
+        ),
+    )
+
+    @field_validator("timing")
+    @classmethod
+    def _timing(cls, value: dict[str, Any]) -> dict[str, Any]:
+        from vidyagym.runtime.timing import Timing, TimingError
+
+        try:
+            Timing().replace(value)
+        except TimingError as exc:
+            raise ValueError(str(exc)) from None
+        return value
     tasks: dict[str, str] = Field(
         min_length=1, description="Task id to one-line description."
     )
@@ -108,6 +241,7 @@ class Manifest(BaseModel):
             version=version or _distribution_version(self.id),
             display_name=self.display_name or self.id,
             tasks=self.tasks,
+            timing=self.timing,
         )
 
     def game_dir_candidates(self) -> list[Path]:

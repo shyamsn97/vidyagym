@@ -189,6 +189,11 @@ the architecture without making the hardest commercial title the critical path.
   reward-hacking defenses.
 - [TASK_VALIDATION.md](TASK_VALIDATION.md) — how other work proves generated tasks valid and solvable,
   and the proposed task-validity checks for `vidyagym qualify`.
+- [REAL_TIME_STEPPING.md](REAL_TIME_STEPPING.md) — plan: live games, the host-side decision clock, `make(timing=...)`, bridge protocol v2.
+- [REAL_TIME_RESEARCH.md](REAL_TIME_RESEARCH.md) — how prior work trains and runs agents in live games
+  without freezing, and the proposed real-time stepping mode.
+- [REAL_TIME_ALGORITHMS.md](REAL_TIME_ALGORITHMS.md) — pseudocode for every real-time and delay-aware
+  algorithm cited, with its paper and equations.
 - [SAFETY_LEGAL_AND_DISTRIBUTION.md](SAFETY_LEGAL_AND_DISTRIBUTION.md) — offline boundary, anti-cheat,
   provenance, ownership, and packaging.
 - [ROADMAP.md](ROADMAP.md) — phased implementation and evaluation plan.

@@ -127,36 +127,42 @@ Game-side code (a Fabric mod, BepInEx plugin, UE4SS Lua module, native DLL, emul
 source-port patch) speaks the [bridge protocol](BRIDGE_PROTOCOL.md), and the generic `BridgeAdapter`
 implements `GameAdapter` for all of them. The Python environment does not need to know which.
 
-## 5. The step transaction
+## 5. The real-time step
 
-The most important runtime primitive is a transactional frame barrier:
+The game runs live at its own speed. VidyaGym never pauses, slows, advances, or reads the game's
+clock; it owns a decision clock on the host instead (an elastic schedule from
+[rtgym](https://github.com/yannbouteiller/rtgym), MIT), and the bridge only applies inputs and
+reports what the game shows, with ages ([REAL_TIME_STEPPING.md](REAL_TIME_STEPPING.md)):
 
 ```text
-policy action A_k
-    ↓ validate and clamp
-actuator applies A_k for N game ticks
+step(A_k):
+    join period k                  # observe ran at t_capture, holding A_{k-1}
+    begin period k+1, act(A_k)     # the action takes effect at once and is held
+    obs_k, events (t_{k-1}, t_k]   # times from the bridge's ages, on the host clock
+    task evaluator: reward, termination
     ↓
-backend advances or observes exactly N ticks
-    ↓ receipt {start_tick, end_tick, action_seq}
-sensors sample state labeled end_tick
-event source drains (previous_end_tick, end_tick]
-task evaluator computes reward and terminal state
-    ↓
-StepResult {observation, reward, terminated, truncated, info}
+(obs_k, reward, terminated, truncated, info{t, action_seq, timing{...}})
 ```
+
+The observation a step returns reflects the previous held action; the observation-to-action
+delay is one period, and the agent's thinking time sits inside it. With `timing: {until: ready}`
+(turn-based and animated games) a step instead acts, waits a period, and polls until the game
+reports `ready` for that action.
 
 Required invariants:
 
-1. Every observation includes a monotonically increasing game tick or bridge epoch.
-2. Every event has a tick and monotonic sequence number.
-3. `step()` never mixes pre-action pixels with post-action semantic state.
-4. Reward is derived only from events/state inside the transition interval.
-5. A repeated request ID is idempotent or rejected.
-6. Timeouts produce `truncated=True`, never a fabricated terminal success/failure.
-7. On bridge loss or game crash, the environment truncates with a typed cause.
-
-Backends without pause/advance control can only provide a **real-time approximate barrier**. Their manifest
-must report timing jitter and stale-frame rate.
+1. Every observation carries the reset's `epoch` and the `seq` of the newest applied action; an
+   older `seq` than the one sent is a stale observation.
+2. Every event has a strictly increasing sequence number and an age, so it lands in the step
+   whose period it happened in.
+3. Every step reports its measurements (`inference_duration`, `get_obs_duration`,
+   `send_control_duration`, `step_duration`, `time_step_duration`, `frame_age`, `obs_age`,
+   `frame_interval`) and whether they stayed within `Limits`.
+4. Reward is derived only from events and state of the step's period.
+5. Timeouts produce `truncated=True`, never a fabricated terminal success or failure.
+6. On bridge loss or game crash, the environment truncates with a typed cause.
+7. A saved trace re-verifies offline (`vidyagym trace verify`): clock, limits, sequence,
+   freshness, and reward replay.
 
 ## 6. Transport
 
@@ -169,20 +175,12 @@ The reference transport is a local, versioned binary protocol over:
 Loopback services must bind to `127.0.0.1`, use a per-launch random token, accept one supervisor-owned
 client, limit message sizes, and expose no arbitrary memory or code-execution command to the trainer.
 
-Suggested message envelope:
+Messages are newline-delimited JSON with raw frame bytes after a `pixels` header
+([BRIDGE_PROTOCOL.md](BRIDGE_PROTOCOL.md), version 2):
 
 ```json
-{
-  "protocol": "vidyagym/1",
-  "session_id": "01J...",
-  "request_id": 918,
-  "kind": "step",
-  "expected_tick": 84012,
-  "payload": {
-    "action": {"move": [0.4, -0.1], "buttons": ["jump"]},
-    "ticks": 4
-  }
-}
+{"cmd": "act", "seq": 17, "action": {"move": [0.4, -0.1], "jump": 1}}
+{"cmd": "observe"}
 ```
 
 Bulk pixels, depth, segmentation, and tensors should use shared memory with a small control message carrying
@@ -198,11 +196,12 @@ task-critical subsystem determines which claims the environment can support.
 Capabilities are machine-readable and measured:
 
 ```yaml
-clock:
-  mode: exact_tick_barrier       # exact_tick_barrier | pause_poll | realtime
-  tick_hz: 60
-  frameskip: [1, 2, 4, 8]
-  timing_jitter_p99_ms: 0.2
+timing:                          # measured per host by qualify and `timing calibrate`
+  step_hz: 10
+  until: period                  # period (real time) | ready (turn-based)
+  frame_rate_p50: 60
+  frame_age_p99_ms: 18
+  input_latency_ms: 35
 reset:
   mode: native_snapshot          # native_snapshot | savestate | scripted | process_restart
   median_ms: 31
@@ -217,10 +216,9 @@ events:
   names: [damage, death, objective, trick_landed]
 execution:
   headless: true
-  faster_than_realtime: 6.4
   parallel_instances_tested: 16
 determinism:
-  same_seed_trace_match_1000_ticks: 0.9998
+  same_seed_same_observations: false   # live games rarely are
 ```
 
 The Builder must benchmark these fields rather than infer them from route names.
@@ -284,11 +282,11 @@ randomization:
 
 Reset sequence:
 
-1. pause or quarantine input;
+1. release held input (the game keeps running);
 2. restore checkpoint or invoke game-native constructor;
 3. apply seed and domain randomization through approved setters;
 4. clear event ledger and action state;
-5. advance settling ticks if required;
+5. wait, on the live game, until the start state is stable;
 6. sample and compare a state fingerprint;
 7. begin a new episode epoch;
 8. return initial observation and reset diagnostics.

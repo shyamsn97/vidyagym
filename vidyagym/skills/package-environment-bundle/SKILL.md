@@ -12,8 +12,8 @@ The package directory is the deliverable. Finish it in this order:
    `troubleshooting` entries for problems you actually hit (symptom to fix).
 2. Record a trace and run offline tests:
    `vidyagym record <id>/<task> --out evidence/traces/random.jsonl` then `pytest`.
-3. Qualify: `vidyagym qualify <id>/<task> --output evidence/qualification.json`.
-4. Generate docs: `vidyagym docs .` (writes README.md, INSTALLATION.md, AGENTS.md).
+3. Qualify every task: `vidyagym qualify <id>/<task> --output evidence/qualification/<task>.json`.
+4. Generate docs: `vidyagym docs .` (writes README.md, INSTALLATION.md, AGENTS.md, EVIDENCE.md).
 5. Check: `vidyagym package check .` must print `OK`. It rejects game files, secrets, personal
    absolute paths, stale docs, and missing or failing qualification.
 

@@ -11,11 +11,13 @@ from .runtime import (  # noqa: E402
     Task,
     VidyaEnv,
 )
+from .runtime.timing import Limits, Timing  # noqa: E402
 from .schemas import (  # noqa: E402
     AdapterConfig,
     AdapterDescriptor,
     CapabilitySet,
     GameEvent,
+    Observed,
     ResetResult,
     TaskResult,
     Transition,
@@ -29,10 +31,13 @@ __all__ = [
     "ContractViolation",
     "GameAdapter",
     "GameEvent",
+    "Limits",
+    "Observed",
     "ResetResult",
     "SimplePlugin",
     "Task",
     "TaskResult",
+    "Timing",
     "Transition",
     "VidyaEnv",
     "__version__",

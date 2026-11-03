@@ -15,8 +15,10 @@ from glob import glob
 from pathlib import Path
 from typing import Any
 
+from vidyagym.checks import CheckSuite, Fail, check
 from vidyagym.package.manifest import Manifest, ManifestError, load_manifest
 from vidyagym.paths import installs_dir
+from vidyagym.schemas import Report
 
 # Stable error codes. Each maps to an INSTALLATION.md troubleshooting entry.
 ERRORS: dict[str, tuple[str, str]] = {
@@ -181,13 +183,19 @@ def _run(command: list[str], cwd: Path, code: str, timeout: float = 3600) -> str
     return output
 
 
-def pip_install_editable(root: Path) -> str:
+def pip_command(*args: str) -> list[str]:
+    """`pip <args>` for this Python: through uv when it is installed, else `python -m pip`."""
+
     uv = shutil.which("uv")
     if uv:
-        command = [uv, "pip", "install", "--python", sys.executable, "-e", str(root)]
-    else:
-        command = [sys.executable, "-m", "pip", "install", "-e", str(root)]
-    return _run(command, root, "E_PIP_INSTALL", timeout=900)
+        return [uv, "pip", args[0], "--python", sys.executable, *args[1:]]
+    if args[0] == "uninstall":
+        args = (*args, "-y")
+    return [sys.executable, "-m", "pip", *args]
+
+
+def pip_install_editable(root: Path) -> str:
+    return _run(pip_command("install", "-e", str(root)), root, "E_PIP_INSTALL", timeout=900)
 
 
 def _resolve_artifact(manifest: Manifest) -> Path:
@@ -214,15 +222,14 @@ def install(
     pip: bool = True,
     build: bool = True,
     verify: bool = False,
-    via_host: bool | None = None,
 ) -> dict[str, Any]:
     """Install an environment package from its source directory; returns the receipt.
 
-    `via_host` (default: whether $VIDYAGYM_HOST_URL is set) builds here and has the host
-    service place files in the game, as inside the builder sandbox.
+    Builds here, then `host().install_mod()` places the bridge artifact in the game: on this
+    machine, or on the host when running inside the builder sandbox.
     """
 
-    from vidyagym.launch.launchers import UnsupportedPlatform, select_launcher
+    from vidyagym.host import host
 
     root = Path(package_dir).expanduser().resolve()
     try:
@@ -235,13 +242,24 @@ def install(
     ]
     if missing:
         raise InstallError("E_REQUIREMENT_MISSING", "; ".join(missing))
+    if pip:
+        pip_install_editable(root)
+    if build and manifest.build:
+        _run(manifest.build, root, "E_BRIDGE_BUILD")
+    if manifest.install is not None:
+        _resolve_artifact(manifest)
+    receipt = host().install_mod(manifest, game_dir)
+    if verify:
+        receipt["verified"] = verify_bridge(manifest)
+    return {"ok": True, **receipt}
 
-    if via_host is None:
-        via_host = bool(os.environ.get("VIDYAGYM_HOST_URL"))
-    if via_host:
-        return _install_via_host(
-            manifest, game_dir=game_dir, pip=pip, build=build, verify=verify
-        )
+
+def place(manifest: Manifest, game_dir: str | Path | None = None) -> dict[str, Any]:
+    """Copy the built bridge artifact into the game on this machine and write the receipt."""
+
+    from vidyagym.launch.game import stop_leftovers
+    from vidyagym.launch.launchers import UnsupportedPlatform, select_launcher
+    from vidyagym.package.package import Package
 
     try:
         launcher = select_launcher(manifest.platform)
@@ -251,15 +269,9 @@ def install(
     if not ok:
         raise InstallError("E_LAUNCHER_UNAVAILABLE", f"{launcher.name}: {reason}")
 
-    resolved_game_dir: Path | None = None
-    if game_dir is not None:
-        resolved_game_dir = Path(game_dir).expanduser().resolve()
-        if not resolved_game_dir.is_dir():
-            raise InstallError(
-                "E_GAME_NOT_FOUND", f"{resolved_game_dir} is not a directory"
-            )
-    else:
-        resolved_game_dir = manifest.find_game_dir()
+    resolved_game_dir = Package(manifest).game_dir(game_dir)
+    if game_dir is not None and not resolved_game_dir.is_dir():
+        raise InstallError("E_GAME_NOT_FOUND", f"{resolved_game_dir} is not a directory")
     needs_game_dir = manifest.install is not None or any(
         "{game_dir}" in part for part in manifest.launch or []
     )
@@ -269,11 +281,7 @@ def install(
         )
         raise InstallError("E_GAME_NOT_FOUND", f"tried {tried}")
 
-    if pip:
-        pip_install_editable(root)
-    if build and manifest.build:
-        _run(manifest.build, root, "E_BRIDGE_BUILD")
-
+    stopped = stop_leftovers(manifest.id)
     previous = read_receipt(manifest.id) or {}
     previous_files = {item["path"]: item for item in previous.get("files", [])}
     placed: list[dict[str, Any]] = []
@@ -298,7 +306,7 @@ def install(
 
     receipt = {
         "id": manifest.id,
-        "source": str(root),
+        "source": str(manifest.root),
         "manifest": str(manifest.path),
         "game_dir": str(resolved_game_dir) if resolved_game_dir else None,
         "launcher": launcher.name,
@@ -308,92 +316,26 @@ def install(
     receipt_path(manifest.id).write_text(
         json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
     )
-
-    if verify:
-        receipt["verified"] = verify_bridge(manifest)
-    return {"ok": True, **receipt}
-
-
-def _install_via_host(
-    manifest: Manifest,
-    *,
-    game_dir: str | Path | None,
-    pip: bool,
-    build: bool,
-    verify: bool,
-) -> dict[str, Any]:
-    """Inside the builder sandbox: build here, let the host service place files in the game."""
-
-    from vidyagym.launch.process import HostClient, LaunchError
-
-    root = manifest.root
-    if pip:
-        pip_install_editable(root)
-    if build and manifest.build:
-        _run(manifest.build, root, "E_BRIDGE_BUILD")
-    if manifest.install is not None:
-        _resolve_artifact(manifest)
-    try:
-        receipt = HostClient().call(
-            "POST",
-            "/install-mod",
-            {"package": manifest.id, "game_dir": str(game_dir) if game_dir else None},
-        )
-    except LaunchError as exc:
-        _, _, detail = str(exc).partition(": ")
-        try:
-            error = json.loads(detail)
-        except ValueError:
-            raise InstallError("E_LAUNCHER_UNAVAILABLE", str(exc)) from exc
-        raise InstallError(
-            error.get("code", "E_LAUNCHER_UNAVAILABLE"), error.get("detail", "")
-        ) from exc
-    receipt = {**receipt, "via_host": True}
-    receipt.pop("ok", None)
-    receipt_path(manifest.id).write_text(
-        json.dumps(receipt, indent=2) + "\n", encoding="utf-8"
-    )
-    if verify:
-        receipt["verified"] = verify_bridge(manifest)
-    return {"ok": True, **receipt}
+    return {**receipt, "stopped": stopped}
 
 
 def verify_bridge(manifest: Manifest) -> dict[str, Any]:
     """Launch the game, wait for `hello`, then stop it."""
 
-    from vidyagym.bridge.client import (
-        BRIDGE_PROTOCOL_VERSION,
-        BridgeClient,
-        BridgeError,
-    )
-    from vidyagym.launch.process import LaunchError, start_game
+    from vidyagym.bridge.client import BridgeError, BridgeVersionMismatch
+    from vidyagym.bridge.connection import BridgeConnection
+    from vidyagym.launch.game import LaunchError
 
     try:
-        game = start_game(manifest, port=manifest.port)
+        connection = BridgeConnection.open(manifest, attach=False)
     except LaunchError as exc:
         raise InstallError("E_LAUNCHER_UNAVAILABLE", str(exc)) from exc
-    client = BridgeClient(
-        os.environ.get("VIDYAGYM_BRIDGE_HOST", "127.0.0.1"), manifest.port
-    )
-    try:
-        client.connect(manifest.ready_timeout_s, alive=game.alive)
-        hello, _ = client.request({"cmd": "hello", "protocol": BRIDGE_PROTOCOL_VERSION})
+    except BridgeVersionMismatch as exc:
+        raise InstallError("E_VERSION_MISMATCH", str(exc)) from exc
     except BridgeError as exc:
-        raise InstallError(
-            "E_BRIDGE_NO_HELLO", f"{exc}\n--- game log tail ---\n{game.log_tail()}"
-        ) from exc
-    finally:
-        try:
-            client.request({"cmd": "close"})
-        except Exception:
-            pass
-        client.close()
-        game.stop()
-    if hello.get("protocol") != BRIDGE_PROTOCOL_VERSION:
-        raise InstallError(
-            "E_VERSION_MISMATCH",
-            f"bridge protocol {hello.get('protocol')!r}, expected {BRIDGE_PROTOCOL_VERSION}",
-        )
+        raise InstallError("E_BRIDGE_NO_HELLO", str(exc)) from exc
+    connection.close()
+    hello = connection.hello
     return {key: hello.get(key) for key in ("game", "game_version", "bridge_version")}
 
 
@@ -413,55 +355,68 @@ def uninstall(adapter_id: str, *, pip: bool = True) -> dict[str, Any]:
             shutil.move(item["backup"], path)
             restored.append(str(path))
     if pip:
-        uv = shutil.which("uv")
-        name = f"vidyagym-{adapter_id}"
-        command = (
-            [uv, "pip", "uninstall", "--python", sys.executable, name]
-            if uv
-            else [sys.executable, "-m", "pip", "uninstall", "-y", name]
-        )
+        command = pip_command("uninstall", f"vidyagym-{adapter_id}")
         subprocess.run(command, capture_output=True, text=True)
     receipt_path(adapter_id).unlink()
     return {"ok": True, "id": adapter_id, "removed": removed, "restored": restored}
 
 
-def doctor_package(adapter_id: str) -> dict[str, Any]:
+def _code(code: str) -> dict[str, str]:
+    return {"code": code, "fix": ERRORS[code][1]}
+
+
+class InstalledChecks(CheckSuite):
+    """Is an installed environment still intact? Nothing is launched."""
+
+    receipt: dict[str, Any]
+    manifest: Manifest
+
+    def __init__(self, adapter_id: str):
+        self.adapter_id = adapter_id
+
+    @check("receipt", name="installed", **_code("E_NOT_INSTALLED"))
+    def installed(self) -> str:
+        receipt = read_receipt(self.adapter_id)
+        if receipt is None:
+            raise Fail(f"no receipt at {receipt_path(self.adapter_id)}")
+        self.receipt = receipt
+        return f"from {receipt['source']}"
+
+    @check("manifest", name="manifest", **_code("E_MANIFEST_INVALID"))
+    def manifest_valid(self) -> str:
+        self.manifest = load_manifest(self.receipt["manifest"])
+        return str(self.manifest.root)
+
+    @check("package", **_code("E_REQUIREMENT_MISSING"))
+    def requirements(self) -> str:
+        results = check_requirements(self.manifest)
+        missing = [f"{req} ({detail})" for req, ok, detail in results if not ok]
+        if missing:
+            raise Fail(f"missing {', '.join(missing)}")
+        return ", ".join(req for req, _, _ in results) or "none declared"
+
+    @check("package", **_code("E_NOT_INSTALLED"))
+    def files(self) -> str:
+        files = [Path(item["path"]) for item in self.receipt.get("files", [])]
+        changed = [
+            str(path)
+            for path, item in zip(files, self.receipt.get("files", []))
+            if not path.exists() or _sha256(path) != item["sha256"]
+        ]
+        if changed:
+            raise Fail(f"changed or missing: {', '.join(changed)}")
+        return f"{len(files)} file(s) as installed"
+
+    @check("package", **_code("E_PIP_INSTALL"))
+    def plugin_registered(self) -> str:
+        from vidyagym.registry import plugins
+
+        if self.adapter_id not in plugins():
+            raise Fail(f"vidyagym-{self.adapter_id} is not pip-installed")
+        return f"vidyagym-{self.adapter_id}"
+
+
+def doctor_package(adapter_id: str) -> Report:
     """Check one installed environment without launching it."""
 
-    checks: list[dict[str, Any]] = []
-    receipt = read_receipt(adapter_id)
-    if receipt is None:
-        return {"ok": False, **InstallError("E_NOT_INSTALLED", adapter_id).to_json()}
-    try:
-        manifest = load_manifest(receipt["manifest"])
-    except ManifestError as exc:
-        return {"ok": False, **InstallError("E_MANIFEST_INVALID", str(exc)).to_json()}
-    for req, ok, detail in check_requirements(manifest):
-        checks.append(
-            {"check": f"requires {req}", "ok": ok, "detail": detail}
-            | ({} if ok else {"code": "E_REQUIREMENT_MISSING"})
-        )
-    for item in receipt.get("files", []):
-        path = Path(item["path"])
-        ok = path.exists() and _sha256(path) == item["sha256"]
-        checks.append(
-            {"check": f"installed {path.name}", "ok": ok, "detail": str(path)}
-            | ({} if ok else {"code": "E_NOT_INSTALLED"})
-        )
-    from vidyagym.registry import plugins
-
-    registered = adapter_id in plugins()
-    checks.append(
-        {
-            "check": "plugin registered",
-            "ok": registered,
-            "detail": f"vidyagym-{adapter_id}",
-        }
-        | ({} if registered else {"code": "E_PIP_INSTALL"})
-    )
-    return {
-        "ok": all(c["ok"] for c in checks),
-        "id": adapter_id,
-        "source": receipt["source"],
-        "checks": checks,
-    }
+    return InstalledChecks(adapter_id).run()

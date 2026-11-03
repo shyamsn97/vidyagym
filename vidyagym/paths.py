@@ -20,6 +20,12 @@ def installs_dir() -> Path:
     return path
 
 
+def games_dir() -> Path:
+    path = home() / "games"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def logs_dir() -> Path:
     path = home() / "logs"
     path.mkdir(parents=True, exist_ok=True)

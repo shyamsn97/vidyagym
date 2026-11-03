@@ -1,0 +1,278 @@
+"""Real-time stepping: the elastic clock, timing measurements and limits, frame rate and age,
+the latency probe and padding, `Timing` precedence, `fps_cap`, and calibration."""
+
+from __future__ import annotations
+
+import time
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import vidyagym
+from tests.test_bridge import COURSE, Cross, make_env, write_package
+from vidyagym.bridge import BridgeAdapter
+from vidyagym.bridge.fake import ACTION_SPACE, OBSERVATION_SPACE, FakeBridgeServer
+from vidyagym.launch.game import Game, LaunchError
+from vidyagym.package import load_manifest
+from vidyagym.runtime.calibrate import calibrate, suggest
+from vidyagym.runtime.clock import ElasticClock, now
+from vidyagym.runtime.probe import probe_latency
+from vidyagym.runtime.timing import (
+    Limits,
+    Timing,
+    TimingError,
+    resolve_timing,
+    write_game_timing,
+)
+from vidyagym.schemas import AdapterConfig
+
+NOOP = {"move": 0, "jump": 0}
+
+
+def run(env, steps, action=1, think=0.0):
+    env.reset(seed=0)
+    infos = []
+    for _ in range(steps):
+        if think:
+            time.sleep(think)
+        *_, terminated, truncated, info = env.step(action)
+        infos.append(info)
+        if terminated or truncated:
+            env.reset(seed=0)
+    return infos
+
+
+def test_periods_hold_their_length():
+    env = vidyagym.make("dummy/counter", timing={"step_hz": 50})
+    try:
+        infos = run(env, 30, action=0)
+    finally:
+        env.close()
+    periods = [i["timing"]["time_step_duration"] for i in infos]
+    periods = [p for p in periods if p is not None]
+    assert np.mean(periods) == pytest.approx(0.02, rel=0.02)
+    assert max(periods) < 0.03
+    assert not any(i["timing"]["late"] for i in infos)
+
+
+def test_short_overrun_is_paid_back_and_long_one_is_late():
+    clock = ElasticClock(0.02, max_overrun=1.0)
+    clock.begin()
+    first_end = clock.t_end
+    time.sleep(0.03)
+    assert not clock.begin()
+    assert clock.t_start == pytest.approx(first_end)
+    time.sleep(0.06)
+    assert clock.begin()
+    assert clock.t_start == pytest.approx(now(), abs=0.002)
+    clock.wait()
+    time.sleep(0.06)
+    assert not clock.begin()
+
+
+def test_agent_that_thinks_too_long_makes_steps_late():
+    env = vidyagym.make("dummy/counter", timing={"step_hz": 50})
+    try:
+        env.reset(seed=0)
+        env.step(0)
+        time.sleep(0.07)
+        *_, info = env.step(0)
+        assert info["timing"]["inference_duration"] > 0.06
+        *_, info = env.step(0)
+        assert info["timing"]["late"]
+        assert "inference" not in info["timing"].get("violations", [])
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("mode", ["flag", "warn", "raise"])
+def test_on_violation(mode):
+    timing = {"step_hz": 50, "on_violation": mode, "limits": {"max_late_fraction": 0}}
+    env = vidyagym.make("dummy/counter", fault="slow_observe", timing=timing)
+    try:
+        env.reset(seed=0)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            infos = []
+            for _ in range(4):
+                *_, truncated, info = env.step(0)
+                infos.append(info)
+                if truncated:
+                    break
+        broken = [i for i in infos if not i["timing"]["ok"]]
+        assert broken and "late" in broken[0]["timing"]["violations"]
+        if mode == "raise":
+            assert infos[-1]["truncation_reason"] == "timing"
+        else:
+            assert len(infos) == 4 and "truncation_reason" not in infos[-1]
+        assert (len(caught) == 1) == (mode == "warn")
+    finally:
+        env.close()
+
+
+def test_benchmarks_summary_and_trace():
+    env = vidyagym.make("dummy/counter", timing={"benchmark": "trace"})
+    try:
+        run(env, 5, action=0)
+        report = env.unwrapped.timing()
+    finally:
+        env.close()
+    assert len(report["trace"]) == 5
+    average, deviation = report["summary"]["time_step_duration"]
+    assert average == pytest.approx(0.01, rel=0.2) and deviation >= 0
+
+
+def test_action_buffer_and_frame_stack():
+    env = vidyagym.make("dummy/counter", timing={"action_buffer": 3, "frame_stack": 2})
+    try:
+        observation, _ = env.reset(seed=0)
+        assert observation["actions"] == (0, 0, 0)
+        assert observation["pixels"].shape == (2, 8, 8, 3)
+        env.step(1)
+        observation, *_ = env.step(2)
+        assert observation["actions"] == (0, 1, 2)
+        assert observation in env.observation_space
+    finally:
+        env.close()
+
+
+def test_timing_validation():
+    with pytest.raises(TimingError, match="unknown"):
+        Timing().replace({"stepz": 3})
+    with pytest.raises(TimingError):
+        Timing(step_hz=0)
+    with pytest.raises(TimingError):
+        Timing(until="ready", latency_ms=50)
+    assert Timing(step_hz=20).min_fps() == 60
+    assert Timing(until="ready").max_inference() is None
+    assert Timing().replace({"limits": {"window": 10}}).limits == Limits(window=10)
+
+
+def test_timing_precedence(tmp_path):
+    host = {"games": {"g": {"step_hz": 7}}, "profiles": {"mine": {"step_hz": 3}}}
+    assert resolve_timing("other", None, None, host=host).sources == ("defaults",)
+    resolved = resolve_timing("g", {"step_hz": 30, "until": "ready"}, None, host=host)
+    assert resolved.timing.step_hz == 7 and resolved.timing.until == "ready"
+    assert resolved.sources == ("defaults", "manifest", "host:g")
+    assert resolve_timing("g", None, "slow-host", host=host).timing.step_hz == 5
+    assert resolve_timing("g", None, "mine", host=host).timing.step_hz == 3
+    assert resolve_timing("g", None, {"capture_at": 0.5}, host=host).timing.step_hz == 7
+    exact = resolve_timing("g", {"step_hz": 30}, Timing(step_hz=2), host=host)
+    assert exact.timing.step_hz == 2 and exact.sources == ("make",)
+    path = write_game_timing("g", {"step_hz": 12}, tmp_path / "timing.yaml")
+    assert "step_hz: 12" in path.read_text()
+
+
+@pytest.mark.parametrize("fps", [15, 30, 60])
+def test_frame_rate_and_age_are_measured(tmp_path, fps):
+    with FakeBridgeServer(fps=fps) as server:
+        env = make_env(load_manifest(write_package(tmp_path, port=server.port)), attach=True)
+        try:
+            infos = run(env, 15, action=NOOP)
+        finally:
+            env.close()
+    intervals = [i["timing"]["frame_interval"] for i in infos]
+    assert 1 / np.mean(intervals) == pytest.approx(fps, rel=0.1)
+    ages = [i["timing"]["frame_age"] for i in infos]
+    assert max(ages) < 1.5 / fps + 0.01
+    assert ("fps" in infos[-1]["timing"].get("violations", [])) == (fps < 45)
+
+
+def bridge_adapter(manifest, **kwargs):
+    config = AdapterConfig(game=manifest.id, task="cross", options={"attach": True})
+    return BridgeAdapter(
+        manifest,
+        observation_space=OBSERVATION_SPACE,
+        action_space=ACTION_SPACE,
+        config=config,
+        noop_action=NOOP,
+        probe_action={"move": 0, "jump": 1},
+        probe_settle=0.4,
+        **kwargs,
+    )
+
+
+def test_probe_measures_injected_render_lag(tmp_path):
+    measured = {}
+    for lag in (0.0, 0.1):
+        with FakeBridgeServer(render_lag=lag) as server:
+            manifest = load_manifest(write_package(tmp_path / str(lag), port=server.port))
+            adapter = bridge_adapter(manifest)
+            try:
+                adapter.reset(0, {**COURSE, "frame": [16, 16]})
+                measured[lag] = np.median([probe_latency(adapter) for _ in range(3)])
+            finally:
+                adapter.close()
+    assert measured[0.0] < 0.04
+    assert measured[0.1] - measured[0.0] == pytest.approx(0.1, abs=0.04)
+
+
+def test_latency_padding_equalizes_games_with_different_frame_rates(tmp_path):
+    ages = {}
+    for fps in (15, 60):
+        with FakeBridgeServer(fps=fps) as server:
+            manifest = load_manifest(
+                write_package(tmp_path / str(fps), port=server.port, timing="{step_hz: 5}")
+            )
+            env = make_env(manifest, attach=True)
+            env.close()
+            config = AdapterConfig(
+                game=manifest.id,
+                task="cross",
+                options={"attach": True},
+                timing={"step_hz": 5, "latency_ms": 120, "limits": {"min_fps": 10}},
+            )
+            from vidyagym.runtime import VidyaEnv
+
+            env = VidyaEnv(bridge_adapter(manifest), Cross(), config)
+            try:
+                infos = run(env, 12, action=NOOP)
+            finally:
+                env.close()
+        ages[fps] = np.median([i["timing"]["obs_age"] for i in infos[4:]])
+    assert ages[15] == pytest.approx(0.12, abs=0.025)
+    assert ages[60] == pytest.approx(0.12, abs=0.025)
+
+
+def test_fps_cap_needs_a_mechanism(tmp_path):
+    with pytest.raises(TimingError, match="fps_cap"):
+        vidyagym.make("dummy/counter", timing={"fps_cap": 30})
+    manifest = load_manifest(write_package(tmp_path / "plain"))
+    with pytest.raises(LaunchError, match="fps_cap_args"):
+        Game(manifest, fps_cap=30)
+    capped = load_manifest(
+        write_package(tmp_path / "capped", extra='fps_cap_args: ["--fps={fps}"]\n')
+    )
+    assert Game(capped, fps_cap=30).command(7777)[-1] == "--fps=30"
+
+
+def test_calibrate_suggests_a_rate_that_fits():
+    env = vidyagym.make("dummy/counter")
+    try:
+        result = calibrate(env, seconds=0.5)
+    finally:
+        env.close()
+    assert result["suggestion"]["fits"] and result["measured"]["latency_ms"] is not None
+    slow = {"get_obs_p95_ms": 20.0, "send_control_p95_ms": 1.0, "fps": 60.0}
+    advice = suggest(slow, Timing(step_hz=30))
+    assert not advice["fits"] and advice["suggested_step_hz"] == 10
+    assert "act + observe" in advice["reasons"][0]
+
+
+def test_calibrate_cli_writes_the_host_file(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from vidyagym.cli import app
+
+    monkeypatch.setenv("VIDYAGYM_HOME", str(tmp_path))
+    result = CliRunner().invoke(
+        app,
+        ["timing", "calibrate", "dummy/counter", "--seconds", "0.5", "-o", "fault=slow_observe", "--write"],
+    )
+    assert result.exit_code == 0, result.stdout
+    assert "SUGGEST: step_hz" in result.stdout
+    shown = CliRunner().invoke(app, ["timing", "show", "dummy/counter"])
+    assert "host:dummy" in shown.stdout
+    assert Path(tmp_path / "timing.yaml").is_file()

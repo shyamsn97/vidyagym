@@ -1,268 +1,31 @@
-"""`vidyagym new`: scaffold the canonical environment package layout."""
+"""`vidyagym new`: start an environment package from the template, or copy an existing one.
+
+The template (`package/template/`) is a real, working package with id `template` and one task,
+`template-task` (class `TemplateTask`). Scaffolding copies it under a new id, the same way
+`vidyagym new --from` copies any package, then renames the task.
+"""
 
 from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
+from collections.abc import Callable
 from pathlib import Path
-
-from vidyagym import __version__
-from vidyagym.package.loader import module_name
-from vidyagym.package.manifest import MANIFEST_NAME
-
-MANIFEST = """\
-# vidyagym.yaml: read by `vidyagym install`, the launcher, and make(). Schema: `vidyagym schema`.
-id: {id}
-display_name: {display_name}
-# What the game binary is (windows | macos | linux | any); picks native, CrossOver, or Proton.
-platform: {platform}
-# Host tools checked by install, e.g. ["java>=21"].
-requires: []
-# Candidate game install dirs, first existing wins; ~ and $VARS expand.
-game_dir: {game_dir}
-# Builds the bridge, run in this directory, e.g. ["./gradlew", "build"].
-# build: []
-# Copies the built artifact into game_dir, e.g. {{from: bridge/build/libs/*.jar, to: mods/}}.
-# install: {{}}
-# Starts game + bridge, run in this directory. Expands {{port}}, {{game_dir}}, {{python}}.
-# launch: []
-port: {port}
-ready_timeout_s: 180
-tasks:
-  {task}: TODO one-line description of the task.
-# Known limitations, shown in README.md and INSTALLATION.md.
-notes: []
-# Extra "symptom": "fix" entries for INSTALLATION.md.
-troubleshooting: {{}}
-"""
-
-PYPROJECT = """\
-[project]
-name = "vidyagym-{id}"
-version = "0.1.0"
-description = "VidyaGym environment package for {display_name}"
-requires-python = ">=3.11"
-dependencies = ["vidyagym>={vidyagym_version}"]
-
-[project.entry-points."vidyagym.adapters"]
-{id} = "{module}.plugin:plugin"
-
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
-[tool.hatch.build.targets.wheel]
-packages = ["src/{module}"]
-
-[tool.pytest.ini_options]
-markers = ["live: needs the real game (run with -m live)"]
-addopts = "-m 'not live'"
-pythonpath = ["src"]
-"""
-
-PLUGIN = '''\
-"""Spaces and plugin for the {id} environment."""
-
-from pathlib import Path
-
-import gymnasium as gym
-import numpy as np
-
-from vidyagym import SimplePlugin
-
-from .tasks import TASKS
-
-MANIFEST = Path(__file__).resolve().parents[2] / "vidyagym.yaml"
-
-# Standard observation: "pixels" (RGB frame from the bridge) + "state" (named game values).
-OBSERVATION_SPACE = gym.spaces.Dict(
-    {{
-        "pixels": gym.spaces.Box(0, 255, shape=(128, 128, 3), dtype=np.uint8),
-        "state": gym.spaces.Dict(
-            {{
-                # TODO: the values the bridge sends in "state"
-                "x": gym.spaces.Box(-np.inf, np.inf, shape=(), dtype=np.float32),
-            }}
-        ),
-    }}
-)
-
-# TODO: the actions the bridge accepts
-ACTION_SPACE = gym.spaces.Dict({{"move": gym.spaces.Discrete(3)}})
-# The action that does nothing; qualification checks that doing nothing earns nothing.
-NOOP_ACTION = {{"move": 0}}
-
-plugin = SimplePlugin.from_manifest(
-    MANIFEST,
-    observation_space=OBSERVATION_SPACE,
-    action_space=ACTION_SPACE,
-    tasks=TASKS,
-    noop_action=NOOP_ACTION,
-)
-'''
-
-TASKS = '''\
-"""Tasks: start conditions, reward, and termination. They never touch the game directly.
-
-This file is the source of truth for task data: layouts, spawn, goal, and every parameter live
-here and reach the bridge through `reset_options`. The bridge builds what it is sent.
-"""
-
-import random
-from dataclasses import asdict, dataclass
 from typing import Any
 
-from vidyagym import ResetResult, TaskResult, Transition
+import yaml
 
+from vidyagym import __version__
+from vidyagym.package.manifest import MANIFEST_NAME, Manifest, load_manifest
+from vidyagym.package.package import module_name
 
-@dataclass(frozen=True)
-class Course:
-    # TODO: everything the bridge needs to build the start state
-    spawn: tuple[float, float, float]
-    goal: tuple[float, float, float]
-    blocks: list[tuple[int, int, int, str]]  # x, y, z, block id
-
-
-def make_course(seed: int, length: int) -> Course:
-    """Deterministic per seed. TODO: generate the real layout."""
-
-    rng = random.Random(seed)
-    x, blocks = 0, []
-    while x < length:
-        blocks += [(x + k, 0, 0, "floor") for k in range(rng.randint(2, 4))]
-        x = blocks[-1][0] + 1 + rng.randint(1, 2)
-    end = blocks[-1][0]
-    return Course(spawn=(0.5, 1.0, 0.5), goal=(end + 0.5, 1.0, 0.5), blocks=blocks)
-
-
-class {task_class}:
-    id = "{task}"
-    max_steps = 1000
-
-    def __init__(self, length: int = 40):
-        # Task parameters; variants are new TASKS entries, users pass `task_kwargs` to make().
-        self.length = length
-
-    def reset_options(self, seed: int | None = None) -> dict[str, Any]:
-        # The full spec of the start state, sent to the bridge's reset command.
-        self.course = make_course(seed or 0, self.length)
-        return {{"course": asdict(self.course)}}
-
-    def begin(self, initial: ResetResult) -> None:
-        self.best_x = float(initial.observation["state"]["x"])
-
-    def describe(self, state: Any) -> str:
-        # The text observation: what a player needs to decide, in printable ASCII.
-        x = float(state["x"])
-        return f"You are at x={{x:.1f}}. The goal is {{self.course.goal[0] - x:.1f}} ahead."
-
-    def evaluate(self, transition: Transition) -> TaskResult:
-        x = float(transition.observation["state"]["x"])
-        gained = max(0.0, x - self.best_x)
-        self.best_x = max(self.best_x, x)
-        kinds = {{event.kind for event in transition.events}}
-        success = "goal_reached" in kinds  # TODO: real event names from the bridge
-        failed = "failed" in kinds
-        x0, x1 = self.course.spawn[0], self.course.goal[0]
-        fraction = (x - x0) / (x1 - x0)
-        return TaskResult(
-            reward_terms={{
-                "progress": gained,
-                "success": 10.0 if success else 0.0,
-                "failure": -1.0 if failed else 0.0,
-            }},
-            terminated=success or failed,
-            reason="success" if success else ("failure" if failed else None),
-            metrics={{"x": x}},
-            # Optional: fraction of the way to success, reported in info["progress"].
-            progress=1.0 if success else min(max(fraction, 0.0), 0.99),
-            success=success,
-        )
-
-
-TASKS = {{"{task}": {task_class}}}
-'''
-
-TEST_TASKS = '''\
-"""Offline task tests: replay recorded traces (no game needed)."""
-
-from pathlib import Path
-
-import pytest
-
-from vidyagym.package.traces import replay
-from {module}.plugin import OBSERVATION_SPACE
-from {module}.tasks import TASKS
-
-TRACES = sorted((Path(__file__).parents[1] / "evidence" / "traces").glob("*.jsonl"))
-
-
-@pytest.mark.parametrize("task_id", sorted(TASKS))
-def test_tasks_construct(task_id):
-    task = TASKS[task_id]()
-    assert task.id == task_id
-    assert task.max_steps is None or task.max_steps > 0
-
-
-@pytest.mark.parametrize("trace", TRACES, ids=[t.name for t in TRACES])
-@pytest.mark.parametrize("task_id", sorted(TASKS))
-def test_trace_replay_is_stable(task_id, trace):
-    first = replay(TASKS[task_id](), trace, OBSERVATION_SPACE)
-    second = replay(TASKS[task_id](), trace, OBSERVATION_SPACE)
-    assert [r.reward for r in first] == [r.reward for r in second]
-'''
-
-TEST_LIVE = '''\
-"""Live tests against the real game through the bridge (`pytest -m live`)."""
-
-import pytest
-
-import vidyagym
-from vidyagym.qualification import qualify
-
-pytestmark = pytest.mark.live
-
-
-def test_rollout():
-    env = vidyagym.make("{id}/{task}")
-    try:
-        observation, info = env.reset(seed=0)
-        assert observation in env.observation_space
-        for _ in range(20):
-            observation, reward, terminated, truncated, info = env.step(env.action_space.sample())
-            assert observation in env.observation_space
-            if terminated or truncated:
-                break
-    finally:
-        env.close()
-
-
-def test_qualifies():
-    report = qualify("{id}/{task}")
-    assert report.passed, report.model_dump()
-'''
-
-BRIDGE_README = """\
-# Bridge
-
-Game-side source for the {id} environment: a mod, plugin, script, or helper process that speaks
-the VidyaGym bridge protocol (see `PROTOCOL.md`, or run `vidyagym bridge spec`).
-
-Only source goes here. Build outputs, game files, and downloaded dependencies are gitignored.
-"""
-
-GITIGNORE = """\
-.vidyagym/
-build/
-run/
-.gradle/
-bin/
-obj/
-*.log
-__pycache__/
-*.egg-info/
-.venv/
-"""
+TEMPLATE = Path(__file__).resolve().parent / "template"
+TEMPLATE_TASK = "template-task"
+TEMPLATE_TASK_CLASS = "TemplateTask"
+NOTES = "# Build notes\n\nWorking notes and experiments. Never packaged.\n"
+GENERATED = {"README.md", "INSTALLATION.md", "AGENTS.md"}
 
 
 def _class_name(task: str) -> str:
@@ -282,57 +45,257 @@ def portable_path(path: str) -> str:
     return path
 
 
+def _word(name: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])")
+
+
+def _rename(root: Path, names: dict[str, str]) -> None:
+    """Rename identifiers (module, task, class names) in the package's Python and config files."""
+
+    files = [
+        *root.glob("src/**/*.py"),
+        *root.glob("tests/**/*.py"),
+        root / "pyproject.toml",
+        root / MANIFEST_NAME,
+    ]
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        for old, new in names.items():
+            text = _word(old).sub(new, text)
+        path.write_text(text, encoding="utf-8")
+
+
+def _yaml(value: Any) -> str:
+    return (
+        yaml.safe_dump(value, default_flow_style=True, width=10_000)
+        .removesuffix("...\n")
+        .strip()
+    )
+
+
+def _set(
+    path: Path, values: dict[str, Any], dump: Callable[[Any], str] = _yaml
+) -> None:
+    """Set top-level `key: value` (YAML) or `key = value` (TOML) lines, keeping the comments;
+    a commented-out `# key: ...` example line is replaced when the key isn't set."""
+
+    text = path.read_text(encoding="utf-8")
+    for key, value in values.items():
+        line = re.compile(rf"(?m)^{re.escape(key)}(\s*[:=]\s*).*$")
+        if not line.search(text):
+            line = re.compile(rf"(?m)^# {re.escape(key)}(\s*[:=]\s*).*$")
+        if not line.search(text):
+            raise ValueError(f"{path.name} has no top-level {key!r}")
+        text = line.sub(lambda m: f"{key}{m.group(1)}{dump(value)}", text, count=1)
+    path.write_text(text, encoding="utf-8")
+
+
+def _copy_as(
+    old: Manifest, adapter_id: str, target: Path, *, exist_ok: bool = False
+) -> None:
+    """Copy the package at `old.root` to `target` as `adapter_id` (module, project, entry point)."""
+
+    from vidyagym.package.check import IGNORED_DIRS
+
+    old_module, new_module = module_name(old.id), module_name(adapter_id)
+
+    def ignore(directory: str, names: list[str]) -> list[str]:
+        top = Path(directory) == old.root
+        skipped = IGNORED_DIRS | (GENERATED | {"evidence"} if top else set())
+        return [n for n in names if n in skipped or n.endswith(".egg-info")]
+
+    shutil.copytree(old.root, target, ignore=ignore, dirs_exist_ok=exist_ok)
+    if old_module != new_module:
+        source_dir, module_dir = (
+            target / "src" / old_module,
+            target / "src" / new_module,
+        )
+        shutil.copytree(source_dir, module_dir, dirs_exist_ok=True)
+        shutil.rmtree(source_dir)
+    (target / "evidence" / "traces").mkdir(parents=True, exist_ok=True)
+    (target / "evidence" / "traces" / ".gitkeep").write_text("")
+    notes = old.root / ".vidyagym" / "NOTES.md"
+    (target / ".vidyagym").mkdir(exist_ok=True)
+    (target / ".vidyagym" / "NOTES.md").write_text(
+        notes.read_text(encoding="utf-8") if notes.is_file() else NOTES,
+        encoding="utf-8",
+    )
+    _rename(target, {old_module: new_module})
+    pyproject = target / "pyproject.toml"
+    _set(pyproject, {"name": f"vidyagym-{adapter_id}"}, json.dumps)
+    entry = re.compile(rf"(?m)^{re.escape(old.id)}(?= = )")
+    pyproject.write_text(
+        entry.sub(adapter_id, pyproject.read_text(encoding="utf-8")), encoding="utf-8"
+    )
+    _set(target / MANIFEST_NAME, {"id": adapter_id})
+
+
+def _detect_platform(adapter_id: str, game_dir: str, log: Callable[[str], None]) -> str:
+    from vidyagym.host import in_sandbox
+    from vidyagym.launch.detect import detect_game
+
+    if in_sandbox():
+        log(
+            f"note: the game is on the host; run `vidyagym platform --game {adapter_id}` "
+            "and set `platform` in vidyagym.yaml"
+        )
+        return "any"
+    found = detect_game(game_dir)
+    platform = found["platform"] or "any"
+    evidence = ", ".join(f"{e['path']} ({e['kind']})" for e in found["evidence"][:3])
+    log(
+        f"detected platform {platform} (confidence {found['confidence']}): "
+        f"{evidence or 'no executables found'}"
+    )
+    return platform
+
+
+def scan_game(query: str, log: Callable[[str], None] = print) -> dict[str, Any] | None:
+    """`vidyagym games scan` of the game (on the host in the sandbox), or None if it fails."""
+
+    from vidyagym.host import host
+    from vidyagym.launch.game import LaunchError
+
+    try:
+        return host().scan(query)
+    except LaunchError as exc:
+        log(f"note: could not scan {query}: {exc}")
+        return None
+
+
+def scanned_fields(report: dict[str, Any]) -> dict[str, Any]:
+    """The vidyagym.yaml fields a `games scan` report determines."""
+
+    from vidyagym.games import draft_manifest
+
+    draft = draft_manifest(report)
+    fields: dict[str, Any] = {}
+    if draft.steam_app is not None:
+        fields["steam_app"] = draft.steam_app
+    if draft.launch:
+        fields["launch"] = draft.launch
+    if draft.settings_dirs:
+        fields["settings_dirs"] = draft.settings_dirs
+    if report.get("recommended_method"):
+        fields["launch_via"] = report["recommended_method"]
+    return fields
+
+
 def scaffold(
     adapter_id: str,
     directory: str | Path,
     *,
-    platform: str = "any",
+    platform: str | None = None,
     port: int = 7777,
     task: str = "main",
     display_name: str | None = None,
     game_dir: str | None = None,
+    game: str | None = None,
     force: bool = False,
+    log: Callable[[str], None] = print,
 ) -> list[Path]:
+    """Start a package from the template. With `game` (a name, app id or install folder) or
+    `game_dir`, the game is scanned and the manifest gets its install folder, platform,
+    steam_app, launch command, settings_dirs and recommended launch method."""
+
     root = Path(directory).expanduser().resolve()
     if (root / MANIFEST_NAME).exists() and not force:
         raise FileExistsError(f"{root / MANIFEST_NAME} already exists")
-    module = module_name(adapter_id)
-    values = {
-        "id": adapter_id,
-        "display_name": display_name or adapter_id,
-        "game_dir": json.dumps([portable_path(game_dir)] if game_dir else []),
-        "platform": platform,
-        "port": port,
-        "task": task,
-        "task_class": _class_name(task),
-        "module": module,
-        "vidyagym_version": __version__,
-    }
+    report = scan_game(game or game_dir, log) if (game or game_dir) else None
+    if game and report is None:
+        raise FileNotFoundError(f"no installed game matches {game!r}; try `vidyagym games list`")
+    fields: dict[str, Any] = {}
+    if report is not None:
+        game_dir = game_dir or report["path"]
+        platform = platform or report["platform"]
+        display_name = display_name or report["name"]
+        fields = scanned_fields(report)
+        log(
+            f"scanned {report['name']}: detected platform {report['platform']} "
+            f"(confidence {report['platform_confidence']})"
+        )
+        for key, value in fields.items():
+            log(f"  {key}: {value}")
+    if platform is None:
+        platform = _detect_platform(adapter_id, game_dir, log) if game_dir else "any"
     from vidyagym.bridge import __file__ as bridge_init
-
-    files = {
-        MANIFEST_NAME: MANIFEST.format(**values),
-        "pyproject.toml": PYPROJECT.format(**values),
-        ".gitignore": GITIGNORE,
-        f"src/{module}/__init__.py": f'"""VidyaGym environment package for {adapter_id}."""\n',
-        f"src/{module}/plugin.py": PLUGIN.format(**values),
-        f"src/{module}/tasks.py": TASKS.format(**values),
-        "tests/test_tasks.py": TEST_TASKS.format(**values),
-        "tests/test_live.py": TEST_LIVE.format(**values),
-        "bridge/README.md": BRIDGE_README.format(**values),
-        "bridge/PROTOCOL.md": (Path(bridge_init).parent / "PROTOCOL.md").read_text(
-            encoding="utf-8"
-        ),
-        "evidence/traces/.gitkeep": "",
-        ".vidyagym/NOTES.md": "# Build notes\n\nWorking notes and experiments. Never packaged.\n",
-    }
-    written = []
-    for relative, content in files.items():
-        path = root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
-        written.append(path)
     from vidyagym.package.docs import write_docs
 
-    written += write_docs(root)
-    return written
+    _copy_as(load_manifest(TEMPLATE), adapter_id, root, exist_ok=True)
+    _rename(root, {TEMPLATE_TASK_CLASS: _class_name(task), TEMPLATE_TASK: task})
+    _set(
+        root / MANIFEST_NAME,
+        {
+            "display_name": display_name or adapter_id,
+            "platform": platform,
+            "game_dir": [portable_path(game_dir)] if game_dir else [],
+            "port": port,
+            **fields,
+        },
+    )
+    _set(
+        root / "pyproject.toml",
+        {"dependencies": [f"vidyagym>={__version__}"]},
+        json.dumps,
+    )
+    shutil.copy2(
+        Path(bridge_init).parent / "PROTOCOL.md", root / "bridge" / "PROTOCOL.md"
+    )
+    load_manifest(root)
+    written = sorted(
+        path
+        for path in root.rglob("*")
+        if path.is_file() and path.name not in GENERATED
+    )
+    return written + write_docs(root)
+
+
+def copy_package(
+    source: str | Path,
+    adapter_id: str,
+    directory: str | Path | None = None,
+    *,
+    port: int | None = None,
+    display_name: str | None = None,
+) -> tuple[Path, list[str]]:
+    """Copy a package as a new environment with id `adapter_id`; Python names are renamed.
+
+    Returns the new root and the `file:line` places that still mention the old id: game-side
+    names (mod id, instance folder, install paths) only the bridge's author can rename.
+    """
+
+    from vidyagym.package.docs import write_docs
+
+    old = load_manifest(source)
+    target = Path(directory or old.root.parent / f"vidyagym-{adapter_id}")
+    target = target.expanduser().resolve()
+    if target.exists():
+        raise FileExistsError(target)
+    _copy_as(old, adapter_id, target)
+    values: dict[str, Any] = {"port": port or old.port + 1}
+    if display_name:
+        values["display_name"] = display_name
+    _set(target / MANIFEST_NAME, values)
+    load_manifest(target)
+    write_docs(target)
+
+    new_module = module_name(adapter_id)
+
+    mentions = re.compile(rf"vidyagym[-_]{re.escape(old.id).replace('-', '[-_]')}\b")
+    remaining = []
+    for path in sorted(target.rglob("*")):
+        rel = path.relative_to(target)
+        if not path.is_file() or rel.name in GENERATED | {"NOTES.md"}:
+            continue
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (UnicodeDecodeError, OSError):
+            continue
+        remaining += [
+            f"{rel}:{n}"
+            for n, line in enumerate(lines, 1)
+            if mentions.search(
+                line.replace(f"vidyagym-{adapter_id}", "").replace(new_module, "")
+            )
+        ]
+    return target, remaining

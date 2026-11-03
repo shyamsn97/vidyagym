@@ -10,6 +10,7 @@ import gymnasium as gym
 from vidyagym.schemas import (
     AdapterConfig,
     AdapterDescriptor,
+    Observed,
     ResetResult,
     TaskResult,
     Transition,
@@ -18,12 +19,17 @@ from vidyagym.schemas import (
 
 @runtime_checkable
 class GameAdapter(Protocol):
-    """One isolated game session. How it talks to the game is private.
+    """One isolated game session. The game runs live; the adapter never controls its clock.
+    How it talks to the game is private.
 
-    Optional members used by qualification:
-      - `noop_action`: the action that does nothing.
+    Optional members:
+      - `noop_action`: the action that does nothing (held between episodes).
+      - `probe_action` and `probe_region` (`(top, bottom, left, right)` of the frame): an
+        action with an immediate visible effect there, for the latency probe; `probe_settle`
+        (seconds) is how long that effect lasts.
+      - `supports_fps_cap`: true if `timing.fps_cap` can be applied (bridges launch with it).
       - `snapshot() -> token` and `restore(token) -> ResetResult`, when
-        `capabilities.snapshot` is claimed: save and return to an exact game state.
+        `capabilities.snapshot` is claimed: save and return to a game state.
     """
 
     observation_space: gym.Space
@@ -32,11 +38,21 @@ class GameAdapter(Protocol):
     def reset(
         self, seed: int | None = None, options: dict[str, Any] | None = None
     ) -> ResetResult:
-        """Launch or connect if needed, then construct the requested start state."""
+        """Launch or connect if needed, then construct the requested start state while the
+        game keeps running; return once it is reached."""
         ...
 
-    def step(self, action: Any) -> Transition:
-        """Apply exactly one action and return the state after it completed."""
+    def act(self, action: Any) -> int:
+        """Apply `action` now and hold it until the next one; returns its sequence number
+        (0 for the first action after a reset). Must not wait for the game to react."""
+        ...
+
+    def observe(
+        self, *, ready_after: int | None = None, pixels: bool = True
+    ) -> Observed:
+        """The newest state, frame and events, without waiting for a new frame. With
+        `ready_after`, wait until the game has applied that action and accepts input again
+        (turn-based games). `pixels=False` may leave the frame out (polling)."""
         ...
 
     def close(self) -> None:
@@ -71,13 +87,19 @@ class Task(Protocol):
         ...
 
     def evaluate(self, transition: Transition) -> TaskResult:
-        """Compute reward and task termination from one transition."""
+        """Compute reward and task termination from one transition. In real time
+        (`until: period`) the transition shows the period in which the *previous* action was
+        held; `transition.action` is that action."""
         ...
 
 
 @runtime_checkable
 class AdapterPlugin(Protocol):
-    """Side-effect-free factory discovered through the `vidyagym.adapters` entry point."""
+    """Side-effect-free factory discovered through the `vidyagym.adapters` entry point.
+
+    A plugin may also define `qualification_checks(options)`, returning extra
+    `(name, check)` pairs that `vidyagym qualify` runs with the API checks.
+    """
 
     descriptor: AdapterDescriptor
 
@@ -130,26 +152,38 @@ class SimplePlugin:
         tasks: Mapping[str, Callable[..., Task]],
         adapter: Callable[[AdapterConfig], GameAdapter] | None = None,
         noop_action: Any = None,
+        probe_action: Any = None,
+        probe_region: tuple[int, int, int, int] | None = None,
+        probe_settle: float | None = None,
     ) -> "SimplePlugin":
         """Build a plugin whose id, tasks, and bridge settings come from `vidyagym.yaml`.
 
         Without `adapter`, the core `BridgeAdapter` speaks the bridge protocol to the game.
-        `noop_action` is the action that does nothing, used by qualification.
+        Its pixels size is `config.options["frame"]`, else the manifest's `frame`, else
+        `observation_space`'s. `noop_action` is the action that does nothing, used by
+        qualification. `probe_action` has an immediate visible effect inside `probe_region`
+        (`(top, bottom, left, right)` pixels), used to measure input latency; `probe_settle`
+        is how long (seconds) its effect lasts after release.
         """
 
         from vidyagym.package.manifest import load_manifest
+        from vidyagym.runtime.env import with_frame
 
         manifest = load_manifest(manifest_path)
         if adapter is None:
             from vidyagym.bridge.adapter import BridgeAdapter
 
             def adapter(config: AdapterConfig) -> GameAdapter:
+                frame = config.options.get("frame") or manifest.frame
                 return BridgeAdapter(
                     manifest,
-                    observation_space=observation_space,
+                    observation_space=with_frame(observation_space, frame),
                     action_space=action_space,
                     config=config,
                     noop_action=noop_action,
+                    probe_action=probe_action,
+                    probe_region=probe_region,
+                    probe_settle=probe_settle,
                 )
 
         return cls(manifest.descriptor(), adapter, tasks)

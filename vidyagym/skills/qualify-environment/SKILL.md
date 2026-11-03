@@ -1,6 +1,6 @@
 ---
 name: vidyagym-qualify-environment
-description: Qualify a VidyaGym environment against the live game and record evidence, including task validity (valid and solvable without solving it). Use after the bridge, plugin, and task work, before packaging or calling it done.
+description: Qualify a VidyaGym environment against the live game and record evidence: protocol and API checks, do-nothing and random play, and recorded runs of you playing the task. Use after the bridge, plugin, and task work, before packaging or calling it done.
 ---
 
 # Qualify an environment
@@ -8,18 +8,61 @@ description: Qualify a VidyaGym environment against the live game and record evi
 Qualification is executable; never write its results by hand.
 
 ```bash
-vidyagym bridge check <id> --wait 600     # protocol: handshake, reset fingerprint, step seq/ticks
-vidyagym qualify <id>/<task> --output vidyagym-<id>/evidence/qualification.json
+vidyagym bridge check <id>     # protocol checks; launches the game if it isn't running
+# play the task yourself (below), then:
+vidyagym qualify <id>/<task> --output vidyagym-<id>/evidence/qualification/<task>.json
 cd vidyagym-<id> && pytest && pytest -m live
 ```
 
-Stop any instance you started (`vidyagym host stop`) first: `qualify` then launches the game once,
-which proves a cold start, reuses it for every check, and stops it at the end. Run it in the
-foreground with your shell tool's timeout at its maximum, and read the result before doing
-anything else. It prints a `[qualify]` line as each check and search finishes, with the
-measured `steps/s`; task validity is capped by `--time-budget` (default 360 s), so the whole run
-fits in under ten minutes. If the step rate is low (tens per second), fix the bridge's stepping
-first (`vidyagym-build-game-bridge`, Timing): a slow bridge gets a cut-short search.
+Keep the game running: every command reuses it, and only reinstalling the mod restarts it.
+`qualify` takes a minute or two; run it in the foreground and read the result before doing
+anything else. It prints a `[qualify]` line per check. Before qualifying on a new machine, run
+`vidyagym timing calibrate <id>/<task>`: if the declared `step_hz` doesn't fit, lower it in
+`vidyagym.yaml` (or `--write` it for this host only) rather than letting steps run late.
+
+## Play the task
+
+`qualify` needs proof that the task can be won: recordings of you playing it. A session keeps
+the environment open between your commands; each step prints the reward, the task's text
+observation, and the path to the frame.
+
+```bash
+vidyagym session start <id>/<task> --seed 0
+vidyagym session step '{"move": 1, "jump": 0}' --repeat 10
+#   step 10  reward +0.0250  total +0.2500
+#   text: You are at x=10. The next gap is 2 blocks ahead, 3 wide. The goal is 30 ahead.
+#   frame: .vidyagym/session/step0010.png
+vidyagym session step '{"move": 1, "jump": 1}' --repeat 4
+#   step 14  ...  END fell success=False
+vidyagym session reset              # saves that attempt, starts again in about a second
+#   saved: evidence/runs/<id>-<task>-seed0.json
+vidyagym session reset --seed 1     # or try another layout
+vidyagym session end                # saves the last attempt; the game keeps running
+```
+
+- Decide each action from the text; open the frame when the text isn't enough or something looks
+  wrong. If the text doesn't tell you what you need to play, fix `describe` in `tasks.py`.
+- Retry with `session reset`, never by ending and starting a new session. Every attempt is
+  saved; never move or delete files in `evidence/runs/`.
+- `session reset` also picks up edits to the package's Python code, and takes `--option` to
+  try other settings (`--option 'task_kwargs={ante: 3}'`), without restarting the game. Only
+  runs made with the current code and the options `qualify` uses count; older ones are listed
+  as ignored.
+- A dict action can leave out keys; they take their do-nothing value
+  (`vidyagym session step '{"kind": 1}'`).
+- Try out a new mechanic (how high a jump goes, what an item does, how long an animation runs)
+  in the session too. Don't open your own socket to the bridge or write a test script; if the
+  session can't show what you need, add it to the observation `text` or `info`.
+- Don't write a script or a controller to play for you; play it step by step.
+- If about ten attempts over up to three seeds can't win, stop and report the task as
+  unwitnessed, with what blocked you (an impossible gap, a broken control, a reward that ends
+  the episode early).
+
+Recordings are written only by `vidyagym session` and `vidyagym play`, which log each one in
+`evidence/runs/index.jsonl`. `qualify` reads exactly the logged recordings, fails if any is
+missing or edited, and runs `vidyagym trace verify` on each one's timed trace (clock, limits,
+sequence, fresh frames, rewards replayed offline). Check a recording yourself with
+`vidyagym trace verify evidence/runs/<file>.json --frames`.
 
 ## Stages
 
@@ -31,50 +74,48 @@ layer.
    `hello` claims it. `spec_drives_world` resets with the task's specs for two seeds: different
    specs must build different worlds (different fingerprints) and `info.built` must match what
    was sent. A failure means task data is hardcoded in the bridge; move it into `tasks.py` and
-   build what `reset` sends. It is skipped only if the task ignores the seed.
-3. **Frames:** under random play, `frames_change` (frames are not all identical) and
-   `frames_follow_state` (the frame changes on steps where the state changes). A failure means
-   the bridge sends a placeholder or a stale frame; render after the action and send that.
+   build what `reset` sends.
+3. **Observations:** under random play, `frames_change` (frames are not all identical),
+   `frames_follow_state` (the frame changes when the state changes), and `text_follows_state`
+   (`describe` changes when the state changes). A frame failure means the bridge sends a
+   placeholder or a stale frame; a text failure means `describe` doesn't use the state.
 4. **Rollouts:** each step's reward terms sum to the reward.
-5. **Task validity**, run twice with fresh seeds (`--repeats`); both runs must pass:
-   - `progress_reported`: the task returns `progress` every step.
-   - `do_nothing`: the plugin's `noop_action` never succeeds, earns nothing, and makes no progress.
+5. **Timing** (the game runs live; see `docs/REAL_TIME_STEPPING.md`):
+   - `schedule`: periods hold their length and few steps are late.
+   - `frame_rate`: the game renders at least `min_fps` (3 x `step_hz` by default).
+   - `frame_age`: observations are younger than a period.
+   - `latency`: the plugin's `probe_action` shows up in `probe_region` (skipped without one).
+   - `observe_is_latest`: observe replies are as fresh as they claim.
+   - `fps_dependent_physics`: the game moves the same at 30 and 60 fps (needs `physics_probe`).
+   The report's `timing_profile` (p50/p99 per measurement) goes into `EVIDENCE.md`.
+6. **Task validity:**
+   - `do_nothing`: the plugin's `noop_action` never succeeds and earns nothing.
    - `random_signal`: values are finite, episodes end, and the reward is not constant.
-   - `progress_truth`: progress is 1.0 exactly on success, and `start=p` begins near `p`.
-   - `dense_reward`: enough steps carry reward, steps that make progress earn more than steps that
-     don't, and return rises with the progress an episode reached.
-   - `policy_ranking`: something beats doing nothing, and search beats random play.
-   - `success_beats_failure`: from the same start, every win out-earns every loss.
-   - `not_trivial`: random play doesn't win too often from the real start.
-   - `stretches_witnessed`: the task is split by start point, and each stretch is crossed by a
-     witness. Search is used when the bridge claims `snapshot` or `deterministic`; otherwise
-     random play. Recorded witnesses in `evidence/witnesses/` also count.
-
-Passing checks print their measurements (success rates, reward density, rank correlation).
+   - `dense_reward`: at least 10% of random-play steps carry reward.
+   - `not_trivial`: random play doesn't win too often.
+   - `agent_runs`: a recorded run won, and every win out-earns every episode that didn't.
+   - `decisions_matter`: at most half of the recorded steps are the do-nothing action.
 
 ## When a check fails
 
-The detail says where: "nothing crossed 0.60 to 0.80", "a failed episode earned 5, a successful one
-only 2.5". Fix that place:
+Fix the place the detail names, then rerun:
 
-1. `dense_reward`: measure progress from a continuous quantity (distance to the goal), not
-   milestones, and pay its increase every step (`vidyagym-design-task-and-reward`);
-2. `stretches_witnessed` with `witness: random`: implement `snapshot`/`restore` in the bridge so
-   search runs (`vidyagym-construct-and-verify-reset`), then rerun;
-3. the reward, the progress measure, or the `start` option in `tasks.py`;
-4. the course in `tasks.py` (an impossible gap is a real bug), or how the bridge builds it;
-5. capability claims in `hello`, lowered to what was measured.
+1. `do_nothing`: remove reward for staying alive or standing still.
+2. `dense_reward`: pay progress toward the goal every step, from a continuous quantity
+   (`vidyagym-design-task-and-reward`).
+3. `not_trivial`: make the task longer or harder in `tasks.py`.
+4. `agent_runs` "success must out-earn every failure": a reward that can be farmed; cap progress
+   at the best reached so far and make success worth more.
+5. `decisions_matter`: steps return before the game accepts input; set
+   `timing: {until: ready}` and report `ready` from the bridge (`vidyagym-build-game-bridge`,
+   Timing).
+6. `schedule` or `frame_rate`: the machine can't keep up. Lower `step_hz` (calibrate suggests
+   one), close other programs, or cap the game's frame rate with `timing: {fps_cap: N}`.
+7. `frame_age` or `observe_is_latest`: the bridge replies with an old frame; keep the newest
+   frame from a capture hook and report its real age.
+8. `agent_runs` "trace verify failed": the named check failed on that recording; rerun
+   `vidyagym trace verify` on it for the detail.
+9. Capability claims in `hello`, lowered to what was measured.
 
-Only if those fail, witness the stretch yourself with a fixed action plan:
-
-```bash
-vidyagym play <id>/<task> --start 0.6 --plan plan.json --record evidence/witnesses/s3.json
-```
-
-`plan.json` is a list of `{"action": ..., "repeat": N}` segments. This is a budgeted check, not a
-controller to develop: at most three attempts per stretch. If none crosses it, report the stretch
-as unwitnessed instead of tuning further. Recorded witnesses are replayed by `qualify` when the
-game is deterministic.
-
-Never write a solver, delete a failing test, edit `evidence/` by hand, or claim a capability to
-make a check pass or skip.
+Never delete a failing test, edit `evidence/` by hand, or claim a capability to make a check pass
+or skip.

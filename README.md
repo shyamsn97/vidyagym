@@ -36,16 +36,17 @@ env.close()                                          # stops the game
 ## What is in the library
 
 - Three interfaces (`GameAdapter`, `Task`, `AdapterPlugin`) and `VidyaEnv`, which validates every
-  transition (epochs, action sequence, ticks, events) and returns the Gymnasium five-tuple.
+  observation (epochs, action sequence, events), steps the live game on a real-time decision clock
+  configurable per call (`make(..., timing=...)`), and returns the Gymnasium five-tuple.
 - One [bridge protocol](docs/BRIDGE_PROTOCOL.md) for every game mod, with a generic `BridgeAdapter`,
   a reference fake bridge, and `vidyagym bridge check`.
 - Launchers chosen from the game's platform and your OS: native, CrossOver (Windows games on macOS),
   or Proton via umu-launcher (Windows games on Linux).
 - The generated package layout, manifest schema (`vidyagym schema`), `vidyagym new`, `install` /
   `uninstall` with receipts and stable error codes, generated docs, and `vidyagym package check`.
-- Executable qualification (`vidyagym qualify`), including task validity: it shows a task's reward is
-  dense and honest and the task is solvable, using search and random play instead of a solver
-  ([docs/TASK_VALIDATION.md](docs/TASK_VALIDATION.md)).
+- Executable qualification (`vidyagym qualify`), including task validity: doing nothing, random
+  play, and replayed runs of the building agent playing through `vidyagym session` show the reward
+  is dense and honest and the task can be won ([docs/TASK_VALIDATION.md](docs/TASK_VALIDATION.md)).
 - A deterministic dummy adapter with seeded faults.
 - `vidyagym platform`: host OS and launchers, and a game's platform detected from executable headers.
 - First-party agent skills as plain markdown, and curated universal-modder references (MIT).

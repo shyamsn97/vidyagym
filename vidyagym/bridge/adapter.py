@@ -2,35 +2,46 @@
 
 from __future__ import annotations
 
-import os
+import time
+from dataclasses import replace
 from typing import Any
 
 import gymnasium as gym
 
-from vidyagym.bridge.client import BRIDGE_PROTOCOL_VERSION, BridgeClient, BridgeError
+from vidyagym.bridge.client import (
+    BridgeClient,
+    BridgeError,
+    BridgeTimeout,
+    frame_option,
+    observed_from_reply,
+)
 from vidyagym.bridge.codec import BridgeProtocolError, from_wire, to_wire
-from vidyagym.launch.process import GameHandle, start_game
+from vidyagym.bridge.connection import BridgeConnection
+from vidyagym.launch.game import GameHandle, fps_cap_mechanism
 from vidyagym.package.manifest import Manifest
 from vidyagym.runtime.env import ContractViolation
 from vidyagym.schemas import (
     AdapterConfig,
     CapabilitySet,
     GameEvent,
+    Observed,
     ResetResult,
-    Transition,
 )
 
-BRIDGE_HOST_ENV = "VIDYAGYM_BRIDGE_HOST"
+READY_POLL_S = 0.005
 
 
 class BridgeAdapter:
-    """Connects to (or launches) the game, then maps bridge replies to transitions.
+    """Connects to (or launches) the game, then maps bridge replies to observations.
 
     `config.options`:
       - `port`: override the manifest port.
       - `attach`: `"auto"` (default) uses a running bridge or launches the game,
         `True` only attaches, `False` always launches.
       - `launcher`: force `native`, `crossover`, or `proton`.
+      - `via`: a launch method (see `vidyagym host methods`).
+      - `window`: game window size, e.g. `"1920x1080"` (default: the manifest's `window`).
+      - `frame`: pixels observation size, e.g. `"640x360"` (default: the manifest's `frame`).
     """
 
     def __init__(
@@ -41,19 +52,29 @@ class BridgeAdapter:
         action_space: gym.Space,
         config: AdapterConfig,
         noop_action: Any = None,
+        probe_action: Any = None,
+        probe_region: tuple[int, int, int, int] | None = None,
+        probe_settle: float | None = None,
     ):
         self.manifest = manifest
         self.observation_space = observation_space
         self.action_space = action_space
         self.config = config
         self.noop_action = noop_action
-        self.host = os.environ.get(BRIDGE_HOST_ENV, "127.0.0.1")
+        self.probe_action = probe_action
+        self.probe_region = probe_region
+        self.probe_settle = probe_settle
         self.port = int(config.options.get("port", manifest.port))
         self.attach = config.options.get("attach", "auto")
+        self.fps_cap = config.timing.get("fps_cap")
+        self.supports_fps_cap = True
+        if self.fps_cap is not None:
+            fps_cap_mechanism(
+                manifest, config.options.get("launcher"), config.options.get("via")
+            )
         self.capabilities: CapabilitySet | None = None
         self.hello: dict[str, Any] | None = None
-        self._client: BridgeClient | None = None
-        self._game: GameHandle | None = None
+        self._connection: BridgeConnection | None = None
         self._seq = -1
         self._epoch: int | None = None
 
@@ -61,10 +82,9 @@ class BridgeAdapter:
         self, seed: int | None = None, options: dict | None = None
     ) -> ResetResult:
         self._ensure_connected()
-        height, width, _ = self.observation_space["pixels"].shape
-        options = {"frame": [height, width], **(options or {})}
-        reply, pixels = self._request(
-            {"cmd": "reset", "seed": seed, "options": to_wire(options)}
+        options = {**frame_option(self.observation_space), **(options or {})}
+        reply, pixels = self._client().reset(
+            seed, options, timeout=self.manifest.reset_timeout_s
         )
         return self._started(reply, pixels)
 
@@ -89,98 +109,92 @@ class BridgeAdapter:
             fingerprint=reply.get("fingerprint"),
         )
 
-    def step(self, action: Any) -> Transition:
+    def act(self, action: Any) -> int:
         seq = self._seq + 1
-        reply, pixels = self._request(
-            {
-                "cmd": "step",
-                "seq": seq,
-                "action": to_wire(action),
-                "ticks": self.config.ticks_per_step,
-            }
-        )
-        if reply.get("seq") != seq:
-            raise ContractViolation(
-                f"bridge replied to seq {reply.get('seq')!r}, expected {seq} (stale reply)"
-            )
+        self._client().act(seq, to_wire(action), timeout=self.manifest.step_timeout_s)
         self._seq = seq
-        epoch = reply.get("epoch", self._epoch)
-        events = tuple(
-            GameEvent(
-                seq=event["seq"],
-                epoch=epoch,
-                tick=event.get("tick"),
-                kind=event["kind"],
-                actor=event.get("actor"),
-                payload=event.get("payload", {}),
+        return seq
+
+    def observe(self, *, ready_after: int | None = None, pixels: bool = True) -> Observed:
+        polled = self._wait_ready(ready_after) if ready_after is not None else []
+        reply, frame, t = self._client().observe(
+            pixels=pixels, timeout=self.manifest.step_timeout_s
+        )
+        observation = self._observation(reply, frame) if pixels else None
+        observed = observed_from_reply(reply, t, observation, self._epoch)
+        if polled:
+            observed = replace(observed, events=(*polled, *observed.events))
+        return observed
+
+    def _wait_ready(self, seq: int) -> list[GameEvent]:
+        """Poll (without pixels) until the game applied `seq` and accepts input; returns the
+        events those polls drained."""
+
+        deadline = time.monotonic() + self.manifest.step_timeout_s
+        events: list[GameEvent] = []
+        while True:
+            reply, _, t = self._client().observe(
+                pixels=False, timeout=self.manifest.step_timeout_s
             )
-            for event in reply.get("events", [])
-        )
-        return Transition(
-            observation=self._observation(reply, pixels),
-            events=events,
-            epoch=epoch,
-            tick_start=reply.get("start_tick"),
-            tick_end=reply.get("end_tick"),
-            action_seq=seq,
-            info=dict(reply.get("info", {})),
-        )
+            if "ready" not in reply:
+                raise ContractViolation(
+                    "timing until: ready, but the bridge's observe reply has no `ready`"
+                )
+            events.extend(observed_from_reply(reply, t, None, self._epoch).events)
+            applied = reply.get("seq")
+            if reply["ready"] is True and (applied is None or applied >= seq):
+                return events
+            if time.monotonic() > deadline:
+                raise BridgeTimeout(
+                    f"the game did not accept input again within "
+                    f"{self.manifest.step_timeout_s:g}s of action {seq} (never `ready: true`)"
+                )
+            time.sleep(READY_POLL_S)
+
+    @property
+    def game(self) -> GameHandle | None:
+        """The game this adapter launched, if any."""
+
+        return self._connection.game if self._connection is not None else None
 
     def detach(self) -> GameHandle | None:
         """Hand over the game this adapter launched so `close()` leaves it running."""
 
-        game, self._game = self._game, None
-        return game
+        return self._connection.detach() if self._connection is not None else None
 
     def close(self) -> None:
-        if self._client is not None:
-            if self._client.connected:
-                try:
-                    self._client.request({"cmd": "close"})
-                except (BridgeError, BridgeProtocolError):
-                    pass
-            self._client.close()
-            self._client = None
-        if self._game is not None:
-            self._game.stop()
-            self._game = None
+        if self._connection is not None:
+            self._connection.close()
+            self._connection = None
 
     def _ensure_connected(self) -> None:
-        if self._client is not None and self._client.connected:
+        if self._connection is not None and self._connection.connected:
             return
-        client = BridgeClient(self.host, self.port)
-        attached = self.attach in ("auto", True) and client.try_connect()
-        if not attached:
-            if self.attach is True:
-                raise BridgeError(
-                    f"no bridge listening on {self.host}:{self.port} and attach=True"
-                )
-            self._game = start_game(
-                self.manifest,
-                port=self.port,
-                launcher=self.config.options.get("launcher"),
-            )
-            try:
-                client.connect(self.manifest.ready_timeout_s, alive=self._game.alive)
-            except BridgeError as exc:
-                log = self._game.log_tail()
-                self._game.stop()
-                self._game = None
-                raise BridgeError(f"{exc}\n--- game log tail ---\n{log}") from exc
-        self._client = client
-        hello, _ = self._request({"cmd": "hello", "protocol": BRIDGE_PROTOCOL_VERSION})
-        if hello.get("protocol") != BRIDGE_PROTOCOL_VERSION:
-            raise BridgeProtocolError(
-                f"bridge speaks protocol {hello.get('protocol')!r}, "
-                f"VidyaGym expects {BRIDGE_PROTOCOL_VERSION}"
-            )
-        self.hello = hello
-        self.capabilities = CapabilitySet.model_validate(hello.get("capabilities", {}))
+        game = self.detach()
+        self._connection = BridgeConnection.open(
+            self.manifest,
+            port=self.port,
+            attach=self.attach,
+            launcher=self.config.options.get("launcher"),
+            via=self.config.options.get("via"),
+            window=self.config.options.get("window"),
+            fps_cap=self.fps_cap,
+        )
+        if game is not None:
+            if self._connection.game is None:
+                self._connection.game = game
+            else:
+                game.stop()
+        self.hello = self._connection.hello
+        self.capabilities = self._connection.capabilities
 
-    def _request(self, message: dict[str, Any]):
-        if self._client is None:
+    def _client(self) -> BridgeClient:
+        if self._connection is None:
             raise BridgeError("bridge is not connected; call reset() first")
-        return self._client.request(message)
+        return self._connection.client
+
+    def _request(self, message: dict[str, Any], timeout: float | None = None):
+        return self._client().request(message, timeout)
 
     def _observation(self, reply: dict[str, Any], pixels: Any) -> Any:
         space = self.observation_space

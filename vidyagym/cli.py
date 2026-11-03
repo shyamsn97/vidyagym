@@ -4,19 +4,13 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import platform
-import shutil
-import subprocess
-import sys
-import time
 from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 import yaml
 
-from vidyagym import __version__, make
+from vidyagym import make
 
 app = typer.Typer(
     name="vidyagym",
@@ -33,25 +27,55 @@ bridge_app = typer.Typer(
     help="The bridge protocol between Python and a game mod.", no_args_is_help=True
 )
 host_app = typer.Typer(
-    help="Host launcher service (serve on the host; other commands are its client).",
+    help="Launch and inspect games on the host (through `host serve` in the sandbox).",
     no_args_is_help=True,
 )
 package_app = typer.Typer(
     help="Check generated environment packages.", no_args_is_help=True
 )
 sandbox_app = typer.Typer(help="The Docker builder sandbox.", no_args_is_help=True)
+games_app = typer.Typer(
+    help="Find installed games and scan one (on the host in the sandbox).",
+    no_args_is_help=True,
+)
+runtime_app = typer.Typer(
+    help="What this host needs to run a game (CrossOver bottle, Windows Steam).",
+    no_args_is_help=True,
+)
+session_app = typer.Typer(
+    help="Play an environment one command at a time; runs are recorded for qualify.",
+    no_args_is_help=True,
+)
 app.add_typer(adapters_app, name="adapters")
+app.add_typer(session_app, name="session")
 app.add_typer(skills_app, name="skills")
 app.add_typer(bridge_app, name="bridge")
 app.add_typer(host_app, name="host")
 app.add_typer(package_app, name="package")
 app.add_typer(sandbox_app, name="sandbox")
+app.add_typer(runtime_app, name="runtime")
+app.add_typer(games_app, name="games")
 
 JsonFlag = Annotated[bool, typer.Option("--json", help="Emit machine-readable JSON.")]
 
 
 def _dump(value: Any) -> str:
     return json.dumps(value, indent=2, default=str)
+
+
+def _print_report(report: Any, as_json: bool, verdict: tuple[str, str]) -> None:
+    """Print a check report (or its JSON) with the passed/failed verdict; exit 1 on failure."""
+
+    from vidyagym.checks import format_report, report_json
+
+    if as_json:
+        typer.echo(_dump(report_json(report)))
+    else:
+        for line in format_report(report):
+            typer.echo(line)
+        typer.echo(verdict[0] if report.passed else verdict[1])
+    if not report.passed:
+        raise typer.Exit(1)
 
 
 def _parse_options(values: list[str] | None) -> dict[str, Any]:
@@ -73,37 +97,6 @@ OptionList = Annotated[
 # --------------------------------------------------------------------------- doctor
 
 
-def _host_report() -> dict[str, Any]:
-    from vidyagym.registry import descriptors
-
-    host = _host_platform()
-    docker_path = shutil.which("docker")
-    docker_ok = False
-    if docker_path:
-        docker_ok = (
-            subprocess.run([docker_path, "info"], capture_output=True).returncode == 0
-        )
-    return {
-        "vidyagym": __version__,
-        "python": platform.python_version(),
-        "host_os": host["os"],
-        "host_arch": host["arch"],
-        "in_sandbox": _remote(),
-        "platform": platform.platform(),
-        "adapters": [d.id for d in descriptors()],
-        "launchers": host["launchers"],
-        "docker": {
-            "available": docker_ok,
-            "detail": (
-                "running"
-                if docker_ok
-                else ("not running" if docker_path else "not installed")
-            ),
-        },
-        "ok": sys.version_info >= (3, 11),
-    }
-
-
 @app.command()
 def doctor(
     adapter: Annotated[
@@ -116,21 +109,12 @@ def doctor(
     if adapter:
         from vidyagym.package.install import doctor_package
 
-        result = doctor_package(adapter)
-        if as_json:
-            typer.echo(_dump(result))
-        else:
-            for check in result.get("checks", []):
-                status = "PASS" if check["ok"] else f"FAIL {check.get('code', '')}"
-                typer.echo(f"{status:24} {check['check']}: {check['detail']}")
-            if "code" in result:
-                typer.echo(
-                    f"FAIL {result['code']}: {result['detail']}\nFix: {result['fix']}"
-                )
-            typer.echo("OK" if result["ok"] else "NOT OK")
-        raise typer.Exit(0 if result["ok"] else 1)
+        _print_report(doctor_package(adapter), as_json, ("OK", "NOT OK"))
+        return
 
-    result = _host_report()
+    from vidyagym.host import readiness
+
+    result = readiness()
     if as_json:
         typer.echo(_dump(result))
     else:
@@ -145,6 +129,10 @@ def doctor(
         typer.echo(
             f"Docker            {'yes' if result['docker']['available'] else 'no '}  {result['docker']['detail']}"
         )
+        if windows := result["windows_games"]:
+            typer.echo(
+                f"Windows games     {'yes' if windows['ready'] else 'no '}  {windows['detail']}"
+            )
         typer.echo("PASS" if result["ok"] else "FAIL")
     if not result["ok"]:
         raise typer.Exit(1)
@@ -244,25 +232,18 @@ def run_environment(
 ) -> None:
     """Run random actions as a smoke test."""
 
+    from vidyagym.rollout import Rollout
+
     env = make(environment, **_parse_options(option))
+    rollout = Rollout(env)
     try:
-        for episode in range(episodes):
-            _, info = env.reset(seed=episode)
-            total, steps = 0.0, 0
-            terminated = truncated = False
-            began = time.monotonic()
-            while not (terminated or truncated) and steps < max_steps:
-                _, reward, terminated, truncated, info = env.step(
-                    env.action_space.sample()
-                )
-                total += reward
-                steps += 1
-            rate = steps / max(time.monotonic() - began, 1e-6)
-            reason = info.get("terminal_reason") or info.get("truncation_reason") or ""
+        for seed in range(episodes):
+            episode = rollout.run(seed=seed, cap=max_steps)
             typer.echo(
-                f"episode={episode} steps={steps} return={total:.6g} terminated={terminated} "
-                f"truncated={truncated} tick={info.get('tick')} steps/s={rate:.0f} "
-                f"{reason}".rstrip()
+                f"episode={seed} steps={episode.steps} return={episode.ret:.6g} "
+                f"terminated={episode.terminated} truncated={episode.truncated} "
+                f"t={episode.info.get('t') or 0:.2f}s steps/s={episode.steps_per_s:.0f} "
+                f"{episode.reason or ''}".rstrip()
             )
     finally:
         env.close()
@@ -282,51 +263,141 @@ def save_frames(
 ) -> None:
     """Save the observation frames (reset, then random steps) as PNGs to look at."""
 
+    from vidyagym.rollout import FrameRecorder, Rollout
+
     env = make(environment, **_parse_options(option))
-    out.mkdir(parents=True, exist_ok=True)
+    frames = FrameRecorder(out, every=every, scale=scale)
     try:
-        observation, _ = env.reset(seed=seed)
-        saved = [_write_png(out / "step000.png", observation["pixels"], scale)]
-        for step in range(1, steps + 1):
-            observation, _, terminated, truncated, _ = env.step(
-                env.action_space.sample()
-            )
-            if step % every == 0 or terminated or truncated:
-                saved.append(
-                    _write_png(
-                        out / f"step{step:03d}.png", observation["pixels"], scale
-                    )
-                )
-            if terminated or truncated:
-                break
+        Rollout(env, [frames]).run(seed=seed, cap=steps)
     finally:
         env.close()
-    for path in saved:
+    for path in frames.saved:
         typer.echo(path)
 
 
-def _write_png(path: Path, frame: Any, scale: int) -> Path:
-    import struct
-    import zlib
+# --------------------------------------------------------------------------- session
 
-    import numpy as np
 
-    image = np.repeat(np.repeat(np.asarray(frame, np.uint8), scale, 0), scale, 1)
-    height, width, _ = image.shape
-    rows = b"".join(b"\x00" + image[y].tobytes() for y in range(height))
+def _session_call(command: dict[str, Any], as_json: bool = False) -> dict[str, Any]:
+    from vidyagym.session import SessionError, request
 
-    def chunk(kind: bytes, data: bytes) -> bytes:
-        body = kind + data
-        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+    try:
+        reply = request(command)
+    except SessionError as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    if as_json:
+        typer.echo(_dump(reply))
+    elif "text" in reply:
+        end = (
+            f"   END {reply['reason']} success={reply['success']}"
+            if reply["done"]
+            else ""
+        )
+        typer.echo(
+            f"step {reply['step']}   reward {reply['reward']:+.4g}   "
+            f"total {reply['total']:.4g}{end}"
+        )
+        typer.echo(f"text:  {reply['text']}")
+        typer.echo(f"state: {json.dumps(reply['state'])}")
+        typer.echo(f"frame: {reply['frame']}")
+    return reply
 
-    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    path.write_bytes(
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", header)
-        + chunk(b"IDAT", zlib.compress(rows))
-        + chunk(b"IEND", b"")
+
+@session_app.command("start")
+def session_start(
+    environment: Annotated[str, typer.Argument(help="adapter/task id.")],
+    seed: int = 0,
+    record: Annotated[
+        Path | None,
+        typer.Option(
+            help="Recording path (default: evidence/runs/<id>-<task>-seed<N>.json)."
+        ),
+    ] = None,
+    wait: Annotated[float, typer.Option(help="Seconds to wait for the game.")] = 900,
+    option: OptionList = None,
+    as_json: JsonFlag = False,
+) -> None:
+    """Make and reset the environment in a background process; prints the first observation."""
+
+    from vidyagym.session import SESSION_DIR, SessionError, next_record_path, start
+
+    config = {
+        "environment": environment,
+        "seed": seed,
+        "record": str(
+            record or next_record_path(Path("evidence/runs"), environment, seed)
+        ),
+        "options": _parse_options(option),
+        "directory": str(SESSION_DIR),
+    }
+    try:
+        start(config, wait=wait)
+    except SessionError as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(
+        f"session open: {environment} seed={seed}; recording to {config['record']}"
     )
-    return path
+    _session_call({"cmd": "observe"}, as_json)
+
+
+@session_app.command("step")
+def session_step(
+    action: Annotated[
+        str,
+        typer.Argument(
+            help="Action as JSON, e.g. '{\"jump\": 1}' or 2; keys left out of a dict "
+            "action take their do-nothing value."
+        ),
+    ],
+    repeat: Annotated[int, typer.Option(min=1, help="Apply it this many steps.")] = 1,
+    as_json: JsonFlag = False,
+) -> None:
+    """Apply an action (stops early if the episode ends) and print the observation."""
+
+    _session_call(
+        {"cmd": "step", "action": json.loads(action), "repeat": repeat}, as_json
+    )
+
+
+@session_app.command("reset")
+def session_reset(
+    seed: Annotated[
+        int | None, typer.Option(help="Seed of the new attempt (default: same).")
+    ] = None,
+    option: OptionList = None,
+    as_json: JsonFlag = False,
+) -> None:
+    """Save this attempt, win or lose, and start a new one in the same game.
+
+    Picks up edited package code and any new --option without restarting the game.
+    """
+
+    if not as_json:
+        typer.echo("new attempt")
+    reply = _session_call(
+        {"cmd": "reset", "seed": seed, "options": _parse_options(option)}, as_json
+    )
+    if not as_json:
+        if reply.get("saved"):
+            typer.echo(f"saved: {reply['saved']}")
+        if reply.get("rebuilt"):
+            typer.echo("reloaded the package code and options")
+
+
+@session_app.command("end")
+def session_end() -> None:
+    """Write the recording and close the session; the game keeps running."""
+
+    typer.echo(_session_call({"cmd": "end"})["record"])
+
+
+@session_app.command("status")
+def session_status(as_json: JsonFlag = False) -> None:
+    """Show the open session's current observation, if any."""
+
+    _session_call({"cmd": "observe"}, as_json)
 
 
 @app.command("qualify")
@@ -339,41 +410,19 @@ def qualify(
         Path | None, typer.Option(help="Write the JSON report here.")
     ] = None,
     steps: Annotated[int, typer.Option(min=1, help="Steps per reward check.")] = 10,
-    episodes: Annotated[
-        int, typer.Option(min=2, help="Random episodes from the real start.")
-    ] = 10,
-    stretches: Annotated[
-        int, typer.Option(min=1, help="Split the task into this many stretches.")
-    ] = 5,
-    stretch_steps: Annotated[
-        int | None,
-        typer.Option(min=1, help="Step cap per stretch episode (default: max_steps)."),
-    ] = None,
-    search_steps: Annotated[
-        int, typer.Option(min=1, help="Search budget per stretch, in steps.")
-    ] = 3000,
-    time_budget: Annotated[
-        float,
-        typer.Option(
-            min=0,
-            help="Seconds for task validity; search shrinks to fit (0: no limit).",
-        ),
-    ] = 360.0,
-    repeats: Annotated[
-        int, typer.Option(min=1, help="Validity checks must hold this many times.")
-    ] = 2,
-    witnesses: Annotated[
+    episodes: Annotated[int, typer.Option(min=2, help="Random-play episodes.")] = 5,
+    runs: Annotated[
         Path,
-        typer.Option(help="Directory of `vidyagym play --record` witness files."),
-    ] = Path("evidence/witnesses"),
+        typer.Option(help="Directory of agent runs from `vidyagym session` / `play`."),
+    ] = Path("evidence/runs"),
     option: OptionList = None,
     as_json: JsonFlag = False,
 ) -> None:
-    """Staged checks: protocol, Gymnasium API, frames, rollouts, then task validity.
+    """Staged checks: protocol, Gymnasium API, observations, rollouts, then task validity.
 
-    Task validity proves the task is valid and solvable without solving it: doing nothing earns
-    nothing, the reward is dense and tracks progress, success out-earns failure, and every
-    stretch of the task is crossed by search, random play, or a recorded witness.
+    Task validity: doing nothing earns nothing, random play sees a dense, varying reward without
+    winning too easily, and recorded agent runs show the task can be won and that winning
+    out-earns everything else.
     """
 
     from vidyagym.qualification import ValidityConfig
@@ -382,14 +431,7 @@ def qualify(
     options = _parse_options(option)
     if fault:
         options["fault"] = fault
-    config = ValidityConfig(
-        episodes=episodes,
-        stretches=stretches,
-        stretch_steps=stretch_steps,
-        search_steps=search_steps,
-        repeats=repeats,
-        time_budget_s=time_budget or None,
-    )
+    config = ValidityConfig(episodes=episodes)
     logger = logging.getLogger("vidyagym.qualify")
     if not logger.handlers:
         progress = logging.Handler()
@@ -398,30 +440,13 @@ def qualify(
         )
         logger.addHandler(progress)
         logger.setLevel(logging.INFO)
-    recorded = [
-        data
-        for path in sorted(witnesses.glob("*.json"))
-        if (data := json.loads(path.read_text(encoding="utf-8"))).get("environment")
-        == environment
-    ]
     report = qualify_adapter(
-        environment, options=options, steps=steps, validity=config, witnesses=recorded
+        environment, options=options, steps=steps, validity=config, runs=runs
     )
-    data = report.model_dump(mode="json")
     if output:
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(_dump(data) + "\n", encoding="utf-8")
-    if as_json:
-        typer.echo(_dump(data))
-    else:
-        for check in report.checks:
-            detail = f": {check.detail}" if check.detail else ""
-            metrics = ", ".join(f"{k}={v:.3g}" for k, v in check.metrics.items())
-            metrics = f" ({metrics})" if metrics else ""
-            typer.echo(f"{check.status.value.upper():7} {check.name}{metrics}{detail}")
-        typer.echo("QUALIFIED" if report.passed else "FAILED")
-    if not report.passed:
-        raise typer.Exit(1)
+        output.write_text(_dump(report.model_dump(mode="json")) + "\n", encoding="utf-8")
+    _print_report(report, as_json, ("QUALIFIED", "FAILED"))
 
 
 @app.command("play")
@@ -433,106 +458,113 @@ def play(
             help='JSON list of {"action": ..., "repeat": N} segments, run in order.'
         ),
     ],
-    start: Annotated[
-        float, typer.Option(min=0.0, max=1.0, help="Start progress point.")
-    ] = 0.0,
     seed: int = 0,
     record: Annotated[
         Path | None,
         typer.Option(
-            help="Save the run as a witness, e.g. evidence/witnesses/s3.json."
+            help="Recording path (default: evidence/runs/<id>-<task>-seed<N>.json)."
         ),
     ] = None,
     option: OptionList = None,
 ) -> None:
-    """Play a fixed action plan and report progress per segment.
+    """Play a fixed action plan and record the run, for games that can't pause.
 
-    For witnessing a stretch of the task that search and random play could not cross. It is a
-    budgeted check, not a place to develop a controller: a few attempts per stretch at most.
+    Prefer `vidyagym session`, which lets you decide each move from the observation.
     """
 
-    from vidyagym.bridge.codec import from_wire, to_wire
+    import tempfile
 
-    segments = json.loads(plan.read_text(encoding="utf-8"))
-    if not segments or any(int(s.get("repeat", 1)) < 1 for s in segments):
-        raise typer.BadParameter(
-            "plan needs at least one segment, each with repeat >= 1"
-        )
-    env = make(environment, **_parse_options(option))
-    actions: list[Any] = []
-    progress: list[float] = []
-    rewards: list[float] = []
-    success = False
+    from vidyagym.session import Session, SessionError, load_plan, next_record_path
+
     try:
-        env.reset(seed=seed, options={"start": start} if start else None)
-        done = False
-        for index, segment in enumerate(segments):
-            action = from_wire(segment["action"], env.action_space, "action")
-            total = 0.0
-            for _ in range(int(segment.get("repeat", 1))):
-                _, reward, terminated, truncated, info = env.step(action)
-                actions.append(to_wire(action))
-                rewards.append(float(reward))
-                progress.append(float(info.get("progress", 0.0)))
-                total += reward
-                if terminated or truncated:
-                    done = True
-                    success = bool(info.get("success"))
-                    break
-            kinds = sorted({e["kind"] for e in info.get("events", [])})
-            typer.echo(
-                f"segment={index} steps={len(actions)} progress={progress[-1]:.3f} "
-                f"reward={total:.4g} events={kinds}"
-                + (
-                    f" END {info.get('terminal_reason') or info.get('truncation_reason')}"
-                    if done
-                    else ""
-                )
-            )
-            if done:
-                break
+        segments = load_plan(plan)
+    except SessionError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    session = Session(
+        environment,
+        seed,
+        str(record or next_record_path(Path("evidence/runs"), environment, seed)),
+        _parse_options(option),
+        tempfile.mkdtemp(prefix="vidyagym-play-"),
+        label="play",
+    )
+    try:
+        path = session.play(segments, typer.echo)
     finally:
-        env.close()
-    typer.echo(f"success={success} max_progress={max(progress, default=start):.3f}")
-    if record:
-        record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text(
-            _dump(
-                {
-                    "environment": environment,
-                    "seed": seed,
-                    "start": start,
-                    "actions": actions,
-                    "progress": progress,
-                    "rewards": rewards,
-                    "success": success,
-                    "recorded_by": f"vidyagym play {__version__}",
-                }
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        typer.echo(record)
+        session.env.close()
+    typer.echo(f"success={session.episode.success} return={session.episode.ret:.4g}")
+    typer.echo(path)
+
+
+trace_app = typer.Typer(
+    help="Timed, state-only rollout traces: record them and verify them offline.",
+    no_args_is_help=True,
+)
+app.add_typer(trace_app, name="trace")
 
 
 @app.command("record")
+@trace_app.command("record")
 def record(
     environment: Annotated[str, typer.Argument(help="adapter/task id.")],
     out: Annotated[
         Path, typer.Option(help="JSONL trace file, e.g. evidence/traces/random.jsonl.")
     ],
-    steps: Annotated[int, typer.Option(min=1)] = 50,
+    steps: Annotated[int, typer.Option(min=1, help="Step cap per episode.")] = 50,
+    episodes: Annotated[int, typer.Option(min=1)] = 1,
     seed: int = 0,
+    frames: Annotated[
+        bool, typer.Option(help="Keep each frame's hash, for `trace verify --frames`.")
+    ] = False,
     option: OptionList = None,
 ) -> None:
-    """Record a random-action, state-only trace for offline task tests."""
+    """Record random-action episodes as a timed, state-only trace (header, resets, steps)."""
 
     from vidyagym.package.traces import record as record_trace
 
     path = record_trace(
-        environment, out, steps=steps, seed=seed, **_parse_options(option)
+        environment,
+        out,
+        steps=steps,
+        seed=seed,
+        episodes=episodes,
+        frames=frames,
+        **_parse_options(option),
     )
     typer.echo(path)
+
+
+@trace_app.command("verify")
+def trace_verify(
+    traces: Annotated[
+        list[Path], typer.Argument(help="JSONL traces or session recordings (runs/*.json).")
+    ],
+    frames: Annotated[
+        bool, typer.Option(help="Also check the frame changes whenever the state does.")
+    ] = False,
+    as_json: JsonFlag = False,
+) -> None:
+    """Check saved rollouts with no game running: complete, clock, limits, sequence, fresh,
+    replay, start."""
+
+    from vidyagym.checks import format_report, report_json
+    from vidyagym.package.verify import verify_trace
+
+    reports = [verify_trace(path, frames=frames) for path in traces]
+    ok = all(report.passed for report in reports)
+    if as_json:
+        typer.echo(json.dumps([report_json(r) for r in reports], indent=2))
+    else:
+        for report in reports:
+            sources = " -> ".join(report.timing_sources) or "unknown"
+            typer.echo(
+                f"{report.trace}: {report.environment} {report.episodes} episodes, "
+                f"{report.steps} steps, timing {sources}"
+            )
+            for line in format_report(report):
+                typer.echo(f"  {line}")
+        typer.echo("TRACES OK" if ok else "TRACES FAILED")
+    raise typer.Exit(0 if ok else 1)
 
 
 # --------------------------------------------------------------------------- packages
@@ -551,58 +583,67 @@ def new_package(
             help="windows | macos | linux | any (default: detected from --game-dir, else any)",
         ),
     ] = None,
+    game: Annotated[
+        str | None,
+        typer.Option(
+            help="Installed game (name, app id, or folder; see `vidyagym games list`): "
+            "fills game_dir, platform, steam_app, launch, settings_dirs and launch_via."
+        ),
+    ] = None,
     game_dir: Annotated[
         str | None, typer.Option(help="Game install directory; written to game_dir.")
     ] = None,
-    port: int = 7777,
+    port: Annotated[
+        int | None,
+        typer.Option(help="Bridge port (default: 7777, or the source's + 1)."),
+    ] = None,
     task: Annotated[str, typer.Option(help="First task id.")] = "main",
     display_name: Annotated[
         str | None, typer.Option(help="Human name of the game.")
     ] = None,
+    source: Annotated[
+        Path | None,
+        typer.Option("--from", help="Copy this package instead of scaffolding."),
+    ] = None,
     force: bool = False,
 ) -> None:
-    """Scaffold the standard environment package layout."""
+    """Scaffold the standard environment package layout, or copy an existing package."""
 
-    from vidyagym.package.scaffold import scaffold
+    from vidyagym.package.scaffold import copy_package, scaffold
 
-    target = directory or Path(f"vidyagym-{adapter_id}")
-    if platform_ is None:
-        platform_ = "any"
-        if game_dir and _remote():
+    if source is not None:
+        try:
+            root, remaining = copy_package(
+                source, adapter_id, directory, port=port, display_name=display_name
+            )
+        except (FileExistsError, ValueError) as exc:
+            typer.echo(f"ERROR: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        typer.echo(root)
+        if remaining:
             typer.echo(
-                f"note: the game is on the host; run `vidyagym platform --game {adapter_id}` "
-                "and set `platform` in vidyagym.yaml"
+                "still named after the source (rename so both can be installed):\n  "
+                + "\n  ".join(remaining)
             )
-        elif game_dir:
-            from vidyagym.launch.detect import detect_game
-
-            try:
-                found = detect_game(game_dir)
-            except FileNotFoundError as exc:
-                typer.echo(f"ERROR: {exc}", err=True)
-                raise typer.Exit(1) from exc
-            if found["platform"]:
-                platform_ = found["platform"]
-            evidence = ", ".join(
-                f"{e['path']} ({e['kind']})" for e in found["evidence"][:3]
-            )
-            typer.echo(
-                f"detected platform {platform_} (confidence {found['confidence']}): "
-                f"{evidence or 'no executables found'}"
-            )
+        return
     try:
         written = scaffold(
             adapter_id,
-            target,
+            directory or Path(f"vidyagym-{adapter_id}"),
             platform=platform_,
-            port=port,
+            port=port or 7777,
             task=task,
             display_name=display_name,
             game_dir=game_dir,
+            game=game,
             force=force,
+            log=typer.echo,
         )
     except FileExistsError as exc:
         typer.echo(f"ERROR: {exc} (use --force)", err=True)
+        raise typer.Exit(1) from exc
+    except FileNotFoundError as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
         raise typer.Exit(1) from exc
     for path in written:
         typer.echo(path)
@@ -630,16 +671,8 @@ def package_check(
 
     from vidyagym.package.check import check_package
 
-    results = check_package(directory, require_qualification=not allow_unqualified)
-    ok = all(r["ok"] for r in results)
-    if as_json:
-        typer.echo(_dump({"ok": ok, "checks": results}))
-    else:
-        for r in results:
-            typer.echo(f"{'PASS' if r['ok'] else 'FAIL'} {r['check']}: {r['detail']}")
-        typer.echo("OK" if ok else "NOT OK")
-    if not ok:
-        raise typer.Exit(1)
+    report = check_package(directory, require_qualification=not allow_unqualified)
+    _print_report(report, as_json, ("OK", "NOT OK"))
 
 
 def _install_failure(exc: Any, as_json: bool) -> None:
@@ -669,7 +702,8 @@ def install(
 ) -> None:
     """Install an environment package: Python package, bridge build, mod files, receipt."""
 
-    from vidyagym.package.install import InstallError, install as do_install
+    from vidyagym.package.install import InstallError
+    from vidyagym.package.install import install as do_install
 
     try:
         result = do_install(
@@ -682,6 +716,8 @@ def install(
         typer.echo(_dump(result))
     else:
         typer.echo(f"installed {result['id']} from {result['source']}")
+        for pid in result.get("stopped", []):
+            typer.echo(f"  stopped the running game (pid {pid}): it had the old mod")
         for item in result["files"]:
             typer.echo(f"  placed {item['path']}")
         if result.get("verified"):
@@ -696,7 +732,8 @@ def uninstall(
 ) -> None:
     """Remove exactly what `vidyagym install` added."""
 
-    from vidyagym.package.install import InstallError, uninstall as do_uninstall
+    from vidyagym.package.install import InstallError
+    from vidyagym.package.install import uninstall as do_uninstall
 
     try:
         result = do_uninstall(adapter_id, pip=pip)
@@ -741,72 +778,108 @@ def bridge_check(
         str | None, typer.Option(help="JSON reset options.")
     ] = None,
     steps: int = 20,
-    wait: Annotated[
-        float, typer.Option(help="Seconds to wait for the bridge to listen.")
-    ] = 0.0,
     as_json: JsonFlag = False,
 ) -> None:
-    """Protocol checks against an already-running bridge (never launches the game)."""
+    """Protocol checks against the bridge; launches the game if it isn't running and leaves it
+    running for the next command."""
 
-    from vidyagym.bridge import check_bridge
-    from vidyagym.schemas import AdapterConfig
+    from vidyagym.bridge import BridgeError, BridgeProtocolError, check_installed_bridge
 
-    observation_space = action_space = None
-    options: dict[str, Any] = json.loads(reset_options) if reset_options else {}
-    if adapter:
-        from vidyagym.registry import get_plugin
-
-        plugin = get_plugin(adapter)
-        task_id = next(iter(plugin.descriptor.tasks))
-        built = plugin.create_adapter(AdapterConfig(game=adapter, task=task_id))
-        observation_space, action_space = built.observation_space, built.action_space
-        port = port or getattr(getattr(built, "manifest", None), "port", None)
-        if not reset_options:
-            options = plugin.create_task(task_id).reset_options(0)
-    if port is None:
-        typer.echo("ERROR: pass an adapter id or --port", err=True)
-        raise typer.Exit(2)
-    report = check_bridge(
-        host or os.environ.get("VIDYAGYM_BRIDGE_HOST", "127.0.0.1"),
-        port,
-        action_space=action_space,
-        observation_space=observation_space,
-        action=json.loads(action) if action else None,
-        steps=steps,
-        reset_options=options,
-        name=adapter,
-        wait=wait,
-    )
-    if as_json:
-        typer.echo(_dump(report.model_dump(mode="json")))
-    else:
-        for check in report.checks:
-            detail = f": {check.detail}" if check.detail else ""
-            typer.echo(f"{check.status.value.upper():7} {check.name}{detail}")
-        typer.echo("BRIDGE OK" if report.passed else "BRIDGE FAILED")
-    if not report.passed:
-        raise typer.Exit(1)
+    try:
+        report = check_installed_bridge(
+            adapter,
+            port=port,
+            host=host,
+            action=json.loads(action) if action else None,
+            reset_options=json.loads(reset_options) if reset_options else None,
+            steps=steps,
+            on_launch=lambda line: typer.echo(line, err=True),
+        )
+    except ValueError as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    except (BridgeError, BridgeProtocolError) as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    _print_report(report, as_json, ("BRIDGE OK", "BRIDGE FAILED"))
 
 
 @bridge_app.command("fake")
 def bridge_fake(
     port: int = 7777,
     fault: Annotated[
-        list[str] | None, typer.Option(help="stale_seq | bad_ticks | no_pixels")
+        list[str] | None,
+        typer.Option(
+            help="stale_seq | no_pixels | hang_observe | slow_observe | frozen_frames | "
+            "not_ready | ignore_course | fps_physics"
+        ),
     ] = None,
+    fps: Annotated[float, typer.Option(help="The fake game's frame rate.")] = 60.0,
+    jitter: Annotated[
+        float, typer.Option(help="Random frame-time variation, as a fraction (0.2 = ±20%).")
+    ] = 0.0,
 ) -> None:
-    """Serve the reference fake bridge (a 1-D jump course) for experiments."""
+    """Serve the reference fake bridge (a real-time 1-D jump course) for experiments."""
 
     from vidyagym.bridge.fake import FakeBridgeServer
 
-    server = FakeBridgeServer(
-        port, faults=set(fault or []), exit_on_close=False
-    ).start()
+    try:
+        server = FakeBridgeServer(
+            port, faults=set(fault or []), exit_on_close=False, fps=fps, jitter=jitter
+        ).start()
+    except ValueError as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(2) from exc
     typer.echo(f"fake bridge listening on 127.0.0.1:{server.port} (Ctrl-C to stop)")
     try:
         server.wait()
     except KeyboardInterrupt:
         server.stop()
+
+
+# --------------------------------------------------------------------------- runtime
+
+RuntimeTarget = Annotated[
+    str | None,
+    typer.Argument(
+        help="Package id or directory (default: Windows games with Steam in general)."
+    ),
+]
+
+
+def _on_host(operation: Any, *args: Any, **kwargs: Any) -> Any:
+    """Run a host operation; print host errors and exit."""
+
+    from vidyagym.launch.game import LaunchError
+
+    try:
+        return operation(*args, **kwargs)
+    except LaunchError as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(1) from exc
+
+
+@runtime_app.command("check")
+def runtime_check(target: RuntimeTarget = None, as_json: JsonFlag = False) -> None:
+    """Report what this host still needs to run the game; changes nothing."""
+
+    from vidyagym.host import host
+
+    _print_report(_on_host(host().runtime_check, target), as_json, ("READY", "NOT READY"))
+
+
+@runtime_app.command("setup")
+def runtime_setup(target: RuntimeTarget = None, as_json: JsonFlag = False) -> None:
+    """Do what `runtime check` reports missing: on macOS, create the CrossOver bottle,
+    install Windows Steam, link your Steam libraries, and wait for you to log into Steam.
+    """
+
+    from vidyagym.host import host
+
+    log = (lambda line: None) if as_json else typer.echo
+    _print_report(
+        _on_host(host().runtime_setup, target, log=log), as_json, ("READY", "NOT READY")
+    )
 
 
 # --------------------------------------------------------------------------- host service
@@ -826,12 +899,15 @@ def host_serve(
 ) -> None:
     """Serve launch/stop/logs/install-mod for packages declared in the workspace."""
 
-    from vidyagym.host import HostServer, HostService, auto_approve, prompt_approve
+    from vidyagym.host import HostServer, auto_approve, prompt_approve
 
-    service = HostService(
-        workspace, approve=auto_approve if approve == "auto" else prompt_approve
+    server = HostServer(
+        workspace,
+        approve=auto_approve if approve == "auto" else prompt_approve,
+        host=bind,
+        port=port,
+        token=token,
     )
-    server = HostServer(service, host=bind, port=port, token=token)
     typer.echo(f"VIDYAGYM_HOST_URL={server.url}\nVIDYAGYM_HOST_TOKEN={server.token}")
     try:
         server.serve_forever()
@@ -839,64 +915,101 @@ def host_serve(
         server.stop()
 
 
-def _host(method: str, path: str, body: dict | None = None) -> None:
-    from vidyagym.launch import HostClient, LaunchError
+def _host() -> Any:
+    """The service's host inside the sandbox, this machine outside it."""
 
-    try:
-        typer.echo(_dump(HostClient().call(method, path, body)))
-    except LaunchError as exc:
-        typer.echo(f"ERROR: {exc}", err=True)
-        raise typer.Exit(1) from exc
+    from vidyagym.host import host
+
+    return _on_host(host)
 
 
 @host_app.command("packages")
 def host_packages() -> None:
-    """List packages the host service can act on."""
-    _host("GET", "/packages")
+    """List packages the host can act on."""
+    typer.echo(_dump(_on_host(_host().packages)))
 
 
 @host_app.command("game-dirs")
 def host_game_dirs(adapter: str) -> None:
     """Show which game_dir candidates exist on the host."""
-    _host("GET", f"/game-dirs/{adapter}")
+    typer.echo(_dump(_on_host(_host().game_dirs, adapter)))
 
 
 @host_app.command("ls")
 def host_ls(adapter: str, path: Annotated[str, typer.Argument()] = ".") -> None:
     """List files inside the package's game directory on the host."""
-    from urllib.parse import quote
+    typer.echo(_dump(_on_host(_host().ls, adapter, path)))
 
-    _host("GET", f"/ls/{adapter}?path={quote(path)}")
+
+@host_app.command("methods")
+def host_methods(adapter: str, as_json: JsonFlag = False) -> None:
+    """List the ways this package's game can be launched here, and the recommended one."""
+
+    result = _on_host(_host().methods, adapter)
+    if as_json:
+        typer.echo(_dump(result))
+        return
+    for m in result["methods"]:
+        mark = "yes" if m["available"] else "no "
+        rec = "  (recommended)" if m["recommended"] else ""
+        typer.echo(f"{m['method']:16} {mark}  {m['detail']}{rec}")
+    typer.echo(f"launch_via in vidyagym.yaml: {result['launch_via']}")
 
 
 @host_app.command("launch")
 def host_launch(
     adapter: str,
+    args: Annotated[
+        list[str] | None,
+        typer.Argument(help="Extra game arguments, after --.", show_default=False),
+    ] = None,
     port: int | None = None,
+    via: Annotated[
+        str | None,
+        typer.Option(help="Launch method (see `vidyagym host methods`); default launch_via."),
+    ] = None,
     launcher: Annotated[
-        str | None, typer.Option(help="native | crossover | proton")
+        str | None, typer.Option(help="native | crossover | proton: its best method.")
+    ] = None,
+    window: Annotated[
+        str | None,
+        typer.Option(help="Window size WIDTHxHEIGHT for {width}/{height}; default window."),
     ] = None,
 ) -> None:
-    """Launch the package's game on the host (runs its manifest launch command)."""
-    _host("POST", "/launch", {"package": adapter, "port": port, "launcher": launcher})
+    """Launch the package's game on the host and leave it running.
+
+    Example: vidyagym host launch sts2 --via native-steam -- --rendering-driver opengl3
+    """
+    started = _on_host(
+        _host().start,
+        adapter,
+        port=port,
+        launcher=launcher,
+        via=via,
+        args=args or [],
+        window=window,
+    )
+    typer.echo(_dump(started))
 
 
 @host_app.command("stop")
 def host_stop(instance: str) -> None:
-    """Stop a launched game instance."""
-    _host("POST", "/stop", {"instance": instance})
+    """Stop a launched game instance and undo what it changed."""
+    typer.echo(_dump(_on_host(_host().stop, instance)))
 
 
 @host_app.command("status")
 def host_status(instance: Annotated[str | None, typer.Argument()] = None) -> None:
     """Show one or all launched instances."""
-    _host("GET", f"/instances/{instance}" if instance else "/instances")
+    remote = _host()
+    reply = _on_host(remote.status, instance) if instance else _on_host(remote.instances)
+    typer.echo(_dump(reply))
 
 
 @host_app.command("logs")
 def host_logs(instance: str, lines: int = 80) -> None:
     """Tail a launched instance's log."""
-    _host("GET", f"/instances/{instance}/logs?lines={lines}")
+    typer.echo(_on_host(_host().logs, instance, lines)["log"])
 
 
 @host_app.command("install-mod")
@@ -904,7 +1017,47 @@ def host_install_mod(
     adapter: str, game_dir: Annotated[str | None, typer.Option()] = None
 ) -> None:
     """Copy the package's built bridge artifact into the game directory on the host."""
-    _host("POST", "/install-mod", {"package": adapter, "game_dir": game_dir})
+
+    from vidyagym.package.install import InstallError
+
+    try:
+        typer.echo(_dump(_on_host(_host().install_mod, adapter, game_dir)))
+    except InstallError as exc:
+        typer.echo(f"ERROR: {_dump(exc.to_json())}", err=True)
+        raise typer.Exit(1) from exc
+
+
+# --------------------------------------------------------------------------- games
+
+
+@games_app.command("list")
+def games_list(as_json: JsonFlag = False) -> None:
+    """Installed games (Steam, Epic, Xbox) with store, app id and install path."""
+
+    games = _on_host(_host().games)["games"]
+    if as_json:
+        typer.echo(_dump(games))
+        return
+    if not games:
+        typer.echo("no Steam, Epic or Xbox installs found")
+    for g in games:
+        typer.echo(
+            f"{g['store']:6} {str(g.get('appid') or ''):>10}  {g['name']}  ->  {g['path']}"
+        )
+
+
+@games_app.command("scan")
+def games_scan(
+    game: Annotated[str, typer.Argument(help="Name (fuzzy), app id, or install folder.")],
+    as_json: JsonFlag = False,
+) -> None:
+    """Everything about one installed game: path, platform, executable, engine, anti-cheat,
+    loaders, settings folders, launch methods, and modding routes."""
+
+    from vidyagym.games import format_scan
+
+    report = _on_host(_host().scan, game)
+    typer.echo(_dump(report) if as_json else format_scan(report))
 
 
 # --------------------------------------------------------------------------- sandbox
@@ -958,6 +1111,14 @@ def sandbox_shell(
         ),
     ] = None,
     rebuild_image: bool = False,
+    interactive: Annotated[
+        bool,
+        typer.Option(
+            "--interactive",
+            help="Let the agent ask before important steps (route, game-file changes, "
+            "task design). Default: hands-off, it decides everything itself.",
+        ),
+    ] = False,
 ) -> None:
     """Open the builder sandbox for any coding agent, with the host service running.
 
@@ -975,6 +1136,7 @@ def sandbox_shell(
             env=env or [],
             approve=approve,
             rebuild=rebuild_image,
+            ask_user=interactive,
             echo=typer.echo,
         )
     except SandboxError as exc:
@@ -984,17 +1146,6 @@ def sandbox_shell(
 
 
 # --------------------------------------------------------------------------- platform
-
-
-def _remote() -> bool:
-    return bool(os.environ.get("VIDYAGYM_HOST_URL"))
-
-
-def _host_platform() -> dict[str, Any]:
-    from vidyagym.launch import HostClient
-    from vidyagym.launch.detect import host_info
-
-    return HostClient().call("GET", "/platform") if _remote() else host_info()
 
 
 @app.command("platform")
@@ -1015,23 +1166,17 @@ def platform_command(
 ) -> None:
     """Detect the host OS and launchers, or what platform a game's binaries are for."""
 
-    from urllib.parse import quote
-
-    from vidyagym.launch import HostClient, LaunchError
+    from vidyagym.host import host
     from vidyagym.launch.detect import detect_game
+    from vidyagym.launch.game import LaunchError
 
     try:
         if game:
-            if _remote():
-                result = HostClient().call(
-                    "GET", f"/detect/{game}?path={quote(subpath)}"
-                )
-            else:
-                result = _local_detect(game, subpath)
+            result = host().detect(game, subpath)
         elif path:
             result = detect_game(path)
         else:
-            result = _host_platform()
+            result = host().platform()
     except (LaunchError, FileNotFoundError, ValueError) as exc:
         typer.echo(f"ERROR: {exc}", err=True)
         raise typer.Exit(1) from exc
@@ -1054,30 +1199,108 @@ def platform_command(
         typer.echo(f"Engine hints: {', '.join(result['engine_hints'])}")
 
 
-def _local_detect(game: str, subpath: str) -> dict[str, Any]:
-    """Outside the sandbox: find the package's game_dir via its receipt or a local manifest."""
+# --------------------------------------------------------------------------- timing
 
-    from vidyagym.launch.detect import detect_game
-    from vidyagym.package.install import read_receipt
-    from vidyagym.package.manifest import load_manifest
+timing_app = typer.Typer(
+    help="Real-time stepping: resolved timing, calibration for this machine.",
+    no_args_is_help=True,
+)
+app.add_typer(timing_app, name="timing")
 
-    receipt = read_receipt(game)
-    if receipt and receipt.get("game_dir"):
-        base = Path(receipt["game_dir"])
+
+@timing_app.command("show")
+def timing_show(
+    environment: Annotated[str, typer.Argument(help="adapter or adapter/task id.")],
+    timing: Annotated[
+        str | None,
+        typer.Option(help="A profile name or a YAML mapping, as make(timing=...) takes it."),
+    ] = None,
+    as_json: JsonFlag = False,
+) -> None:
+    """The timing `make` would use here, and where each layer came from."""
+
+    from vidyagym.registry import get_plugin
+    from vidyagym.runtime.timing import TimingError, host_file, resolve_timing
+
+    adapter_id = environment.split("/", 1)[0]
+    try:
+        requested = yaml.safe_load(timing) if timing else None
+        resolved = resolve_timing(
+            adapter_id, get_plugin(adapter_id).descriptor.timing, requested
+        )
+    except TimingError as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    values = resolved.timing.to_dict()
+    if as_json:
+        typer.echo(json.dumps({"timing": values, "sources": list(resolved.sources)}, indent=2))
+        return
+    typer.echo(f"sources: {' -> '.join(resolved.sources)}  (host file: {host_file()})")
+    typer.echo(yaml.safe_dump(values, sort_keys=False).rstrip())
+
+
+@timing_app.command("calibrate")
+def timing_calibrate(
+    environment: Annotated[str, typer.Argument(help="adapter/task id.")],
+    seconds: Annotated[float, typer.Option(min=0.5, help="How long to measure.")] = 3.0,
+    write: Annotated[
+        bool, typer.Option(help="Save the suggested step_hz for this game on this host.")
+    ] = False,
+    option: OptionList = None,
+    as_json: JsonFlag = False,
+) -> None:
+    """Measure bridge overhead, the game's frame rate and input latency on this machine, and
+    check the declared step_hz fits (else suggest one). The game runs live throughout."""
+
+    from vidyagym.runtime.calibrate import calibrate
+    from vidyagym.runtime.timing import write_game_timing
+
+    env = make(environment, **_parse_options(option))
+    try:
+        result = calibrate(env, seconds=seconds)
+    finally:
+        env.close()
+    suggestion = result["suggestion"]
+    adapter_id = environment.split("/", 1)[0]
+    if write and suggestion["suggested_step_hz"] and not suggestion["fits"]:
+        path = write_game_timing(adapter_id, {"step_hz": suggestion["suggested_step_hz"]})
+        result["written"] = str(path)
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        raise typer.Exit(0 if suggestion["fits"] or result.get("written") else 1)
+    measured = result["measured"]
+
+    def ms(value: float | None) -> str:
+        return "n/a" if value is None else f"{value:.1f} ms"
+
+    fps = measured["fps"]
+    typer.echo(f"timing sources: {' -> '.join(result['sources'])}")
+    typer.echo(f"observe p95      {ms(measured['get_obs_p95_ms'])}  ({measured['observes']} polls)")
+    typer.echo(f"act p95          {ms(measured['send_control_p95_ms'])}")
+    typer.echo(
+        "frame rate       "
+        + (f"{fps:.1f} fps from {measured['fps_source']}" if fps else "unknown")
+    )
+    typer.echo(f"frame age p95    {ms(measured['frame_age_p95_ms'])}")
+    typer.echo(
+        f"input latency    {ms(measured['latency_ms'])}"
+        + ("" if measured["latency_ms"] is not None else " (the plugin declares no probe_action)")
+    )
+    declared = suggestion["declared_step_hz"]
+    if suggestion["fits"]:
+        typer.echo(f"OK: step_hz {declared:g} fits (up to {suggestion['max_step_hz']:.0f} Hz here)")
+        return
+    for reason in suggestion["reasons"]:
+        typer.echo(f"  {reason}")
+    if suggestion["suggested_step_hz"] is None:
+        typer.echo("TOO SLOW: no step_hz of 1 Hz or more fits this machine")
+        raise typer.Exit(1)
+    typer.echo(f"SUGGEST: step_hz {suggestion['suggested_step_hz']:g} (declared {declared:g})")
+    if result.get("written"):
+        typer.echo(f"saved for {adapter_id} in {result['written']}")
     else:
-        candidates = [
-            p for p in Path(".").glob("**/vidyagym.yaml") if ".git" not in p.parts
-        ]
-        manifests = [load_manifest(p) for p in candidates]
-        found = [m for m in manifests if m.id == game]
-        if not found:
-            raise ValueError(f"no installed or local package {game!r}; use --path")
-        base = found[0].find_game_dir()
-        if base is None:
-            raise ValueError(
-                f"{game}: none of the game_dir candidates exist; use --path"
-            )
-    return detect_game(base / subpath)
+        typer.echo("rerun with --write to save it for this host")
+        raise typer.Exit(1)
 
 
 def main() -> None:

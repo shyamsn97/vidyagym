@@ -16,20 +16,15 @@ from vidyagym.package.check import check_package
 from vidyagym.package.docs import render_docs, write_docs
 from vidyagym.package.install import InstallError, install, read_receipt, uninstall
 from vidyagym.package.manifest import json_schema
+from vidyagym.package.package import Package
 from vidyagym.package.scaffold import scaffold
 from vidyagym.package.traces import record, replay
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture(autouse=True)
-def isolated_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("VIDYAGYM_HOME", str(tmp_path / "home"))
-    monkeypatch.delenv("VIDYAGYM_HOST_URL", raising=False)
-
-
-def failing(results):
-    return {r["check"]: r["detail"] for r in results if not r["ok"]}
+def failing(report):
+    return {c.name: c.detail for c in report.failed()}
 
 
 def test_exported_schema_is_current():
@@ -131,10 +126,12 @@ def test_check_reads_qualification_evidence(tmp_path):
         "task": "main",
         "checks": [{"name": "x", "status": "failed"}],
     }
-    (root / "evidence" / "qualification.json").write_text(json.dumps(report))
+    path = root / "evidence" / "qualification" / "main.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(report))
     assert "qualification" in failing(check_package(root))
     report["checks"][0]["status"] = "passed"
-    (root / "evidence" / "qualification.json").write_text(json.dumps(report))
+    path.write_text(json.dumps(report))
     assert "docs_current" in failing(check_package(root))
     write_docs(root)
     assert failing(check_package(root)) == {}
@@ -142,6 +139,36 @@ def test_check_reads_qualification_evidence(tmp_path):
         "Qualified" in (root / "README.md").read_text()
         or "passed" in (root / "README.md").read_text()
     )
+
+
+def test_new_from_copies_a_package_under_a_new_id(tmp_path):
+    source = tmp_path / "vidyagym-variant"
+    scaffold("variant", source)
+    manifest = source / "vidyagym.yaml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            "# install: {}",
+            'install: {from: "bridge/a.jar", to: "vidyagym-variant/mods/"}',
+        )
+    )
+    passed = {"adapter_id": "variant", "task": "main", "checks": []}
+    (source / "evidence" / "qualification").mkdir()
+    (source / "evidence" / "qualification" / "main.json").write_text(json.dumps(passed))
+    write_docs(source)
+    assert failing(check_package(source)) == {}
+
+    result = CliRunner().invoke(app, ["new", "variant-hard", "--from", str(source)])
+    assert result.exit_code == 0, result.stdout
+    copy = tmp_path / "vidyagym-variant-hard"
+    assert "vidyagym.yaml:" in result.stdout.split("still named after the source")[1]
+    assert load_manifest(copy).port == load_manifest(source).port + 1
+    assert Package.load(copy).plugin().descriptor.id == "variant-hard"
+    assert not (copy / "evidence" / "qualification").exists()
+    assert set(failing(check_package(copy))) == {"qualification"}
+    assert failing(check_package(source)) == {}
+
+    again = CliRunner().invoke(app, ["new", "variant-hard", "--from", str(source)])
+    assert again.exit_code == 1
 
 
 def test_render_docs_is_deterministic(tmp_path):
@@ -200,12 +227,11 @@ def test_install_and_uninstall_with_receipt(tmp_path):
 def test_install_inside_sandbox_places_files_through_host_service(
     tmp_path, monkeypatch
 ):
-    from vidyagym.host import HostServer, HostService, auto_approve
+    from vidyagym.host import HostServer, auto_approve
 
     root = _mod_package(tmp_path)
     (tmp_path / "game" / "mods").mkdir(parents=True)
-    service = HostService(tmp_path, approve=auto_approve, log=lambda message: None)
-    server = HostServer(service).start()
+    server = HostServer(tmp_path, approve=auto_approve, log=lambda message: None).start()
     try:
         monkeypatch.setenv("VIDYAGYM_HOST_URL", server.url)
         monkeypatch.setenv("VIDYAGYM_HOST_TOKEN", server.token)
@@ -247,7 +273,7 @@ def test_new_with_game_dir_detects_platform_and_writes_portable_path(
     assert result.exit_code == 0, result.stdout
     assert "detected platform windows" in result.stdout
     assert load_manifest(root).platform.value == "windows"
-    assert '"~/Games/Thing"' in (root / "vidyagym.yaml").read_text()
+    assert load_manifest(root).game_dir == ["~/Games/Thing"]
 
 
 def test_install_errors_have_stable_codes_and_json(tmp_path):
@@ -267,11 +293,16 @@ def test_install_errors_have_stable_codes_and_json(tmp_path):
 
 
 def test_record_and_replay_trace(tmp_path):
-    trace = record("dummy/counter", tmp_path / "trace.jsonl", steps=8, seed=3)
+    trace = record("dummy/counter", tmp_path / "trace.jsonl", steps=8, seed=3, episodes=2)
     lines = [json.loads(line) for line in trace.read_text().splitlines()]
-    assert lines[0]["type"] == "reset" and "pixels" not in lines[0]["observation"]
+    header, reset = lines[0], lines[1]
+    assert header["type"] == "header" and header["timing"]["step_hz"] == 100
+    assert header["timing_sources"] == ["defaults", "manifest"] and header["host"]["os"]
+    assert reset["type"] == "reset" and "pixels" not in reset["observation"]
+    steps = [line for line in lines if line["type"] == "step"]
+    assert all(set(line["timing"]) >= {"time_step_duration", "late", "ok"} for line in steps)
     results = replay(CounterTask(), trace)
-    assert [r.reward for r in results] == [line["reward"] for line in lines[1:]]
+    assert [r.reward for r in results] == [line["reward"] for line in steps]
 
 
 def test_cli_new_docs_check(tmp_path):

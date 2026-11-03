@@ -580,6 +580,19 @@ def detect(ix: Index) -> tuple[list[tuple[str, int, list[str], dict]], dict]:
     return hits, facts
 
 
+SEQUEL = re.compile(r"^(\d+|ii|iii|iv|v|vi|vii|viii|ix|x)\b")
+
+
+def known_game(lname: str) -> tuple[str, str] | None:
+    """An exact name first; a longer name only when it isn't a sequel ("slay the spire 2")."""
+    if lname in KNOWN:
+        return KNOWN[lname]
+    for k, v in KNOWN.items():
+        if len(k) > 5 and k in lname and not SEQUEL.match(lname.split(k, 1)[1].strip(" :-")):
+            return v
+    return None
+
+
 def save_hints(name: str, det: dict) -> list[str]:
     """Existing folders where this game probably keeps saves/config (Windows side)."""
     wf = win_folders()
@@ -588,6 +601,7 @@ def save_hints(name: str, det: dict) -> list[str]:
     base = re.sub(r"[:®™]", "", name or "")
     names = {n for n in (name, base, base.split(" - ")[0], re.sub(r"\s*(definitive edition|legacy|enhanced|remastered)$", "", base, flags=re.I),
                          det.get("product"), det.get("project")) if n}
+    names |= {re.sub(r"[^A-Za-z0-9]", "", n) for n in names} - {""}
     cands = [Path(t.format(**wf)) for t in KNOWN_SAVES.get((name or "").lower(), []) if all(k in wf for k in re.findall(r"{(\w+)}", t))]
     if det.get("company") and det.get("product") and prof:
         cands.append(Path(prof) / "AppData/LocalLow" / det["company"] / det["product"])
@@ -607,8 +621,12 @@ def save_hints(name: str, det: dict) -> list[str]:
     out, seen = [], set()
     for c in cands:
         try:
-            if c.is_dir() and str(c) not in seen:
-                seen.add(str(c))
+            if not c.is_dir():
+                continue
+            # case-insensitive file systems match a guessed name; report the real one
+            c = next((p for p in c.parent.iterdir() if p.name.lower() == c.name.lower()), c)
+            if str(c).lower() not in seen:
+                seen.add(str(c).lower())
                 out.append(str(c))
         except OSError:
             pass
@@ -627,7 +645,7 @@ def scan(query: str) -> dict:
     moddirs = [d for d in MOD_DIRS if d in ix.dirs]
     name = (game.get("name") or root.name)
     lname = name.lower()
-    known = next((v for k, v in KNOWN.items() if k == lname or (k in lname and len(k) > 5)), None)
+    known = known_game(lname)
     online = next((g for g in ONLINE_ONLY if g in lname), None)
     routes = []
     if known:

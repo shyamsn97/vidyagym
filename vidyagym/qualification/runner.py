@@ -4,58 +4,85 @@ from __future__ import annotations
 
 import logging
 import math
-import time
 from collections.abc import Callable, Sequence
 from copy import deepcopy
+from functools import cached_property
+from pathlib import Path
 from typing import Any
 
 import numpy as np
-from gymnasium.utils.env_checker import check_env
+from gymnasium.utils.env_checker import (
+    check_action_space,
+    check_observation_space,
+    check_reset_options,
+    check_reset_return_type,
+    check_space_limit,
+)
+from gymnasium.utils.passive_env_checker import (
+    env_reset_passive_checker,
+    env_step_passive_checker,
+)
 
-from vidyagym import __version__
+from vidyagym import __version__, api
 from vidyagym.api import make, split_env_id
 from vidyagym.bridge.codec import to_wire
-from vidyagym.qualification.validity import (
-    VALIDITY_CHECKS,
-    ValidityConfig,
-    validity_checks,
-)
+from vidyagym.checks import Checklist, CheckSuite, Skip, check, visible_state
+from vidyagym.qualification.timing import TimingChecks
+from vidyagym.qualification.validity import TaskValidity, ValidityConfig
+from vidyagym.rollout import Rollout
 from vidyagym.runtime import VidyaEnv
 from vidyagym.schemas import (
     CapabilitySet,
-    QualificationCheck,
+    CheckResult,
+    CheckStatus,
     QualificationReport,
-    QualificationStatus,
 )
 
 log = logging.getLogger("vidyagym.qualify")
 
 
-class Skip(Exception):
-    """Raised by a check that does not apply to the adapter's claims."""
+def check_env_structure(env: Any) -> None:
+    """Gymnasium's `check_env` without its same-seed determinism assertions (real-time info
+    has timing that differs between runs; `deterministic_trace` checks the rest): spaces,
+    reset/step return types, and reset options."""
+
+    check_action_space(env.action_space)
+    check_space_limit(env.action_space, "action")
+    check_observation_space(env.observation_space)
+    check_space_limit(env.observation_space, "observation")
+    check_reset_return_type(env)
+    check_reset_options(env)
+    env_reset_passive_checker(env)
+    env_step_passive_checker(env, env.action_space.sample())
 
 
-def _run(name: str, check: Callable[[], None]) -> QualificationCheck:
-    began = time.monotonic()
-    try:
-        check()
-        result = QualificationCheck(name=name, status=QualificationStatus.PASSED)
-    except Skip as exc:
-        result = QualificationCheck(
-            name=name, status=QualificationStatus.SKIPPED, detail=str(exc)
+def _game_untouched(report: dict[str, Any] | None) -> CheckResult:
+    """The run left the game's install and settings as they were (see launch/guard.py)."""
+
+    if report is None:
+        return CheckResult(
+            name="game_untouched",
+            status=CheckStatus.SKIPPED,
+            detail="no protected game directories",
         )
-    except Exception as exc:
-        result = QualificationCheck(
-            name=name,
-            status=QualificationStatus.FAILED,
-            detail=f"{type(exc).__name__}: {exc}",
+    left = report.get("unrestorable", [])
+    if left:
+        return CheckResult(
+            name="game_untouched",
+            status=CheckStatus.FAILED,
+            detail=(
+                f"the game changed {len(left)} protected file(s) VidyaGym could not undo: "
+                + ", ".join(left[:5])
+                + "; don't write into the game install or its settings, or list "
+                "runtime-only paths in game_writes"
+            ),
         )
-    log.info("%s %s (%.1fs)", result.status.value, name, time.monotonic() - began)
-    return result
-
-
-def _skipped(name: str, why: str) -> QualificationCheck:
-    return QualificationCheck(name=name, status=QualificationStatus.SKIPPED, detail=why)
+    undone = len(report.get("restored", [])) + len(report.get("removed", []))
+    return CheckResult(
+        name="game_untouched",
+        status=CheckStatus.PASSED,
+        detail=f"{undone} runtime change(s) undone" if undone else None,
+    )
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -73,13 +100,18 @@ def _same(a: Any, b: Any) -> bool:
     return a == b
 
 
-def _no_epoch(tree: Any) -> Any:
-    """Drop `epoch` fields: they count resets on a reused game and are not game state."""
+CLOCK_FIELDS = {"epoch", "t", "timing", "timing_config", "timing_sources"}
+"""Info that differs between identical runs: reset counts on a reused game, host times, and
+timing measurements."""
+
+
+def _no_clock(tree: Any) -> Any:
+    """`tree` (an info dict) without `CLOCK_FIELDS`, which are not game state."""
 
     if isinstance(tree, dict):
-        return {k: _no_epoch(v) for k, v in tree.items() if k != "epoch"}
+        return {k: _no_clock(v) for k, v in tree.items() if k not in CLOCK_FIELDS}
     if isinstance(tree, list):
-        return [_no_epoch(item) for item in tree]
+        return [_no_clock(item) for item in tree]
     return tree
 
 
@@ -95,43 +127,125 @@ def _tree(value: Any) -> Any:
     return value
 
 
-def qualify(
-    adapter_id: str,
-    *,
-    task: str | None = None,
-    options: dict[str, Any] | None = None,
-    steps: int = 10,
-    frame_steps: int = 60,
-    validity: ValidityConfig | bool | None = None,
-    witnesses: Sequence[dict[str, Any]] = (),
-) -> QualificationReport:
-    """Run staged checks: protocol, API, frames, rollouts, then task validity.
+def _current_runs(
+    directory: Path, environment: str, options: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """The recordings in `directory` made with this package code and these options."""
+
+    from vidyagym.session import code_version, load_runs
+
+    runs, outdated = load_runs(
+        directory, environment, code=code_version(environment), options=options
+    )
+    if outdated:
+        log.info(
+            "ignoring %d recorded runs made with older package code or other options",
+            outdated,
+        )
+    return runs
+
+
+class Qualification(CheckSuite):
+    """Staged checks: protocol, API, observations, rollouts, timing, then task validity.
 
     A stage runs only if the previous ones passed. Checks gated on unclaimed capabilities are
-    skipped. `validity=False` stops after the rollout stage; `witnesses` are recordings from
-    `vidyagym play`.
+    skipped. `validity=False` stops after the timing stage; `runs` are agent recordings from
+    `vidyagym session` or `vidyagym play`, or the directory of their run log. `timing_steps`
+    steps per agent go to the timing checks; `parallel=N` also runs N environments at once (the
+    plugin's `instance_options(i)` gives each its own options, e.g. a port).
     """
 
-    adapter_id, task = split_env_id(adapter_id, task)
-    options = options or {}
+    report_kind = QualificationReport
+    log = log
 
-    def factory() -> VidyaEnv:
-        return make(adapter_id, task=task, **options)
+    def __init__(
+        self,
+        adapter_id: str,
+        *,
+        task: str | None = None,
+        options: dict[str, Any] | None = None,
+        steps: int = 10,
+        frame_steps: int = 60,
+        validity: ValidityConfig | bool | None = None,
+        runs: Sequence[dict[str, Any]] | Path = (),
+        timing_steps: int = 60,
+        parallel: int = 0,
+    ):
+        self.adapter_id, self.task = split_env_id(adapter_id, task)
+        self.options = options or {}
+        self.steps, self.frame_steps = steps, frame_steps
+        self.validity = validity
+        if isinstance(runs, Path):
+            runs = _current_runs(runs, f"{self.adapter_id}/{self.task}", self.options)
+        self.runs = runs
+        self.capabilities = CapabilitySet()
+        # The first check launches the game (proving a cold start when none is running); later
+        # checks reuse it instead of relaunching a slow game for every check.
+        self.game: Any = None
+        self.timing_checks = TimingChecks(
+            self.factory,
+            steps=timing_steps,
+            parallel=parallel,
+            plugin=api.get_plugin(self.adapter_id),
+        )
 
-    capabilities = CapabilitySet()
-    # The first check launches the game (proving a cold start when none is running); later
-    # checks reuse it instead of relaunching a slow game for every check.
-    game: Any = None
+    def factory(
+        self, timing: dict[str, Any] | None = None, instance: int | None = None
+    ) -> VidyaEnv:
+        """The environment under test; `timing` overrides fields of the requested timing,
+        `instance` selects the plugin's `instance_options(instance)`."""
 
-    def reset_and_observe() -> None:
-        nonlocal capabilities, game
-        env = factory()
+        options = dict(self.options)
+        if timing:
+            requested = options.get("timing")
+            if isinstance(requested, str):
+                from vidyagym.runtime.timing import profile
+
+                requested = profile(requested)
+            options["timing"] = {**(requested or {}), **timing}
+        if instance is not None:
+            extra = getattr(api.get_plugin(self.adapter_id), "instance_options", None)
+            if callable(extra):
+                options.update(extra(instance))
+        return make(self.adapter_id, task=self.task, **options)
+
+    def extra_checks(self) -> list[tuple[str, str, Callable[[], Any]]]:
+        """The plugin's own reference checks (`qualification_checks`), in the api stage."""
+
+        extra = getattr(api.get_plugin(self.adapter_id), "qualification_checks", None)
+        if not callable(extra):
+            return []
+        return [("api", name, run) for name, run in extra(self.options)]
+
+    def followed_by(self) -> list[CheckSuite]:
+        if self.validity is False:
+            return [self.timing_checks]
+        config = self.validity if isinstance(self.validity, ValidityConfig) else None
+        return [self.timing_checks, TaskValidity(self.factory, config, self.runs)]
+
+    def teardown(self, checklist: Checklist) -> None:
+        if self.game is not None:
+            self.game.stop()
+            checklist.add(_game_untouched(getattr(self.game, "guard_report", None)))
+
+    def report_fields(self) -> dict[str, Any]:
+        return {
+            "adapter_id": self.adapter_id,
+            "task": self.task,
+            "vidyagym_version": __version__,
+            "capabilities": self.capabilities,
+            "timing_profile": self.timing_checks.profile,
+        }
+
+    @check("protocol", name="reset")
+    def reset_and_observe(self) -> None:
+        env = self.factory()
         try:
             observation, info = env.reset(seed=0)
-            capabilities = env.capabilities
-            detach = getattr(env.adapter, "detach", None)
-            if callable(detach) and options.get("attach") is not False:
-                game = detach()
+            self.capabilities = env.unwrapped.capabilities
+            detach = getattr(env.unwrapped.adapter, "detach", None)
+            if callable(detach) and self.options.get("attach") is not False:
+                self.game = detach()
             if observation not in env.observation_space:
                 raise AssertionError("reset observation is outside observation_space")
             if not isinstance(info, dict):
@@ -139,12 +253,11 @@ def qualify(
         finally:
             env.close()
 
-    def gymnasium_api() -> None:
-        env = factory()
+    @check("api")
+    def gymnasium_api(self) -> None:
+        env = self.factory()
         try:
-            if capabilities.deterministic:
-                check_env(env, skip_render_check=True)
-                return
+            check_env_structure(env)
             env.reset(seed=0)
             for _ in range(3):
                 result = env.step(env.action_space.sample())
@@ -164,30 +277,27 @@ def qualify(
         finally:
             env.close()
 
-    def reset_fingerprint() -> None:
-        env = factory()
+    @check("api")
+    def reset_fingerprint(self) -> None:
+        env = self.factory()
         try:
-            env.action_space.seed(11)
-            _, first = env.reset(seed=11)
-            if first["fingerprint"] is None:
+            rollout = Rollout(env)
+            first = rollout.run(seed=11, cap=3).fingerprint
+            if first is None:
                 raise AssertionError("reset() must return a state fingerprint")
-            for _ in range(3):
-                *_, terminated, truncated, _ = env.step(env.action_space.sample())
-                if terminated or truncated:
-                    break
-            _, second = env.reset(seed=11)
-            if first["fingerprint"] != second["fingerprint"]:
+            second = rollout.reset(11).fingerprint
+            if first != second:
                 raise AssertionError(
-                    f"same-seed resets produced different fingerprints: "
-                    f"{first['fingerprint']} != {second['fingerprint']}"
+                    f"same-seed resets produced different fingerprints: {first} != {second}"
                 )
         finally:
             env.close()
 
-    def spec_drives_world() -> None:
-        env = factory()
+    @check("api")
+    def spec_drives_world(self) -> None:
+        env = self.factory()
         try:
-            specs = [to_wire(env.task.reset_options(seed)) for seed in (0, 1)]
+            specs = [to_wire(env.unwrapped.task.reset_options(seed)) for seed in (0, 1)]
             if specs[0] == specs[1]:
                 raise Skip("the task ignores the seed, so there is only one layout")
             fingerprints = []
@@ -212,23 +322,24 @@ def qualify(
         finally:
             env.close()
 
-    def deterministic_trace() -> None:
-        if not capabilities.deterministic:
+    @check("api")
+    def deterministic_trace(self) -> None:
+        if not self.capabilities.deterministic:
             raise Skip("adapter does not claim determinism")
         traces = []
         actions: list[Any] = []
         for trial in range(2):
-            env = factory()
+            env = self.factory()
             try:
                 if trial == 0:
                     env.action_space.seed(123)
                     actions = [deepcopy(env.action_space.sample()) for _ in range(3)]
                 obs, info = env.reset(seed=123)
-                trace = [_no_epoch(_tree((obs, info)))]
+                trace = [(_tree(obs), _no_clock(_tree(info)))]
                 for action in actions:
-                    transition = env.step(action)
-                    trace.append(_no_epoch(_tree(transition)))
-                    if transition[2] or transition[3]:
+                    *values, info = env.step(action)
+                    trace.append((_tree(tuple(values)), _no_clock(_tree(info))))
+                    if values[2] or values[3]:
                         break
                 traces.append(trace)
             finally:
@@ -238,10 +349,11 @@ def qualify(
                 "same seed and action trace produced different transitions"
             )
 
-    def reset_observation() -> None:
-        if not capabilities.deterministic:
+    @check("api")
+    def reset_observation(self) -> None:
+        if not self.capabilities.deterministic:
             raise Skip("adapter does not claim determinism; fingerprints are checked")
-        env = factory()
+        env = self.factory()
         try:
             env.action_space.seed(11)
             initial, _ = env.reset(seed=11)
@@ -252,12 +364,13 @@ def qualify(
         finally:
             env.close()
 
-    def reward_accounting() -> None:
-        env = factory()
+    @check("rollouts")
+    def reward_accounting(self) -> None:
+        env = self.factory()
         try:
             env.action_space.seed(7)
             env.reset(seed=7)
-            for _ in range(steps):
+            for _ in range(self.steps):
                 _, reward, terminated, truncated, info = env.step(
                     env.action_space.sample()
                 )
@@ -275,50 +388,42 @@ def qualify(
         finally:
             env.close()
 
-    def close_idempotent() -> None:
-        env = factory()
+    @check("api")
+    def close_idempotent(self) -> None:
+        env = self.factory()
         env.reset(seed=0)
         env.close()
         env.close()
 
-    trace: list[tuple[Any, bytes]] = []
-
-    def frames() -> list[tuple[Any, bytes, str]]:
+    @cached_property
+    def frames(self) -> list[tuple[Any, bytes, str]]:
         """Random-play (state, frame, text), one rollout shared by the observation checks."""
 
-        if trace:
-            return trace
-        env = factory()
+        env = self.factory()
         try:
-            env.action_space.seed(3)
-            observation, _ = env.reset(seed=3)
-            pairs = [observation]
-            for _ in range(frame_steps):
-                observation, _, terminated, truncated, _ = env.step(
-                    env.action_space.sample()
-                )
-                pairs.append(observation)
-                if terminated or truncated:
-                    observation, _ = env.reset()
-                    pairs.append(None)
-                    pairs.append(observation)
+            rollout = Rollout(env)
+            rollout.reset(3)
+            pairs = [rollout.observation]
+            for _ in range(self.frame_steps):
+                rollout.step(env.action_space.sample())
+                pairs.append(rollout.observation)
+                if rollout.episode.done:
+                    rollout.reset()
+                    pairs += [None, rollout.observation]
         finally:
             env.close()
-        trace.extend(
-            (
-                (None, b"", "")
-                if o is None
-                else (_tree(o.get("state")), o["pixels"].tobytes(), o["text"])
-            )
+        return [
+            (None, b"", "")
+            if o is None
+            else (visible_state(_tree(o.get("state"))), o["pixels"].tobytes(), o["text"])
             for o in pairs
-        )
-        return trace
+        ]
 
-    def stale_share(field: int) -> tuple[int, int]:
+    def _stale_share(self, field: int) -> tuple[int, int]:
         """(state changes, how many left the observation field unchanged)."""
 
         moved = stale = 0
-        for a, b in zip(frames(), frames()[1:]):
+        for a, b in zip(self.frames, self.frames[1:]):
             if not a[1] or not b[1] or a[0] == b[0]:
                 continue
             moved += 1
@@ -327,138 +432,35 @@ def qualify(
             raise Skip("the state never changed under random play")
         return moved, stale
 
-    def frames_change() -> None:
-        distinct = {frame for _, frame, _ in frames() if frame}
+    @check("observations")
+    def frames_change(self) -> None:
+        distinct = {frame for _, frame, _ in self.frames if frame}
         if len(distinct) < 2:
             raise AssertionError(
-                f"all {len(frames())} frames are identical under random play; send the "
+                f"all {len(self.frames)} frames are identical under random play; send the "
                 "rendered game view, not a placeholder"
             )
 
-    def frames_follow_state() -> None:
-        moved, stale = stale_share(1)
+    @check("observations")
+    def frames_follow_state(self) -> None:
+        moved, stale = self._stale_share(1)
         if stale > 0.2 * moved:
             raise AssertionError(
                 f"the frame stayed identical on {stale} of {moved} steps where the state "
                 "changed; render after applying the action and send that frame"
             )
 
-    def text_follows_state() -> None:
-        moved, stale = stale_share(2)
+    @check("observations")
+    def text_follows_state(self) -> None:
+        moved, stale = self._stale_share(2)
         if stale > 0.5 * moved:
             raise AssertionError(
                 f"the text stayed identical on {stale} of {moved} steps where the state "
                 "changed; describe(state) must say what changed (position, health, ...)"
             )
 
-    api = [
-        ("gymnasium_api", gymnasium_api),
-        ("reset_fingerprint", reset_fingerprint),
-        ("spec_drives_world", spec_drives_world),
-        ("deterministic_trace", deterministic_trace),
-        ("reset_observation", reset_observation),
-        ("close_idempotent", close_idempotent),
-    ]
-    if adapter_id == "dummy":
-        api += _dummy_reference_checks(options)
-    stages = [
-        ("protocol", [("reset", reset_and_observe)]),
-        ("api", api),
-        (
-            "observations",
-            [
-                ("frames_change", frames_change),
-                ("frames_follow_state", frames_follow_state),
-                ("text_follows_state", text_follows_state),
-            ],
-        ),
-        ("rollouts", [("reward_accounting", reward_accounting)]),
-    ]
-    checks: list[QualificationCheck] = []
-    failed_stage: str | None = None
-    try:
-        for stage, items in stages:
-            for name, check in items:
-                checks.append(
-                    _skipped(name, f"{failed_stage} stage failed")
-                    if failed_stage
-                    else _run(name, check)
-                )
-            if not failed_stage and any(
-                c.status == QualificationStatus.FAILED for c in checks
-            ):
-                failed_stage = stage
-        if validity is not False:
-            if failed_stage:
-                checks += [
-                    _skipped(name, f"{failed_stage} stage failed")
-                    for name in VALIDITY_CHECKS
-                ]
-            else:
-                config = validity if isinstance(validity, ValidityConfig) else None
-                checks += validity_checks(factory, config, witnesses)
-    finally:
-        if game is not None:
-            game.stop()
 
-    return QualificationReport(
-        adapter_id=adapter_id,
-        task=task,
-        vidyagym_version=__version__,
-        capabilities=capabilities,
-        checks=tuple(checks),
-    )
+def qualify(adapter_id: str, **settings: Any) -> QualificationReport:
+    """Run `Qualification` (see its settings) on `adapter_id` or `adapter_id/task`."""
 
-
-def _dummy_reference_checks(
-    options: dict[str, Any],
-) -> list[tuple[str, Callable[[], None]]]:
-    def action_oracle() -> None:
-        env = make("dummy/counter", **options)
-        try:
-            env.reset(seed=5)
-            observation, _, terminated, truncated, info = env.step(1)
-            if truncated:
-                raise AssertionError(f"first transition truncated: {info}")
-            if terminated:
-                raise AssertionError("counter terminated before reaching its target")
-            if int(observation["state"]["counter"][0]) != 1:
-                raise AssertionError(
-                    "increment action did not affect the following observation"
-                )
-            event = info["events"][-1]
-            if event["kind"] != "CounterChanged" or event["payload"]["new"] != 1:
-                raise AssertionError("counter event does not describe the transition")
-        finally:
-            env.close()
-
-    def crash_truncation() -> None:
-        env = make("dummy/counter", fault="crash")
-        try:
-            env.reset(seed=5)
-            _, reward, terminated, truncated, info = env.step(1)
-            if reward != 0 or terminated or not truncated:
-                raise AssertionError(
-                    "adapter crash did not produce a zero-reward truncation"
-                )
-            if info.get("truncation_reason") != "adapter_error":
-                raise AssertionError("adapter crash has no typed truncation reason")
-        finally:
-            env.close()
-
-    def reset_oracle() -> None:
-        env = make("dummy/counter", **options)
-        try:
-            env.reset(seed=5)
-            env.step(1)
-            observation, _ = env.reset(seed=5)
-            if int(observation["state"]["counter"][0]) != 0:
-                raise AssertionError("counter state leaked across reset")
-        finally:
-            env.close()
-
-    return [
-        ("dummy_action_oracle", action_oracle),
-        ("dummy_reset_oracle", reset_oracle),
-        ("crash_becomes_truncation", crash_truncation),
-    ]
+    return Qualification(adapter_id, **settings).run()  # type: ignore[return-value]

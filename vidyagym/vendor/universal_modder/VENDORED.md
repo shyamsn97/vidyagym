@@ -44,9 +44,15 @@ Some vendored skills still mention excluded skills or examples (showcase video, 
    the art steps and the Age of Empires II section in `case-studies.md`, and mentions in `safety.md`,
    `mashup-mods`, the knowledge template, the Terraria RL note, technique notes and `AgentBridge.cs`.
    `knowledge/INDEX.md` and `index.json` are regenerated.
+6. `um/scan.py`: `known_game()` prefers an exact name and skips sequels on substring matches, so
+   "Slay the Spire 2" no longer gets the Slay the Spire route. `save_hints()` also tries names with
+   spaces and punctuation removed (`SlayTheSpire2`), and reports each folder under its real
+   name on case-insensitive file systems. Both are worth upstreaming.
 
-Run the CLI with `python -m vidyagym.vendor.universal_modder.um <group> ...`. Skills say `um ...`; until
-VidyaGym's own CLI exposes these commands, that module path is the equivalent.
+`vidyagym games list` and `vidyagym games scan` expose `um scan` (with platform, executables and
+launch methods added); they also work from the sandbox. The rest of the CLI runs as
+`python -m vidyagym.vendor.universal_modder.um <group> ...`. Skills say `um ...`; that module path
+is the equivalent.
 
 ## Updating
 

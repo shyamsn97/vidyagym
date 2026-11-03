@@ -115,8 +115,45 @@
         }
       ],
       "default": null,
-      "description": "Command that starts the game with the bridge. Supports {game_dir} and {port}.",
+      "description": "Command that starts the game with the bridge. Supports {game_dir}, {port}, {python}, {steam}, and {width} and {height} from window.",
       "title": "Launch"
+    },
+    "window": {
+      "default": "1280x720",
+      "description": "Game window size as WIDTHxHEIGHT; fills {width} and {height} in launch. Override it per launch with make(..., window='1920x1080') or `vidyagym host launch --window 1920x1080`.",
+      "pattern": "^[1-9][0-9]*x[1-9][0-9]*$",
+      "title": "Window",
+      "type": "string"
+    },
+    "frame": {
+      "anyOf": [
+        {
+          "pattern": "^[1-9][0-9]*x[1-9][0-9]*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Size of the pixels observation as WIDTHxHEIGHT, e.g. '320x180'; replaces the plugin's pixels shape. Override it per environment with make(..., frame='640x360'). The bridge receives it as options.frame [height, width] on every reset and scales its capture to it.",
+      "title": "Frame"
+    },
+    "launch_via": {
+      "default": "auto",
+      "description": "How the launch command is started: a method from `vidyagym host methods <id>` (native, native-steam, steam, crossover, crossover-steam, proton, proton-steam), or auto for the recommended one.",
+      "enum": [
+        "auto",
+        "native",
+        "native-steam",
+        "steam",
+        "crossover",
+        "crossover-steam",
+        "proton",
+        "proton-steam"
+      ],
+      "title": "Launch Via",
+      "type": "string"
     },
     "port": {
       "description": "TCP port the bridge listens on.",
@@ -125,12 +162,77 @@
       "title": "Port",
       "type": "integer"
     },
+    "steam_app": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Steam app id of a Steam game (`vidyagym new --game` fills it in). It enables the *-steam launch methods, which start the right Steam client first and set SteamAppId, and the steam method, where Steam starts the game. On macOS, `vidyagym runtime setup` prepares Windows Steam in a CrossOver bottle. `{steam}` in launch is the Steam executable.",
+      "title": "Steam App"
+    },
+    "game_writes": {
+      "description": "Globs under the game directory the game may change at runtime and keep, e.g. 'logs/*'. Everything else there, and in the game's Steam userdata and settings_dirs, is snapshotted before each launch and restored after it.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Game Writes",
+      "type": "array"
+    },
+    "settings_dirs": {
+      "description": "Extra folders where the game saves user settings outside the game directory (Steam userdata is found automatically); restored after each launch.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Settings Dirs",
+      "type": "array"
+    },
     "ready_timeout_s": {
       "default": 180,
       "description": "How long to wait for the bridge after launch.",
       "exclusiveMinimum": 0,
       "title": "Ready Timeout S",
       "type": "number"
+    },
+    "reset_timeout_s": {
+      "default": 120,
+      "description": "Longest a reset may take before it fails.",
+      "exclusiveMinimum": 0,
+      "title": "Reset Timeout S",
+      "type": "number"
+    },
+    "step_timeout_s": {
+      "default": 30,
+      "description": "Longest a bridge request may take (with timing until: ready, the wait for the game to accept input); a slower one ends the episode.",
+      "exclusiveMinimum": 0,
+      "title": "Step Timeout S",
+      "type": "number"
+    },
+    "timing": {
+      "additionalProperties": true,
+      "description": "Decision-clock settings the game needs, over VidyaGym's defaults (see docs/REAL_TIME_STEPPING.md): step_hz, capture_at, max_overrun, until ('period' for real time, 'ready' for turn-based or animated games: a step returns once the game accepts input again), action_buffer, frame_stack, wait_on_done, fps_cap, latency_ms, benchmark, smoothing, limits, on_violation. The host file ~/.vidyagym/timing.yaml and make(..., timing=...) override it.",
+      "title": "Timing",
+      "type": "object"
+    },
+    "fps_cap_args": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Launch arguments that cap the game's own frame rate, with {fps} for the cap, e.g. ['+fps_max', '{fps}']; used when timing.fps_cap is set. Without them VidyaGym uses DXVK's limiter under CrossOver or Proton, or MangoHud on Linux.",
+      "title": "Fps Cap Args"
     },
     "tasks": {
       "additionalProperties": {

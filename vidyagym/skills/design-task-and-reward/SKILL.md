@@ -5,8 +5,8 @@ description: Design a VidyaGym task (start state, progress, success, failure, re
 
 # Design a task and reward
 
-A task is a class in `tasks.py` with `id`, `max_steps`, `reset_options(seed, start)`,
-`begin(initial)`, and `evaluate(transition) -> TaskResult`. The same id and a one-line
+A task is a class in `tasks.py` with `id`, `max_steps`, `reset_options(seed)`, `begin(initial)`,
+`describe(state) -> str`, and `evaluate(transition) -> TaskResult`. The same id and a one-line
 description go under `tasks:` in `vidyagym.yaml`. Tasks never talk to the game; they read
 `transition.observation["state"]` and `transition.events`.
 
@@ -44,10 +44,9 @@ class Parkour:
     def __init__(self, platforms: int = 9, gaps: tuple[int, int] = (1, 3)):
         self.platforms, self.gaps = platforms, gaps
 
-    def reset_options(self, seed=None, start=0.0):
+    def reset_options(self, seed=None):
         self.course = make_course(seed or 0, self.platforms, self.gaps)
-        x0, x1 = self.course.spawn[0], self.course.goal[0]
-        return {"course": asdict(self.course), "start_x": x0 + start * (x1 - x0)}
+        return {"course": asdict(self.course)}
 
     def evaluate(self, transition):
         x = float(transition.observation["state"]["x"])
@@ -66,19 +65,43 @@ Users can also pass them: `vidyagym.make("<id>/parkour", task_kwargs={"gaps": (2
 the layout with the seed whenever the game allows it; `qualify` checks that different specs build
 different worlds (`spec_drives_world`).
 
-## Progress, success, and start
+## Text observation
 
-Every task reports these; `vidyagym qualify` uses them to check the task without solving it.
+`describe(state)` turns the state into the `text` observation, next to the `pixels` frame. Say
+what a player needs to act: where they are, what is ahead, how far the goal is. It is what you
+read when you play the task in `vidyagym session`, so if you can't play from it, it's not enough.
 
-- **`progress`** in `TaskResult`: how far the episode is toward success, from 0.0 to 1.0. It is
-  1.0 exactly when the task succeeds and below 1.0 otherwise. Compute it from the finest
-  continuous quantity the game has (distance along the path to the goal, health removed, time
-  survived), never from counted milestones (platforms, checkpoints, rooms) when a continuous one
-  exists. If the bridge doesn't expose one, add it there first (`vidyagym-discover-game-signals`).
+```python
+    def describe(self, state):
+        x = float(state["x"])
+        ahead = [g for g in self.course.gaps if g.x > x]
+        gap = f"next gap {ahead[0].x - x:.0f} blocks ahead, {ahead[0].width} wide" if ahead else "no gaps left"
+        return f"x={x:.1f}, {'on ground' if state['on_ground'] else 'airborne'}; {gap}; goal {self.course.goal[0] - x:.0f} ahead"
+```
+
+It must change when the state changes (`text_follows_state`) and stay under 4096 printable
+characters.
+
+## Progress and success
+
+- **`progress`** in `TaskResult` (optional): how far the episode is toward success, from 0.0 to
+  1.0, reported in `info`. Compute it from the finest continuous quantity the game has (distance
+  along the path to the goal, health removed, time survived), never from counted milestones when
+  a continuous one exists. If the bridge doesn't expose one, add it there first
+  (`vidyagym-discover-game-signals`).
 - **`success`** in `TaskResult`: true on the step the task is won.
-- **`start`** in `reset_options(seed, start=0.0)`: begin the episode at that progress point, as if
-  it had been played there (same position, a plausible velocity, the rest of the course
-  unchanged). `start=0.0` is the real task.
+
+## One step, one decision
+
+In a turn-based or animated game, a step is one decision (play these cards, buy that item), not
+one frame: set `timing: {until: ready}` in `vidyagym.yaml` so a step returns once the game
+accepts input again. Reward then lands on the step that earned it.
+
+Real-time games keep the default `until: period`: the game runs on while the agent thinks, and a
+step lasts `1 / step_hz` seconds. The observation a step returns was read during that period, so
+it shows the effect of the *previous* action; the action you pass starts the next period. Compute
+reward from the events and state the step returns, never from the action passed to it. Choose
+`step_hz` from how fast the game needs decisions (10 Hz is the default), not from the frame rate.
 
 ## Reward
 
@@ -97,12 +120,11 @@ success or failure with a `reason`; leave time limits to `max_steps` (truncation
 
 ## Checking it
 
-Never write a solver, a scripted controller, or per-task movement probes, and never reshape the
-course until something beats it. `vidyagym qualify` checks the task itself (see
-`vidyagym-qualify-environment`): doing nothing earns nothing, the reward is dense and tracks
-progress, success out-earns failure, random play doesn't win too often, and every stretch of the
-task is crossed by search or random play. When a check fails, fix the reward, the progress
-measure, the start option, or the course at the place it names.
+Play the task yourself with `vidyagym session` and then run `vidyagym qualify` (see
+`vidyagym-qualify-environment`): doing nothing earns nothing, random play sees a dense reward
+without winning too often, and your recorded win out-earns every episode that didn't win. Never
+write a solver or a scripted controller. When a check fails, fix the reward, `describe`, or the
+course at the place it names.
 
 Record a short random trace (`vidyagym record <id>/<task> --out evidence/traces/random.jsonl`) so
 `pytest` can replay the task offline.

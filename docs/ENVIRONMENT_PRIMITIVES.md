@@ -2,7 +2,7 @@
 
 ## Status
 
-Implemented (core protocol version 2, bridge protocol version 1). This document describes what
+Implemented (core protocol version 3, bridge protocol version 2). This document describes what
 VidyaGym's skills generate for a game and what the library provides around it. The output format
 is one thing: a registered [Gymnasium](https://gymnasium.farama.org/api/env/) environment that
 `vidyagym.make("<game>/<task>")` returns. Other training frameworks are out of scope for now.
@@ -16,8 +16,9 @@ Everything game-specific fits behind three small Python interfaces
 class GameAdapter(Protocol):          # talks to one running game
     observation_space: gym.Space
     action_space: gym.Space
-    def reset(self, *, seed=None, options=None) -> ResetResult: ...
-    def step(self, action) -> Transition: ...
+    def reset(self, seed=None, options=None) -> ResetResult: ...
+    def act(self, action) -> int: ...       # apply now, hold; returns the action's seq
+    def observe(self, *, ready_after=None, pixels=True) -> Observed: ...  # newest, never waits
     def close(self) -> None: ...
 
 class Task(Protocol):                 # start conditions, reward, termination
@@ -25,16 +26,22 @@ class Task(Protocol):                 # start conditions, reward, termination
     max_steps: int | None
     def reset_options(self, seed) -> dict: ...
     def begin(self, initial: ResetResult) -> None: ...
+    def describe(self, state) -> str: ...      # the "text" observation
     def evaluate(self, transition: Transition) -> TaskResult: ...
 
 class AdapterPlugin(Protocol):        # registers both with VidyaGym
     descriptor: AdapterDescriptor
     def create_adapter(self, config: AdapterConfig) -> GameAdapter: ...
-    def create_task(self, task_id: str) -> Task: ...
+    def create_task(self, task_id: str, **kwargs) -> Task: ...
 ```
 
-VidyaGym owns the `gymnasium.Env` (`VidyaEnv`). It composes an adapter and a task, validates every
-transition, and returns the standard five-tuple. Generated packages never write their own Gym
+Every observation has a `pixels` frame from the adapter and a `text` string from
+`Task.describe(state)`; the action space is whatever the adapter declares.
+
+VidyaGym owns the `gymnasium.Env` (`VidyaEnv`). It composes an adapter and a task, runs the
+decision clock while the game runs live ([REAL_TIME_STEPPING.md](REAL_TIME_STEPPING.md)),
+validates every observation, and returns the standard five-tuple. Timing is configured per call
+with `make(..., timing={"step_hz": 20})`, a profile name, or a `Timing`. Generated packages never write their own Gym
 wrapper, and for bridge games they never write a `GameAdapter` either: the generic
 `BridgeAdapter` is the adapter, and `SimplePlugin.from_manifest` is the plugin.
 
@@ -84,8 +91,8 @@ usually a `Dict` of `Discrete`, `MultiBinary`, and bounded `Box` entries.
 
 Every game-side bridge speaks the same protocol, specified in
 [BRIDGE_PROTOCOL.md](BRIDGE_PROTOCOL.md) (`vidyagym bridge spec`): newline-delimited JSON over
-TCP on loopback, with commands `hello`, `reset`, `step`, `close`, and an optional raw frame after a
-reply's `pixels` header.
+TCP on loopback, with commands `hello`, `reset`, `act`, `observe`, `close` (and optionally
+`snapshot`/`restore`), and an optional raw frame after a reply's `pixels` header.
 
 ```mermaid
 sequenceDiagram
@@ -93,23 +100,27 @@ sequenceDiagram
     participant A as BridgeAdapter
     participant B as Bridge (in game)
     E->>A: reset(seed, task.reset_options(seed))
-    A->>B: {"cmd":"hello","protocol":1}
+    A->>B: {"cmd":"hello","protocol":2}
     B-->>A: capabilities
     A->>B: {"cmd":"reset","seed":0,"options":{...}}
-    B-->>A: epoch, tick, fingerprint, state + frame
-    loop every step
-        E->>A: step(action)
-        A->>B: {"cmd":"step","seq":n,"action":{...},"ticks":1}
-        B-->>A: seq n, start_tick, end_tick, state, events + frame
-        A-->>E: Transition
-        E->>E: validate, task.evaluate → reward, terminated
+    B-->>A: epoch, fingerprint, state + frame
+    loop every period (1 / step_hz), the game running throughout
+        E->>A: act(action)
+        A->>B: {"cmd":"act","seq":n,"action":{...}}
+        B-->>A: {"seq": n}
+        Note over E: agent thinks; game keeps running
+        E->>A: observe() at t_capture
+        A->>B: {"cmd":"observe"}
+        B-->>A: epoch, seq, state, events with age_ms, frame_age_ms + frame
+        A-->>E: Observed
+        E->>E: validate, task.evaluate → reward, terminated; timing limits
     end
     E->>A: close()
     A->>B: {"cmd":"close"}
 ```
 
-`hello` reports capabilities (clock mode, exact ticks, pixel sync, determinism, ...). They are
-claims that VidyaEnv and qualification check: a stale `seq` or wrong tick count is a
+`hello` reports capabilities (pixel sync, frame times, ready, determinism, ...). They are
+claims that VidyaEnv and qualification check: a stale `seq` or an event out of order is a
 `ContractViolation`, and determinism checks run only when determinism is claimed.
 
 `vidyagym/bridge/fake.py` is a complete reference bridge in Python (a 1-D jump course) used by the
@@ -149,7 +160,8 @@ vidyagym-<id>/
 │   ├── test_tasks.py          offline: replay evidence/traces through tasks
 │   └── test_live.py           live: rollout + qualify against the real game (-m live)
 ├── evidence/
-│   ├── qualification.json     written by `vidyagym qualify --output`
+│   ├── qualification/<task>.json  written by `vidyagym qualify --output`, one per task
+│   ├── runs/*.json            agent runs written by `vidyagym session`
 │   └── traces/*.jsonl         written by `vidyagym record`
 └── .vidyagym/                 build notes (never packaged)
 ```
@@ -206,6 +218,17 @@ Games cannot run in the container, so VidyaGym starts a host service next to it 
 stops, tails logs, lists game files, detects the game's platform, and installs mods, but only for
 packages declared by a `vidyagym.yaml` inside the workspace.
 
+The sandbox is hands-off by default: the briefing tells the agent to make every choice itself and
+never stop to ask. `--interactive` sets `VIDYAGYM_INTERACTIVE=1` and switches the briefing so the
+agent asks for a go-ahead before choosing the route, changing game files, and designing the task.
+
+Every launch leaves the user's game as it was (`vidyagym/launch/guard.py`). Before starting, it
+records the game directory, the game's Steam `userdata/<user>/<app>` folders, and any manifest
+`settings_dirs`, and backs up their small files. After the game stops, it restores changed and
+deleted files and removes new ones, except paths listed in `game_writes`. A backup left behind by
+a crash is applied before the next launch. `qualify` fails `game_untouched` on any change it
+couldn't undo.
+
 ```mermaid
 flowchart LR
     subgraph Container["Builder container (Linux)"]
@@ -252,17 +275,21 @@ fill in `platform`.
 `vidyagym qualify <id>/<task>` runs checks in stages, each only if the earlier ones passed:
 
 1. **Protocol:** reset.
-2. **API:** Gymnasium conformance, reset fingerprint, deterministic trace and reset observation
-   (only when `deterministic` is claimed, with `check_env` too), and idempotent close.
-3. **Rollouts:** reward accounting.
-4. **Task validity:** proves the task is valid and solvable without anyone solving it, using the
-   task's `progress`, `success`, and `start` and the plugin's `noop_action`. Doing nothing must
-   earn nothing, the reward must be dense and track progress, success must out-earn failure,
-   random play must not win too often, and every stretch of the task must be crossed by a
-   witness: search (when the bridge supports `snapshot`/`restore` or is deterministic), random
-   play, or a recording from `vidyagym play`. The checks run twice with fresh seeds. See
-   [TASK_VALIDATION.md](TASK_VALIDATION.md) for the reasoning and the related work.
+2. **API:** Gymnasium structure, reset fingerprint, deterministic trace and reset observation
+   (only when `deterministic` is claimed; clock fields are left out), and idempotent close.
+   `spec_drives_world` checks that different task specs build different worlds.
+3. **Observations:** frames change, frames follow the state, and the task's `describe` text
+   follows the state.
+4. **Rollouts:** reward accounting.
+5. **Timing:** the schedule holds, the frame rate and frame age fit `step_hz`, input latency
+   (with a `probe_action`), observe freshness, and fps-dependent physics; the measured
+   `timing_profile` goes into `EVIDENCE.md`.
+6. **Task validity:** doing nothing earns nothing (`noop_action`), random play sees a dense,
+   varying reward without winning too often, and recorded agent runs from `vidyagym session`
+   (each one's trace verified offline with `vidyagym trace verify`) show the task can be won, with every win
+   out-earning every episode that didn't. See [TASK_VALIDATION.md](TASK_VALIDATION.md) for the
+   reasoning and the related work.
 
 The dummy adapter's seeded faults (stale observation, off-by-one action, reset leak, duplicate
-event, wrong ticks) each fail it, and `tests/test_validity.py` has one broken task per validity
+event, stale seq, slow observe, crash, blank or stale frames) each fail it, and `tests/test_validity.py` has one broken task per validity
 check. `vidyagym bridge check` runs faster protocol-only checks against an already running bridge.

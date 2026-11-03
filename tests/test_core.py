@@ -2,23 +2,27 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 from gymnasium import spaces
 from typer.testing import CliRunner
 
 import vidyagym
+from vidyagym.adapters.dummy.plugin import CounterTask
 from vidyagym.cli import app
 from vidyagym.qualification import qualify
 from vidyagym.registry import AdapterNotFound, descriptors, get_plugin
 from vidyagym.runtime import ContractViolation, SimplePlugin, VidyaEnv
+from vidyagym.runtime.clock import now
 from vidyagym.schemas import (
     AdapterConfig,
     AdapterDescriptor,
     CapabilitySet,
+    Observed,
     ResetResult,
     TaskResult,
-    Transition,
 )
 from vidyagym.skill_resources import install_skills, skill_names
 
@@ -31,16 +35,23 @@ def test_make_runs_shared_gymnasium_facade():
         assert info["tick"] == 0
         assert observation["pixels"].shape == (8, 8, 3)
 
-        returns = []
-        for expected in (1, 2, 3):
+        # Each observation was read while the previous action was held (rtgym's pipeline), so
+        # the counter shows one press fewer than were sent.
+        returns, times = [], []
+        for expected in (0, 1, 2, 3):
             observation, reward, terminated, truncated, info = env.step(1)
             returns.append(reward)
+            times.append(info["t"])
             assert int(observation["state"]["counter"][0]) == expected
+            assert info["action_seq"] == expected
             assert not truncated
-        assert returns == pytest.approx([0.1, 0.1, 1.1])
+        assert returns == pytest.approx([0.0, 0.1, 0.1, 1.1])
         assert terminated
         assert info["terminal_reason"] == "task_success"
         assert sum(info["reward_terms"].values()) == pytest.approx(returns[-1])
+        assert times == sorted(times) and info["timing"]["ok"]
+        period = env.unwrapped.timing_config.period
+        assert info["timing"]["time_step_duration"] == pytest.approx(period, abs=0.004)
     finally:
         env.close()
 
@@ -50,7 +61,8 @@ def test_make_runs_shared_gymnasium_facade():
     [
         ("pixels", lambda obs: obs.shape == (8, 8, 3) and obs.dtype == np.uint8),
         ("state", lambda obs: set(obs) == {"counter"}),
-        ("both", lambda obs: set(obs) == {"pixels", "state"}),
+        ("text", lambda obs: obs.startswith("The counter is")),
+        ("both", lambda obs: set(obs) == {"pixels", "state", "text", "actions"}),
     ],
 )
 def test_obs_mode_filters_observation(mode, check):
@@ -80,8 +92,9 @@ def test_episode_order_is_enforced():
         with pytest.raises(RuntimeError, match="before reset"):
             env.step(0)
         env.reset()
-        for _ in range(3):
-            env.step(1)
+        terminated = False
+        while not terminated:
+            _, _, terminated, _, _ = env.step(1)
         with pytest.raises(RuntimeError, match="after the episode"):
             env.step(0)
     finally:
@@ -92,6 +105,7 @@ def test_adapter_crash_is_a_typed_truncation():
     env = vidyagym.make("dummy/counter", fault="crash")
     try:
         env.reset()
+        env.step(1)
         observation, reward, terminated, truncated, info = env.step(1)
         assert observation in env.observation_space
         assert reward == 0
@@ -103,10 +117,11 @@ def test_adapter_crash_is_a_typed_truncation():
 
 
 def test_contract_violation_ends_episode():
-    env = vidyagym.make("dummy/counter", fault="wrong_ticks")
+    env = vidyagym.make("dummy/counter", fault="stale_seq")
     try:
         env.reset()
-        with pytest.raises(ContractViolation, match="advanced 2 ticks"):
+        env.step(1)
+        with pytest.raises(ContractViolation, match="stale observation"):
             env.step(1)
         with pytest.raises(RuntimeError, match="after the episode"):
             env.step(1)
@@ -121,7 +136,8 @@ def test_contract_violation_ends_episode():
         "off_by_one_action",
         "reset_leak",
         "duplicate_event",
-        "wrong_ticks",
+        "stale_seq",
+        "slow_observe",
     ],
 )
 def test_qualification_rejects_seeded_faults(fault):
@@ -155,17 +171,24 @@ def test_make_passes_task_parameters():
     env.close()
 
 
-def test_env_requires_frames():
+def test_env_requires_frames_and_text():
     class Blind(_Walker):
         observation_space = spaces.Dict({"state": _Walker.observation_space["state"]})
+
+    class Mute(_ReachFive):
+        describe = None
 
     config = AdapterConfig(game="walker", task="reach")
     with pytest.raises(ContractViolation, match="pixels"):
         VidyaEnv(Blind(), _ReachFive(), config)
+    with pytest.raises(ContractViolation, match="describe"):
+        VidyaEnv(_Walker(), Mute(), config)
 
 
 def test_clean_dummy_qualifies():
-    report = qualify("dummy/counter")
+    from tests.test_validity import win
+
+    report = qualify("dummy/counter", runs=[win(CounterTask())])
     assert report.passed, report.model_dump()
     assert report.task == "counter"
     assert {check.name for check in report.checks} >= {
@@ -175,18 +198,23 @@ def test_clean_dummy_qualifies():
         "reward_accounting",
         "close_idempotent",
         "dummy_action_oracle",
+        "schedule",
+        "observe_is_latest",
     }
+    profile = report.timing_profile
+    assert profile["timing"]["step_hz"] == 100 and profile["sources"] == ["defaults", "manifest"]
+    assert profile["measured"]["time_step_duration"]["p50"] == pytest.approx(0.01, abs=0.002)
 
 
 def test_registry_exposes_builtin_metadata():
-    assert [descriptor.id for descriptor in descriptors()] == ["dummy"]
+    assert "dummy" in [descriptor.id for descriptor in descriptors()]
     assert list(get_plugin("dummy").descriptor.tasks) == ["counter"]
     with pytest.raises(AdapterNotFound):
         get_plugin("missing")
 
 
 class _Walker:
-    """A complete adapter in a few lines: position on a line, actions move it."""
+    """A complete adapter in a few lines: position on a line, actions move it as they arrive."""
 
     observation_space = spaces.Dict(
         {
@@ -197,7 +225,7 @@ class _Walker:
     action_space = spaces.Discrete(2)
 
     def __init__(self):
-        self.x, self.tick, self.epoch, self.seq = 0, 0, -1, 0
+        self.x, self.epoch, self.seq = 0, -1, -1
 
     def _obs(self):
         return {
@@ -206,17 +234,17 @@ class _Walker:
         }
 
     def reset(self, *, seed=None, options=None):
-        self.x, self.tick, self.seq = 0, 0, 0
+        self.x, self.seq = 0, -1
         self.epoch += 1
         return ResetResult(self._obs(), {}, self.epoch, 0, "origin")
 
-    def step(self, action):
+    def act(self, action):
         self.x += 1 if int(action) else -1
-        self.tick += 1
         self.seq += 1
-        return Transition(
-            self._obs(), (), self.epoch, self.tick - 1, self.tick, self.seq - 1, {}
-        )
+        return self.seq
+
+    def observe(self, *, ready_after=None, pixels=True):
+        return Observed(self._obs(), now(), epoch=self.epoch, action_seq=self.seq)
 
     def close(self):
         pass
@@ -231,6 +259,9 @@ class _ReachFive:
 
     def begin(self, initial):
         pass
+
+    def describe(self, state):
+        return f"x={float(state['x']):g}, walk to 5"
 
     def evaluate(self, transition):
         x = float(transition.observation["state"]["x"])
@@ -249,7 +280,7 @@ def test_minimal_adapter_runs_end_to_end():
     plugin = SimplePlugin(
         descriptor, adapter=lambda config: _Walker(), tasks={"reach": _ReachFive}
     )
-    config = AdapterConfig(game="walker", task="reach")
+    config = AdapterConfig(game="walker", task="reach", timing={"step_hz": 200})
     env = VidyaEnv(plugin.create_adapter(config), plugin.create_task("reach"), config)
     try:
         env.reset(seed=0)
@@ -275,14 +306,33 @@ def test_simple_plugin_rejects_task_mismatch():
 
 
 def test_cli_lists_and_qualifies_adapters(tmp_path):
+    from tests.test_validity import win
+
     runner = CliRunner()
     listed = runner.invoke(app, ["adapters", "list", "--json"])
     assert listed.exit_code == 0
     assert '"id": "dummy"' in listed.stdout
 
+    runs = tmp_path / "runs"
+    plan = tmp_path / "plan.json"
+    plan.write_text(
+        json.dumps([{"action": 1, "repeat": len(win(CounterTask())["actions"])}])
+    )
+    played = runner.invoke(
+        app,
+        [
+            "play",
+            "dummy/counter",
+            "--plan",
+            str(plan),
+            "--record",
+            str(runs / "w.json"),
+        ],
+    )
+    assert played.exit_code == 0, played.stdout
     report = tmp_path / "q.json"
     qualified = runner.invoke(
-        app, ["qualify", "dummy/counter", "--output", str(report)]
+        app, ["qualify", "dummy/counter", "--output", str(report), "--runs", str(runs)]
     )
     assert qualified.exit_code == 0, qualified.stdout
     assert "QUALIFIED" in qualified.stdout
@@ -307,6 +357,7 @@ def test_first_party_skills_install_as_plain_files(tmp_path):
         "author-adapter-plugin",
         "qualify-environment",
         "package-environment-bundle",
+        "extend-environment",
     }
     assert set(skill_names()) == expected
 

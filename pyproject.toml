@@ -44,3 +44,6 @@ extend-exclude = "vidyagym/vendor/"
 [tool.isort]
 profile = "black"
 skip_glob = ["vidyagym/vendor/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
