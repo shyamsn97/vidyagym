@@ -42,6 +42,9 @@ ENV_INFO = {
 }
 """Step info keys VidyaEnv adds; the rest came from the game's observation (`Transition.info`)."""
 
+ERROR_REASONS = ("adapter_error", "step_timeout")
+"""Step reasons for a failed step: the episode was cut short and the task never evaluated it."""
+
 
 def _strip_pixels(observation: Any) -> Any:
     if isinstance(observation, dict) and "pixels" in observation:
@@ -110,6 +113,7 @@ def header(
         "step_timeout_s": getattr(manifest, "step_timeout_s", None),
         "max_steps": getattr(raw.task, "max_steps", None),
         "noop_action": None if noop is None else to_wire(noop),
+        "actions": raw.action_map.describe() if hasattr(raw, "action_map") else None,
         "host": dict(host_summary()),
         "task_kwargs": to_wire(task_kwargs or {}),
     }
@@ -126,14 +130,24 @@ class TraceRecorder(Recorder):
         task_kwargs: dict[str, Any] | None = None,
         code: str | None = None,
         frames: bool = False,
+        pixels: bool = False,
     ) -> None:
         self.env = env
         self.environment = environment
         self.task_kwargs = task_kwargs
         self.code = code
-        self.frames = frames
+        self.frames = frames or pixels
+        self.pixels: dict[str, np.ndarray] | None = {} if pixels else None
+        """Each distinct frame by hash, written next to the trace (`frames_path`)."""
         self.lines: list[dict[str, Any]] = []
         host_summary()
+
+    def _frame(self, line: dict[str, Any], observation: Any) -> None:
+        if not self.frames:
+            return
+        line["frame"] = key = frame_hash(observation)
+        if self.pixels is not None and key is not None and key not in self.pixels:
+            self.pixels[key] = np.asarray(observation["pixels"], np.uint8)
 
     def reset(self, episode: Episode, observation: Any, info: dict[str, Any]) -> None:
         if not self.lines and self.env is not None:
@@ -155,9 +169,11 @@ class TraceRecorder(Recorder):
             "tick": info.get("tick"),
             "fingerprint": info.get("fingerprint"),
             "reset": to_wire(info.get("reset", {})),
+            "connection": getattr(
+                getattr(getattr(self.env, "unwrapped", None), "adapter", None), "connections", None
+            ),
         }
-        if self.frames:
-            line["frame"] = frame_hash(observation)
+        self._frame(line, observation)
         self.lines.append(line)
 
     def step(
@@ -182,11 +198,11 @@ class TraceRecorder(Recorder):
             "terminated": episode.terminated,
             "truncated": episode.truncated,
             "reason": info.get("terminal_reason") or info.get("truncation_reason"),
+            "error": info.get("error"),
             "timing": info.get("timing"),
             "info": to_wire({k: v for k, v in info.items() if k not in ENV_INFO}),
         }
-        if self.frames:
-            line["frame"] = frame_hash(observation)
+        self._frame(line, observation)
         self.lines.append(line)
 
     def write(self, path: str | Path) -> Path:
@@ -195,7 +211,23 @@ class TraceRecorder(Recorder):
         path.write_text(
             "\n".join(json.dumps(line) for line in self.lines) + "\n", encoding="utf-8"
         )
+        self.write_pixels(path)
         return path
+
+    def write_pixels(self, trace: Path) -> Path | None:
+        """Save the frames for `vidyagym trace render`, if recorded with `pixels=True`."""
+
+        if not self.pixels:
+            return None
+        np.savez_compressed(frames_path(trace), **self.pixels)
+        return frames_path(trace)
+
+
+def frames_path(trace: str | Path) -> Path:
+    """Where a trace's frames are kept: `run.json` -> `run.frames.npz`."""
+
+    trace = Path(trace)
+    return trace.with_name(trace.stem + ".frames.npz")
 
 
 def record(
@@ -206,16 +238,23 @@ def record(
     seed: int = 0,
     episodes: int = 1,
     frames: bool = False,
+    pixels: bool = False,
     **options: Any,
 ) -> Path:
     """Run random actions for `episodes` episodes (seeds `seed`, `seed+1`, ...) of up to
-    `steps` steps and write the trace (pixels omitted)."""
+    `steps` steps and write the trace; with `pixels` the frames go next to it
+    (`frames_path`)."""
 
     import vidyagym
 
     env = vidyagym.make(env_id, **options)
     trace = TraceRecorder(
-        env, env_id, task_kwargs=options.get("task_kwargs"), code=_code(env_id), frames=frames
+        env,
+        env_id,
+        task_kwargs=options.get("task_kwargs"),
+        code=_code(env_id),
+        frames=frames,
+        pixels=pixels,
     )
     rollout = Rollout(env, [trace])
     try:
@@ -265,6 +304,18 @@ def episodes(lines: Iterable[dict[str, Any]]) -> Iterator[tuple[dict[str, Any], 
         yield reset, steps
 
 
+def restart_episodes(lines: Iterable[dict[str, Any]]) -> list[int]:
+    """Episodes that began on a new bridge connection (the game restarted or was relaunched)."""
+
+    found, previous = [], None
+    for n, (reset, _) in enumerate(episodes(lines)):
+        connection = reset.get("connection")
+        if previous is not None and connection is not None and connection != previous:
+            found.append(n)
+        previous = connection if connection is not None else previous
+    return found
+
+
 def replay(
     task: Task,
     path: str | Path | list[dict[str, Any]],
@@ -302,6 +353,8 @@ def replay(
         )
         previous_t, held = reset.get("t") or 0.0, head.get("noop_action")
         for item in steps:
+            if item.get("reason") in ERROR_REASONS:
+                continue
             action = item.get("action")
             events = tuple(GameEvent.model_validate(e) for e in item.get("events", []))
             results.append(

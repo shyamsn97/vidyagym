@@ -23,10 +23,37 @@ description: Write the Python side of a VidyaGym environment package (plugin.py 
 - Every environment also observes `text`, built by the task's `describe(state)` in `tasks.py`
   (`vidyagym-design-task-and-reward`). Do not put `text` in `OBSERVATION_SPACE`; `VidyaEnv`
   adds it.
-- The action space is yours to design: any Gymnasium space that fits how the game is played.
 - Set `NOOP_ACTION` (passed as `noop_action=` to `from_manifest`) to the action that does nothing.
   Qualification uses it to check that doing nothing earns nothing.
 - Users can request `obs_mode="pixels"`, `"text"`, or `"state"`; nothing extra is needed.
+
+## Actions
+
+The action space is a `Dict` of categorical choices. Declare the bridge's real values; `make()`
+turns every scalar `Box` into a `Discrete` choice of values (11 per axis, mu-law spaced, one of
+them exactly 0), configurable under `actions:` in `vidyagym.yaml` or `make(actions=...)`.
+
+1. **Camera or movement games:** one `Discrete(2)` per key the task needs, held for the whole
+   step, plus `yaw` and `pitch` as scalar `Box`es in degrees turned per step:
+
+   ```python
+   ACTION_SPACE = gym.spaces.Dict({
+       "forward": gym.spaces.Discrete(2),
+       "jump": gym.spaces.Discrete(2),
+       "yaw": gym.spaces.Box(-10.0, 10.0, shape=(), dtype=np.float32),
+       "pitch": gym.spaces.Box(-10.0, 10.0, shape=(), dtype=np.float32),
+   })
+   ```
+
+   Choose which keys, not what they do. Never a vector `Box` (split it into scalar axes).
+2. **Pointer or UI games** (cards, strategy, menus, inventories): named actions are allowed, since
+   moving a cursor and clicking is very hard to learn. Each must be one thing a player does with
+   one click or a short fixed click sequence, go through the game's own input or command path, and
+   be listed by the task's `legal_actions(observation)` (`{id: (action, description)}`), which
+   `vidyagym play --policy legal|jev` and qualify's random play sample from.
+3. **Never** actions that aim, path-find, pick targets automatically, or chain several decisions:
+   qualification cannot catch them, because rewards, wins and timing all look fine while the
+   action space does the work.
 
 ## Check
 
@@ -34,6 +61,7 @@ description: Write the Python side of a VidyaGym environment package (plugin.py 
 vidyagym install vidyagym-<id> --json          # editable install; re-run after manifest changes
 vidyagym adapters list                          # shows <id> with its tasks
 vidyagym bridge check <id>                      # validates replies against your spaces
+vidyagym bridge send <id> '{"cmd": "observe"}' --frame /tmp/f.png   # one raw command and its frame
 vidyagym run <id>/<task> --max-steps 50
 ```
 

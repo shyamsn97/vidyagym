@@ -66,6 +66,10 @@ class Task(Protocol):
 
     `evaluate` reports `success` (and optionally `progress` in [0, 1]); `describe` turns the
     game state into the text observation.
+
+    A task may also define `legal_actions(observation) -> {id: (action, description)}`: every
+    action a player could take right now, each with a one-line description. Random play in
+    `qualify` then samples only legal actions, and policies such as `jev` choose among them.
     """
 
     id: str

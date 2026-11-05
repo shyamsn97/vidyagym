@@ -198,21 +198,24 @@ def pip_install_editable(root: Path) -> str:
     return _run(pip_command("install", "-e", str(root)), root, "E_PIP_INSTALL", timeout=900)
 
 
-def _resolve_artifact(manifest: Manifest) -> Path:
-    assert manifest.install is not None
-    pattern = str(manifest.root / manifest.install.from_)
-    matches = [
-        Path(p)
-        for p in sorted(glob(pattern))
-        if not re.search(r"-(sources|javadoc|dev)\.[^.]+$", p)
-    ]
-    if len(matches) != 1:
-        found = ", ".join(m.name for m in matches) or "nothing"
-        raise InstallError(
-            "E_ARTIFACT_MISSING",
-            f"expected exactly one file matching {manifest.install.from_!r}, found {found}",
-        )
-    return matches[0]
+def _resolve_artifacts(manifest: Manifest) -> list[tuple[Path, str]]:
+    """Each install step's built file and its destination directory under the game."""
+
+    resolved = []
+    for step in manifest.install or []:
+        matches = [
+            Path(p)
+            for p in sorted(glob(str(manifest.root / step.from_)))
+            if not re.search(r"-(sources|javadoc|dev)\.[^.]+$", p)
+        ]
+        if len(matches) != 1:
+            found = ", ".join(m.name for m in matches) or "nothing"
+            raise InstallError(
+                "E_ARTIFACT_MISSING",
+                f"expected exactly one file matching {step.from_!r}, found {found}",
+            )
+        resolved.append((matches[0], step.to))
+    return resolved
 
 
 def install(
@@ -246,8 +249,7 @@ def install(
         pip_install_editable(root)
     if build and manifest.build:
         _run(manifest.build, root, "E_BRIDGE_BUILD")
-    if manifest.install is not None:
-        _resolve_artifact(manifest)
+    _resolve_artifacts(manifest)
     receipt = host().install_mod(manifest, game_dir)
     if verify:
         receipt["verified"] = verify_bridge(manifest)
@@ -272,7 +274,7 @@ def place(manifest: Manifest, game_dir: str | Path | None = None) -> dict[str, A
     resolved_game_dir = Package(manifest).game_dir(game_dir)
     if game_dir is not None and not resolved_game_dir.is_dir():
         raise InstallError("E_GAME_NOT_FOUND", f"{resolved_game_dir} is not a directory")
-    needs_game_dir = manifest.install is not None or any(
+    needs_game_dir = bool(manifest.install) or any(
         "{game_dir}" in part for part in manifest.launch or []
     )
     if needs_game_dir and resolved_game_dir is None:
@@ -285,10 +287,9 @@ def place(manifest: Manifest, game_dir: str | Path | None = None) -> dict[str, A
     previous = read_receipt(manifest.id) or {}
     previous_files = {item["path"]: item for item in previous.get("files", [])}
     placed: list[dict[str, Any]] = []
-    if manifest.install is not None:
+    for artifact, to in _resolve_artifacts(manifest):
         assert resolved_game_dir is not None
-        artifact = _resolve_artifact(manifest)
-        destination_dir = resolved_game_dir / manifest.install.to
+        destination_dir = resolved_game_dir / to
         destination_dir.mkdir(parents=True, exist_ok=True)
         destination = destination_dir / artifact.name
         backup = (previous_files.get(str(destination)) or {}).get("backup")

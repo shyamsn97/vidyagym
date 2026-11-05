@@ -57,6 +57,15 @@ class Host(Protocol):
         fps_cap: float | None = None,
     ) -> dict[str, Any]: ...
 
+    def capture(
+        self,
+        package: PackageRef,
+        *,
+        port: int | None = None,
+        shape: tuple[int, int] | None = None,
+        window: str | None = None,
+    ) -> Any: ...
+
     def methods(self, package: PackageRef) -> dict[str, Any]: ...
 
     def games(self) -> dict[str, Any]: ...

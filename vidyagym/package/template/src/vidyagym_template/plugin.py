@@ -25,7 +25,11 @@ OBSERVATION_SPACE = gym.spaces.Dict(
     }
 )
 
-# TODO: the actions the bridge accepts
+# TODO: the actions the bridge accepts (skill vidyagym-author-adapter-plugin, "Actions").
+# Camera games: a Discrete(2) per key, plus scalar Boxes for yaw/pitch in degrees per step, e.g.
+#   "yaw": gym.spaces.Box(-10.0, 10.0, shape=(), dtype=np.float32)
+# make() turns each scalar Box into a Discrete choice of values (vidyagym.yaml `actions:`).
+# Pointer or UI games: named actions, listed by the task's legal_actions(observation).
 ACTION_SPACE = gym.spaces.Dict({"move": gym.spaces.Discrete(3)})
 # The action that does nothing; qualification checks that doing nothing earns nothing.
 NOOP_ACTION = {"move": 0}

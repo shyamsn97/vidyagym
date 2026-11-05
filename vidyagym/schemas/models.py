@@ -58,6 +58,8 @@ class AdapterDescriptor(StrictModel):
     capabilities: CapabilitySet = Field(default_factory=CapabilitySet)
     timing: dict[str, Any] = Field(default_factory=dict)
     """`Timing` fields the game needs (the manifest's `timing:`), over the defaults."""
+    actions: dict[str, Any] = Field(default_factory=dict)
+    """How continuous actions are discretized (the manifest's `actions:`), over the defaults."""
 
 
 class AdapterConfig(StrictModel):

@@ -13,6 +13,9 @@ Find out, with evidence:
 - engine/runtime (Unity, Unreal, Godot, JVM, .NET/XNA, Source, native, emulator, ...);
 - existing mod loaders, scripting, console, replay, or debug surfaces, and which versions are
   current and maintained for this game version;
+- what must be switched on before a mod loads (a "load mods?" consent, an enable-mods setting,
+  a mod list file) and where that is stored; set it for VidyaGym's launches only
+  (`vidyagym-build-learning-environment`, Rules);
 - how the game is normally launched, and whether a development launch exists;
 - anti-cheat, online-only, or DRM constraints.
 

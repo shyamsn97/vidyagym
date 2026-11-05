@@ -320,14 +320,18 @@ def session_start(
 ) -> None:
     """Make and reset the environment in a background process; prints the first observation."""
 
-    from vidyagym.session import SESSION_DIR, SessionError, next_record_path, start
+    from vidyagym.session import (
+        SESSION_DIR,
+        SessionError,
+        next_record_path,
+        runs_dir,
+        start,
+    )
 
     config = {
         "environment": environment,
         "seed": seed,
-        "record": str(
-            record or next_record_path(Path("evidence/runs"), environment, seed)
-        ),
+        "record": str(record or next_record_path(runs_dir(environment), environment, seed)),
         "options": _parse_options(option),
         "directory": str(SESSION_DIR),
     }
@@ -402,7 +406,11 @@ def session_status(as_json: JsonFlag = False) -> None:
 
 @app.command("qualify")
 def qualify(
-    environment: Annotated[str, typer.Argument(help="adapter/task id.")],
+    environment: Annotated[str | None, typer.Argument(help="adapter/task id.")] = None,
+    show: Annotated[
+        Path | None,
+        typer.Option(help="Print a saved report (from --output) instead of qualifying."),
+    ] = None,
     fault: Annotated[
         str | None, typer.Option(help="Inject a built-in dummy fault.")
     ] = None,
@@ -412,9 +420,12 @@ def qualify(
     steps: Annotated[int, typer.Option(min=1, help="Steps per reward check.")] = 10,
     episodes: Annotated[int, typer.Option(min=2, help="Random-play episodes.")] = 5,
     runs: Annotated[
-        Path,
-        typer.Option(help="Directory of agent runs from `vidyagym session` / `play`."),
-    ] = Path("evidence/runs"),
+        Path | None,
+        typer.Option(
+            help="Directory of agent runs from `vidyagym session` / `play` "
+            "(default: the package's evidence/runs)."
+        ),
+    ] = None,
     option: OptionList = None,
     as_json: JsonFlag = False,
 ) -> None:
@@ -425,9 +436,21 @@ def qualify(
     out-earns everything else.
     """
 
+    from vidyagym.checks import report_json
     from vidyagym.qualification import ValidityConfig
     from vidyagym.qualification import qualify as qualify_adapter
+    from vidyagym.schemas import QualificationReport
 
+    if show is not None:
+        saved = json.loads(show.read_text(encoding="utf-8"))
+        saved.pop("ok", None)
+        report = QualificationReport.model_validate(saved)
+        if not as_json:
+            typer.echo(f"{report.adapter_id}/{report.task} (vidyagym {report.vidyagym_version})")
+        _print_report(report, as_json, ("QUALIFIED", "FAILED"))
+        return
+    if environment is None:
+        raise typer.BadParameter("pass an adapter/task id, or --show REPORT")
     options = _parse_options(option)
     if fault:
         options["fault"] = fault
@@ -440,60 +463,97 @@ def qualify(
         )
         logger.addHandler(progress)
         logger.setLevel(logging.INFO)
+    from vidyagym.session import runs_dir
+
     report = qualify_adapter(
-        environment, options=options, steps=steps, validity=config, runs=runs
+        environment,
+        options=options,
+        steps=steps,
+        validity=config,
+        runs=runs or runs_dir(environment),
     )
     if output:
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(_dump(report.model_dump(mode="json")) + "\n", encoding="utf-8")
+        output.write_text(_dump(report_json(report)) + "\n", encoding="utf-8")
     _print_report(report, as_json, ("QUALIFIED", "FAILED"))
 
 
 @app.command("play")
 def play(
     environment: Annotated[str, typer.Argument(help="adapter/task id.")],
-    plan: Annotated[
-        Path,
+    policy: Annotated[
+        str | None,
         typer.Option(
-            help='JSON list of {"action": ..., "repeat": N} segments, run in order.'
+            help="Choose each action with a policy: random, legal (random legal moves), jev, "
+            "module:factory, or path/to/file.py:factory, where factory(env) returns "
+            "act(observation)."
         ),
-    ],
+    ] = None,
+    plan: Annotated[
+        Path | None,
+        typer.Option(
+            help='Or a JSON list of {"action": ..., "repeat": N} segments, run in order.'
+        ),
+    ] = None,
     seed: int = 0,
+    episodes: Annotated[
+        int, typer.Option(min=1, help="Attempts with --policy, on seeds seed, seed+1, ...")
+    ] = 1,
+    max_steps: Annotated[
+        int | None, typer.Option(min=1, help="Step cap per attempt with --policy.")
+    ] = None,
     record: Annotated[
         Path | None,
         typer.Option(
-            help="Recording path (default: evidence/runs/<id>-<task>-seed<N>.json)."
+            help="Recording path (default: the package's "
+            "evidence/runs/<id>-<task>-seed<N>.json)."
         ),
     ] = None,
     option: OptionList = None,
 ) -> None:
-    """Play a fixed action plan and record the run, for games that can't pause.
+    """Play with a policy or a fixed action plan and record every attempt for qualify.
 
-    Prefer `vidyagym session`, which lets you decide each move from the observation.
+    A policy re-records wins in seconds after a code change. Keep a package's own policy file
+    outside src/, since recordings are tied to a hash of the package's Python.
     """
 
     import tempfile
 
-    from vidyagym.session import Session, SessionError, load_plan, next_record_path
+    from vidyagym.policies import load_policy
+    from vidyagym.session import Session, SessionError, load_plan, next_record_path, runs_dir
 
-    try:
-        segments = load_plan(plan)
-    except SessionError as exc:
-        raise typer.BadParameter(str(exc)) from exc
+    if (policy is None) == (plan is None):
+        raise typer.BadParameter("pass exactly one of --policy or --plan")
+    segments = None
+    if plan is not None:
+        try:
+            segments = load_plan(plan)
+        except SessionError as exc:
+            raise typer.BadParameter(str(exc)) from exc
     session = Session(
         environment,
         seed,
-        str(record or next_record_path(Path("evidence/runs"), environment, seed)),
+        str(record or next_record_path(runs_dir(environment), environment, seed)),
         _parse_options(option),
         tempfile.mkdtemp(prefix="vidyagym-play-"),
         label="play",
     )
     try:
-        path = session.play(segments, typer.echo)
+        if segments is not None:
+            paths = [session.play(segments, typer.echo)]
+            typer.echo(f"success={session.episode.success} return={session.episode.ret:.4g}")
+        else:
+            try:
+                act = load_policy(policy or "", session.env)
+            except (ValueError, RuntimeError) as exc:
+                raise typer.BadParameter(str(exc)) from exc
+            paths = session.run_policy(
+                act, episodes=episodes, max_steps=max_steps, echo=typer.echo
+            )
     finally:
         session.env.close()
-    typer.echo(f"success={session.episode.success} return={session.episode.ret:.4g}")
-    typer.echo(path)
+    for path in paths:
+        typer.echo(path)
 
 
 trace_app = typer.Typer(
@@ -516,10 +576,15 @@ def record(
     frames: Annotated[
         bool, typer.Option(help="Keep each frame's hash, for `trace verify --frames`.")
     ] = False,
+    pixels: Annotated[
+        bool,
+        typer.Option(help="Also save the frames next to the trace, for `trace render`."),
+    ] = False,
     option: OptionList = None,
 ) -> None:
     """Record random-action episodes as a timed, state-only trace (header, resets, steps)."""
 
+    from vidyagym.package.traces import frames_path
     from vidyagym.package.traces import record as record_trace
 
     path = record_trace(
@@ -529,9 +594,111 @@ def record(
         seed=seed,
         episodes=episodes,
         frames=frames,
+        pixels=pixels,
         **_parse_options(option),
     )
     typer.echo(path)
+    if pixels:
+        typer.echo(frames_path(path))
+
+
+@trace_app.command("show")
+def trace_show(
+    traces: Annotated[
+        list[Path], typer.Argument(help="JSONL traces or session recordings.")
+    ],
+    errors: Annotated[
+        bool, typer.Option(help="List every failed step (adapter_error, step_timeout).")
+    ] = False,
+    step: Annotated[
+        str | None,
+        typer.Option(help="Print one line in full: EPISODE:STEP, e.g. 0:12 (0:0 is the reset)."),
+    ] = None,
+    stats: Annotated[
+        bool, typer.Option(help="Per-value step counts and rewards, grouped by --by.")
+    ] = False,
+    by: Annotated[
+        str,
+        typer.Option(help="Dotted path to group by, e.g. action.kind or info.screen."),
+    ] = "action",
+) -> None:
+    """Summarize traces: each one's header, then one line per episode (steps, return, end,
+    errors); `--stats` pools the steps of every trace given."""
+
+    from vidyagym.package import tracetools
+    from vidyagym.package.traces import read_trace
+
+    loaded = {path: read_trace(path) for path in traces}
+    if step is not None:
+        if len(loaded) != 1:
+            raise typer.BadParameter("--step reads one trace")
+        episode, _, number = step.partition(":")
+        try:
+            line = tracetools.step_line(loaded[traces[0]], int(episode), int(number or 0))
+        except (ValueError, IndexError) as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        typer.echo(_dump(line))
+        return
+    for path, lines in loaded.items():
+        if len(loaded) > 1:
+            typer.echo(f"{path}:")
+        for line in tracetools.summary(lines):
+            typer.echo(line)
+        if errors:
+            found = tracetools.error_steps(lines)
+            typer.echo(f"{len(found)} failed steps" + (":" if found else ""))
+            for line in found:
+                typer.echo(f"  {line}")
+    if stats:
+        pooled = [line for lines in loaded.values() for line in lines]
+        for line in tracetools.stats(pooled, by):
+            typer.echo(line)
+
+
+@trace_app.command("render")
+def trace_render(
+    trace: Annotated[
+        Path, typer.Argument(help="A trace recorded with --pixels, or a session recording.")
+    ],
+    out: Annotated[
+        Path,
+        typer.Option(
+            help=".png: a contact sheet of sampled frames (one image to look at); "
+            ".apng: an animation; .mp4/.gif: a video (needs ffmpeg)."
+        ),
+    ],
+    episode: Annotated[int | None, typer.Option(help="Only this episode.")] = None,
+    every: Annotated[int, typer.Option(min=1, help="Keep every Nth frame.")] = 1,
+    limit: Annotated[
+        int | None,
+        typer.Option(min=1, help="Sample this many frames evenly (default 36 for .png)."),
+    ] = None,
+    fps: Annotated[float | None, typer.Option(help="Default: the trace's step_hz.")] = None,
+    scale: Annotated[
+        int | None, typer.Option(min=1, help="Upscale (default: frames at least 160 wide).")
+    ] = None,
+    columns: Annotated[int | None, typer.Option(min=1, help="Contact sheet columns.")] = None,
+) -> None:
+    """Turn a recording's frames into an image or video, to see what the agent saw."""
+
+    from vidyagym.package.tracetools import RenderError, render
+
+    try:
+        path, labels = render(
+            trace,
+            out,
+            episode=episode,
+            every=every,
+            limit=limit,
+            fps=fps,
+            scale=scale,
+            columns=columns,
+        )
+    except RenderError as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(path.resolve())
+    typer.echo(f"{len(labels)} frames: {' '.join(labels)}")
 
 
 @trace_app.command("verify")
@@ -650,11 +817,22 @@ def new_package(
 
 
 @app.command("docs")
-def docs(directory: Annotated[Path, typer.Argument()] = Path(".")) -> None:
-    """Regenerate README.md, INSTALLATION.md, and AGENTS.md from the package."""
+def docs(
+    directory: Annotated[Path, typer.Argument()] = Path("."),
+    check: Annotated[
+        bool, typer.Option(help="Write nothing; exit 1 if any generated doc is out of date.")
+    ] = False,
+) -> None:
+    """Regenerate README.md, INSTALLATION.md, AGENTS.md, and EVIDENCE.md from the package."""
 
-    from vidyagym.package.docs import write_docs
+    from vidyagym.package.docs import stale_docs, write_docs
 
+    if check:
+        stale = stale_docs(directory)
+        for path in stale:
+            typer.echo(f"out of date: {path}")
+        typer.echo("DOCS STALE (run `vidyagym docs`)" if stale else "DOCS OK")
+        raise typer.Exit(1 if stale else 0)
     for path in write_docs(directory):
         typer.echo(path)
 
@@ -802,6 +980,89 @@ def bridge_check(
         typer.echo(f"ERROR: {exc}", err=True)
         raise typer.Exit(1) from exc
     _print_report(report, as_json, ("BRIDGE OK", "BRIDGE FAILED"))
+
+
+@bridge_app.command("send")
+def bridge_send(
+    adapter: Annotated[
+        str | None, typer.Argument(help="Installed adapter id; supplies the port.")
+    ] = None,
+    message: Annotated[
+        str | None,
+        typer.Argument(help='JSON command, e.g. \'{"cmd": "observe"}\' (default: observe).'),
+    ] = None,
+    port: Annotated[
+        int | None, typer.Option(help="Bridge port (default: manifest port).")
+    ] = None,
+    host: Annotated[
+        str | None, typer.Option(help="Default: $VIDYAGYM_BRIDGE_HOST or 127.0.0.1.")
+    ] = None,
+    frame: Annotated[
+        Path | None, typer.Option(help="Save the reply's frame as this PNG.")
+    ] = None,
+    scale: Annotated[int, typer.Option(min=1, help="Upscale the saved frame.")] = 1,
+    watch: Annotated[
+        float | None,
+        typer.Option(
+            help="Instead, observe every --interval seconds for this many seconds and print "
+            "tick, frames, frame age, ready, and whether the frame changed or froze."
+        ),
+    ] = None,
+    interval: Annotated[float, typer.Option(min=0.05)] = 1.0,
+    timeout: Annotated[float, typer.Option(help="Seconds to wait for a reply.")] = 30.0,
+) -> None:
+    """Send one command to a running bridge and print its reply; never launches the game.
+
+    Sends `hello` first unless the command is `hello`. Only one client can hold a bridge, so
+    end any session first.
+    """
+
+    from vidyagym.bridge import tools
+    from vidyagym.bridge.client import BridgeError, BridgeProtocolError
+
+    if message is None and adapter is not None and adapter.lstrip().startswith("{"):
+        adapter, message = None, adapter
+    try:
+        request = json.loads(message) if message else {"cmd": "observe"}
+    except ValueError as exc:
+        raise typer.BadParameter(f"message is not JSON: {exc}") from exc
+    if not isinstance(request, dict) or "cmd" not in request:
+        raise typer.BadParameter('message must be a JSON object with "cmd"')
+    try:
+        if port is None:
+            if adapter is None:
+                raise typer.BadParameter("pass an adapter id or --port")
+            port = tools.manifest_port(adapter)
+        client = tools.connect(host, port, timeout)
+    except (ValueError, BridgeError) as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    try:
+        if request["cmd"] != "hello":
+            client.hello()
+        if watch is not None:
+            for row in tools.watch(client, watch, interval):
+                flag = (
+                    "  UNCHANGED while the game kept rendering (a static scene, or a capture "
+                    "that does not follow the game)"
+                    if row["frozen"]
+                    else "  changed" if row["changed"] else ""
+                )
+                typer.echo(
+                    f"tick={row['tick']} frames={row['frames']} "
+                    f"frame_age_ms={row['frame_age_ms']} ready={row['ready']} "
+                    f"seq={row['seq']} events={row['events']} frame={row['frame']}{flag}"
+                )
+            return
+        reply, saved = tools.send(client, request, frame, scale)
+        typer.echo(_dump(reply))
+        if saved is not None:
+            typer.echo(f"frame: {saved.resolve()}")
+    except (BridgeError, BridgeProtocolError) as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    finally:
+        client.close()
 
 
 @bridge_app.command("fake")
@@ -993,9 +1254,30 @@ def host_launch(
 
 
 @host_app.command("stop")
-def host_stop(instance: str) -> None:
+def host_stop(
+    instance: Annotated[
+        str | None,
+        typer.Argument(help="Instance <id>-<port>, or with --all a package id."),
+    ] = None,
+    all_: Annotated[
+        bool,
+        typer.Option("--all", help="Stop every launched instance (of the package, if given)."),
+    ] = False,
+) -> None:
     """Stop a launched game instance and undo what it changed."""
-    typer.echo(_dump(_on_host(_host().stop, instance)))
+
+    remote = _host()
+    if not all_:
+        if instance is None:
+            raise typer.BadParameter("pass an instance, or --all")
+        typer.echo(_dump(_on_host(remote.stop, instance)))
+        return
+    names = [
+        found["instance"]
+        for found in _on_host(remote.instances)["instances"]
+        if instance is None or found.get("package") == instance
+    ]
+    typer.echo(_dump([_on_host(remote.stop, name) for name in names]))
 
 
 @host_app.command("status")
@@ -1146,6 +1428,20 @@ def sandbox_shell(
 
 
 # --------------------------------------------------------------------------- platform
+
+
+@app.command(
+    "um",
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+    add_help_option=False,
+)
+def universal_modder(ctx: typer.Context) -> None:
+    """The vendored universal-modder tools: `vidyagym um kb search <game or engine>` for field
+    notes on how games were modded, `um kb new` to add one, `um scan`, `um backup`, ..."""
+
+    from vidyagym.vendor.universal_modder.um.cli import main as um_main
+
+    um_main(list(ctx.args) or ["--help"])
 
 
 @app.command("platform")

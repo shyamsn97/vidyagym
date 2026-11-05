@@ -183,6 +183,8 @@ the architecture without making the hardest commercial title the critical path.
 - [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) — concrete MVP work plan, milestones, and acceptance
   criteria.
 - [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md) — how an agent discovers and validates an environment.
+- [AGENT_HELPERS.md](AGENT_HELPERS.md) — bugs and generic helpers, checked against what already
+  exists, to make agent builds faster and cheaper; from the Slay the Spire 2 build.
 - [LANDSCAPE.md](LANDSCAPE.md) — existing RL game interfaces, modding systems, emulators, and lessons.
 - [CASE_STUDIES.md](CASE_STUDIES.md) — Skate 3, MW2, Minecraft, and Elden Ring feasibility analyses.
 - [REWARD_AND_VALIDATION.md](REWARD_AND_VALIDATION.md) — task contracts, rewards, oracles, tests, and

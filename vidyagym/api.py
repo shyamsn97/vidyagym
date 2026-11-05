@@ -6,6 +6,7 @@ from typing import Any
 
 from vidyagym.registry import get_plugin
 from vidyagym.runtime import VidyaEnv
+from vidyagym.runtime.actions import ActionConfig, resolve_actions
 from vidyagym.runtime.env import ObsMode
 from vidyagym.runtime.timing import Timing, TimingError, resolve_timing
 from vidyagym.schemas import AdapterConfig
@@ -29,6 +30,7 @@ def make(
     obs_mode: ObsMode = "both",
     render_mode: str | None = None,
     timing: Timing | dict[str, Any] | str | None = None,
+    actions: ActionConfig | dict[str, Any] | bool | None = None,
     task_kwargs: dict[str, Any] | None = None,
     **options: Any,
 ) -> VidyaEnv:
@@ -36,6 +38,9 @@ def make(
 
     `timing` is a `Timing`, a dict of `Timing` fields, or a profile name (`"slow-host"`); it
     overrides the package's `timing:` and this host's `~/.vidyagym/timing.yaml`.
+    `actions` sets how continuous actions are discretized: an `ActionConfig`, a dict of its
+    fields (for example `{"bins": 7, "axes": {"yaw": {"bins": 15}}}`), or `False` to keep
+    them continuous; it overrides the package's `actions:`.
     `task_kwargs` are task parameters (for example `{"gaps": (2, 4)}`), passed to the task
     class. Extra keyword arguments are passed to the adapter as `config.options`, for example
     `frame="640x360"` (observation size) and `window="1920x1080"` (game window size).
@@ -71,12 +76,18 @@ def make(
             f"fps_cap={resolved.timing.fps_cap:g}: adapter {adapter_id!r} cannot cap the "
             "game's frame rate"
         )
-    return VidyaEnv(
-        adapter,
-        plugin.create_task(task, **(task_kwargs or {})),
-        config,
-        obs_mode=obs_mode,
-        capabilities=descriptor.capabilities,
-        timing=resolved.timing,
-        timing_sources=resolved.sources,
-    )
+    try:
+        action_config = resolve_actions(descriptor.actions, actions)
+        return VidyaEnv(
+            adapter,
+            plugin.create_task(task, **(task_kwargs or {})),
+            config,
+            obs_mode=obs_mode,
+            capabilities=descriptor.capabilities,
+            timing=resolved.timing,
+            timing_sources=resolved.sources,
+            actions=action_config,
+        )
+    except Exception:
+        adapter.close()
+        raise

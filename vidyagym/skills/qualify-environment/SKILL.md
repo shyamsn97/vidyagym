@@ -53,16 +53,38 @@ vidyagym session end                # saves the last attempt; the game keeps run
 - Try out a new mechanic (how high a jump goes, what an item does, how long an animation runs)
   in the session too. Don't open your own socket to the bridge or write a test script; if the
   session can't show what you need, add it to the observation `text` or `info`.
-- Don't write a script or a controller to play for you; play it step by step.
+- Win it yourself step by step first. Then `vidyagym play` records further attempts without a
+  turn per step: `--policy legal` (random legal moves, a baseline), `--policy jev` (a fast model
+  choosing among the task's `legal_actions`; needs DecisionWorld), or
+  `--policy policies/win.py:factory`, where `factory(env)` returns `act(observation)`. Use it to
+  re-record wins after a code change. Keep policy files outside `src/`.
 - If about ten attempts over up to three seeds can't win, stop and report the task as
   unwitnessed, with what blocked you (an impossible gap, a broken control, a reward that ends
   the episode early).
+- Recordings are tied to a hash of every `.py` file in the package's Python package. Finish the
+  Python before recording wins; edits to the manifest, docs, or bridge don't invalidate them.
 
 Recordings are written only by `vidyagym session` and `vidyagym play`, which log each one in
 `evidence/runs/index.jsonl`. `qualify` reads exactly the logged recordings, fails if any is
 missing or edited, and runs `vidyagym trace verify` on each one's timed trace (clock, limits,
 sequence, fresh frames, rewards replayed offline). Check a recording yourself with
 `vidyagym trace verify evidence/runs/<file>.json --frames`.
+
+Look at traces and recordings with these commands rather than your own scripts:
+
+```bash
+vidyagym trace show <trace>                         # per episode: steps, return, end, errors
+vidyagym trace show <trace> --errors                # each failed step with its error message
+vidyagym trace show <trace> --step 1:27             # one step in full (1:0 is episode 1's reset)
+vidyagym trace show <trace> --stats --by action.kind
+vidyagym trace render <recording> --out /tmp/run.png    # contact sheet of frames; .apng/.mp4/.gif to watch
+vidyagym qualify --show evidence/qualification/<task>.json
+```
+
+Only the adapter's `act` and `observe` are guarded: an exception there ends the episode as
+`adapter_error`, with the message in the step's `error` (`trace show --errors`). An exception in
+task code (`describe`, `evaluate`) raises normally. A trace whose episodes ran on a new bridge
+connection says so: the game restarted or was relaunched mid-recording.
 
 ## Stages
 

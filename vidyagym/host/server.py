@@ -107,6 +107,9 @@ class HostServer:
                 r.body.get("window"),
                 r.body.get("fps_cap"),
             ),
+            ("POST", "capture"): lambda r: self.capture(
+                r.body["package"], r.body.get("port"), r.body.get("shape"), r.body.get("window")
+            ),
             ("POST", "stop"): lambda r: self.stop_instance(r.body["instance"]),
             ("POST", "install-mod"): lambda r: self.install_mod(
                 r.body["package"], r.body.get("game_dir")
@@ -201,6 +204,31 @@ class HostServer:
                     403, f"{query!r} is neither an installed game nor a declared game_dir"
                 )
         return self.local.scan(game["path"])
+
+    def capture(
+        self,
+        adapter_id: str,
+        port: int | None,
+        shape: list[int] | None,
+        window: str | None,
+    ) -> dict[str, Any]:
+        """The package's game window as base64 RGB bytes, with its age when sent."""
+
+        import base64
+        import time
+
+        frame = self.local.capture(
+            self.package(adapter_id),
+            port=port,
+            shape=tuple(shape) if shape else None,
+            window=window,
+        )
+        return {
+            "shape": list(frame.pixels.shape),
+            "data": base64.b64encode(frame.pixels.tobytes()).decode(),
+            "age_ms": (time.perf_counter() - frame.t) * 1000,
+            "window": frame.window,
+        }
 
     def _instance(self, instance: str) -> LocalGame:
         try:

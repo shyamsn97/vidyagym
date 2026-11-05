@@ -91,8 +91,14 @@ def _collect(
     cap = core.task.max_steps or config.episode_steps
     began = time.monotonic()
     rollout = Rollout(env)
+    random_policy = None
+    if callable(getattr(core.task, "legal_actions", None)):
+        from vidyagym.policies import legal_policy
+
+        legal = legal_policy(env, seed=config.seed)
+        random_policy = lambda: legal(rollout.observation)  # noqa: E731
     random_runs = [
-        rollout.run(seed=config.seed + i, cap=cap) for i in range(config.episodes)
+        rollout.run(random_policy, seed=config.seed + i, cap=cap) for i in range(config.episodes)
     ]
     rate = sum(len(r.rewards) for r in random_runs) / max(
         time.monotonic() - began, 1e-6

@@ -9,7 +9,7 @@ requires: []
 game_dir: []
 # Builds the bridge, run in this directory, e.g. ["./gradlew", "build"].
 # build: []
-# Copies the built artifact into game_dir, e.g. {from: bridge/build/libs/*.jar, to: mods/}.
+# Copies built files into game_dir: one {from: bridge/build/libs/*.jar, to: mods/}, or a list.
 # install: {}
 # Starts game + bridge, run in this directory. Expands {port}, {game_dir}, {python}, {steam},
 # and {width} {height} from window. `vidyagym new --game` fills in the game's executable.
@@ -41,6 +41,11 @@ step_timeout_s: 30
 timing:
   step_hz: 10
   until: period
+# Continuous (Box) actions become Discrete choices of values; make(..., actions=...) overrides.
+# actions:
+#   bins: 11            # values per axis
+#   spacing: mu_law     # or uniform
+#   axes: {yaw: {bins: 15}, pitch: {bins: 7, low: -5, high: 5}}
 tasks:
   template-task: TODO one-line description of the task.
 # Known limitations, shown in README.md and INSTALLATION.md.

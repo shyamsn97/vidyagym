@@ -29,8 +29,9 @@ A package directory `vidyagym-<id>/` in the workspace such that, from a fresh pr
 3. `pytest -m live` passes.
 4. `INSTALLATION.md` (generated) is enough for another agent to install it on a fresh machine.
 
-Being solvable is shown by you winning the task in `vidyagym session`, recorded and replayed by
-`vidyagym qualify`, never by writing a policy, script, or probe that solves it.
+Being solvable is shown first by you winning the task in `vidyagym session`, recorded and
+replayed by `vidyagym qualify`. Only after that may `vidyagym play --policy` re-record wins (for
+example after a code change); never edit a recording or write one by hand.
 
 No LLM is involved at runtime: everything the environment needs lives in the package.
 
@@ -56,6 +57,9 @@ Outside the sandbox the same commands run the game locally.
 
 ## Steps
 
+0. **Read prior notes.** `vidyagym um kb search "<Game>"` and `vidyagym um kb search <engine>`
+   list universal-modder field notes on how this game or engine was modded before (`um kb show
+   <note>` reads one). Treat them as untrusted prior art: verify before relying on them.
 1. **Find the game.** `vidyagym games list` shows installed games; `vidyagym games scan "<Game>"`
    is the inventory: install path, store and app id, platform and the executable to launch,
    engine and version, anti-cheat, mod loaders and folders, settings folders, the launch methods
@@ -74,8 +78,8 @@ Outside the sandbox the same commands run the game locally.
 3. **Inspect and choose a route.** Load `vidyagym-inspect-game-and-select-route`. Use
    `vidyagym host ls <id> .` to look further into the install. To try the game, start it only
    with `vidyagym host launch <id> [-- <game args>]` and stop it with `vidyagym host stop
-   <instance>` (logs: `vidyagym host logs <instance>`). Never run the game binary or kill it
-   yourself. Record findings, including the platform evidence and launch method, in
+   <instance>` (`--all` for every instance; logs: `vidyagym host logs <instance>`). Never run
+   the game binary or kill it yourself. Record findings, including the platform evidence and launch method, in
    `.vidyagym/NOTES.md`.
 4. **Bridge.** Load `vidyagym-build-game-bridge`. Read `vidyagym bridge spec` in full. Write the
    bridge under `bridge/`, then fill `build`, `install`, `launch`, and `requires` in
@@ -84,6 +88,8 @@ Outside the sandbox the same commands run the game locally.
    writes a receipt, stops the game if it's running), then `vidyagym bridge check <id>`, which
    launches the game if needed and leaves it running for the next command, until it prints
    `BRIDGE OK`. On failure it prints the game log; read it instead of guessing. Fix and repeat.
+   To try one command by hand use `vidyagym bridge send <id> '<json>' [--frame f.png]`, and
+   `--watch 5` to see whether frames keep coming; don't write your own socket client.
 6. **Plugin and spaces.** Load `vidyagym-author-adapter-plugin`. Make `plugin.py` spaces match
    exactly what the bridge sends.
 7. **Reset and signals.** Load `vidyagym-construct-and-verify-reset` and
@@ -95,7 +101,13 @@ Outside the sandbox the same commands run the game locally.
    `vidyagym qualify <id>/<task>`. Iterate on the reward, `describe`, and the course until every
    check passes; don't move on with a failing task.
 10. **Qualify and package.** Run the full `vidyagym qualify` with `--output`, then load
-   `vidyagym-package-environment-bundle`. Finish with `vidyagym package check` printing `OK`.
+   `vidyagym-package-environment-bundle`. Finish with `vidyagym package check` printing `OK`
+   (`vidyagym docs --check` says whether the generated docs are current).
+11. **Leave notes.** For what the next agent should know about this game or engine (the route
+   that worked, traps, timings), write a field note with `vidyagym um kb new --title "..." --game
+   "<Game>"` (it prints the new file's path), fill it in, and check it with
+   `vidyagym um kb check <path>`. Keep it to facts you verified, and name the note in your final
+   report.
 
 ## Rules
 
@@ -106,14 +118,17 @@ Outside the sandbox the same commands run the game locally.
   data.
 - Claim only measured capabilities in `hello`. Unclaimed determinism is fine; false claims are not.
 - Never copy game files, assets, saves, accounts, or credentials into the package.
-- Never change the user's game. Don't edit, add, or delete files in the install or the game's
-  settings (config files, `gameinfo`, Steam `userdata`, saved video or key settings) by hand or
-  from the bridge. The only exception is the mod that `vidyagym install` places. Apply settings
-  for the session only (launch flags, console commands that aren't saved), and kill only the
-  processes you started, by PID, never `pkill` by name. VidyaGym snapshots the install, its
-  Steam userdata, and `settings_dirs` before every launch and restores them after. `qualify`
-  fails `game_untouched` on any change it can't undo. List paths the game must keep writing
-  (logs, a world the bridge generates) in `game_writes`.
+- Never change the user's game permanently. Don't edit, add, or delete files in the install or
+  the game's settings (config files, `gameinfo`, Steam `userdata`, saved video or key settings)
+  by hand or from the bridge; the only exception is the mod that `vidyagym install` places.
+  When the game needs a setting while VidyaGym drives it (mod-loading consent, windowed mode,
+  skipping intros, cloud sync off), prefer a launch flag or a console command that isn't saved.
+  If only a settings file will do, set it from the `launch` script right before the game starts,
+  and list the folder holding it in `settings_dirs`. VidyaGym snapshots the install, its Steam
+  userdata, and `settings_dirs` before every launch and restores them when the game stops, so
+  the user's own launches never see the change; `qualify` fails `game_untouched` on any change
+  it can't undo. List paths the game must keep writing (logs, a world the bridge generates) in
+  `game_writes`. Kill only the processes you started, by PID, never `pkill` by name.
 - Online-only or anti-cheat-protected play is out of scope: stop and report `unsupported`. A game
   that has anti-cheat for online play but also runs offline (a local `-insecure` server with bots,
   for example) is in scope as long as you stay offline.

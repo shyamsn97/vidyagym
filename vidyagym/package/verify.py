@@ -23,14 +23,19 @@ from typing import Any
 import gymnasium as gym
 
 from vidyagym.checks import CheckSuite, Fail, Skip, check, visible_state
-from vidyagym.package.traces import episodes, read_trace, replay
+from vidyagym.package.traces import (
+    ERROR_REASONS,
+    episodes,
+    read_trace,
+    replay,
+    restart_episodes,
+)
 from vidyagym.runtime.meter import FIELDS, Meter
 from vidyagym.runtime.timing import Timing, TimingError
 from vidyagym.schemas import Report
 
 TOLERANCE_S = 0.005
 REWARD_TOLERANCE = 1e-6
-ERRORS = ("adapter_error", "step_timeout")
 FROZEN_STEPS = 5
 """State changes in a row with an unchanged frame that count as a frozen capture."""
 
@@ -87,7 +92,7 @@ class TraceVerify(CheckSuite):
             step
             for _, steps in self.episodes
             for step in steps
-            if not (evaluated and step.get("reason") in ERRORS)
+            if not (evaluated and step.get("reason") in ERROR_REASONS)
         ]
 
     @check("read")
@@ -111,7 +116,11 @@ class TraceVerify(CheckSuite):
             missing = [name for name in (*FIELDS, "ok") if name not in timing]
             if missing:
                 raise Fail(f"step {n} timing is missing {', '.join(missing)}")
-        return f"{len(self.episodes)} episodes, {len(self._steps())} steps"
+        detail = f"{len(self.episodes)} episodes, {len(self._steps())} steps"
+        restarts = restart_episodes(self.lines)
+        if restarts:
+            detail += f"; the bridge reconnected before episode {', '.join(map(str, restarts))}"
+        return detail
 
     @check("checks")
     def clock(self) -> dict[str, float]:
@@ -120,7 +129,7 @@ class TraceVerify(CheckSuite):
         for episode, (reset, steps) in enumerate(self.episodes):
             previous = reset.get("t") or 0.0
             for n, step in enumerate(steps):
-                if step.get("reason") in ERRORS:
+                if step.get("reason") in ERROR_REASONS:
                     continue
                 if step["t"] <= previous:
                     raise Fail(
@@ -165,7 +174,7 @@ class TraceVerify(CheckSuite):
         for episode, (_, steps) in enumerate(self.episodes):
             meter = Meter(t)
             for n, step in enumerate(steps):
-                if step.get("reason") in ERRORS:
+                if step.get("reason") in ERROR_REASONS:
                     continue
                 timing = step["timing"]
                 meter.latency = timing.get("latency")
@@ -187,7 +196,7 @@ class TraceVerify(CheckSuite):
             epoch, seq, event_seq = reset.get("epoch"), None, -1
             previous_t = reset.get("t") or 0.0
             for n, step in enumerate(steps):
-                if step.get("reason") in ERRORS:
+                if step.get("reason") in ERROR_REASONS:
                     continue
                 where = f"episode {episode} step {n}"
                 if epoch is not None and step.get("epoch") not in (None, epoch):

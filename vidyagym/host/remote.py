@@ -104,6 +104,36 @@ class RemoteHost:
         }
         return self.call("POST", "/launch", body)
 
+    def capture(
+        self,
+        package: PackageRef,
+        *,
+        port: int | None = None,
+        shape: tuple[int, int] | None = None,
+        window: str | None = None,
+    ):
+        import base64
+        import time
+
+        import numpy as np
+
+        from vidyagym.capture import Frame
+
+        body = {
+            "package": _id(package),
+            "port": port,
+            "shape": list(shape) if shape else None,
+            "window": window,
+        }
+        reply = self.call("POST", "/capture", body, timeout=30)
+        received = time.perf_counter()
+        pixels = np.frombuffer(base64.b64decode(reply["data"]), np.uint8)
+        return Frame(
+            pixels.reshape(reply["shape"]),
+            received - reply["age_ms"] / 1000,
+            reply["window"],
+        )
+
     def methods(self, package: PackageRef) -> dict[str, Any]:
         return self.call("GET", f"/methods/{_id(package)}")
 

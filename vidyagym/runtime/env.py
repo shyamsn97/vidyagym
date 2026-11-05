@@ -21,6 +21,7 @@ from typing import Any, Literal
 import gymnasium as gym
 import numpy as np
 
+from vidyagym.runtime.actions import ActionConfig, ActionMap
 from vidyagym.runtime.clock import ElasticClock, now, sleep_until
 from vidyagym.runtime.contracts import GameAdapter, Task
 from vidyagym.runtime.meter import Meter
@@ -188,6 +189,7 @@ class VidyaEnv(gym.Env):
         capabilities: CapabilitySet | None = None,
         timing: Timing | None = None,
         timing_sources: tuple[str, ...] = (),
+        actions: ActionConfig | None = None,
     ):
         require_observations(adapter.observation_space, task)
         self.adapter = adapter
@@ -199,8 +201,10 @@ class VidyaEnv(gym.Env):
             ("make",) if config.timing else ("defaults",)
         )
         self._declared_capabilities = capabilities or CapabilitySet()
-        self.action_space = adapter.action_space
-        self._noop = getattr(adapter, "noop_action", None)
+        self.action_map = ActionMap(adapter.action_space, actions)
+        """Policy actions (discretized) to the bridge's; see `vidyagym.runtime.actions`."""
+        self.action_space = self.action_map.space
+        self._noop = self.action_map.encode(getattr(adapter, "noop_action", None))
         self._default = self._noop if self._noop is not None else default_action(
             self.action_space
         )
@@ -263,6 +267,12 @@ class VidyaEnv(gym.Env):
 
         return self._noop
 
+    def encode(self, action: Any) -> Any:
+        """The `action_space` action nearest a bridge action (each continuous value becomes
+        its nearest bin), e.g. for a task's `legal_actions`."""
+
+        return self.action_map.encode(action)
+
     # ------------------------------------------------------------------ episodes
 
     def reset(self, *, seed: int | None = None, options: dict | None = None):
@@ -317,7 +327,7 @@ class VidyaEnv(gym.Env):
         self._clock.wait()
         if self._noop is not None and not self._closed:
             try:
-                self.adapter.act(self._noop)
+                self.adapter.act(self.action_map.decode(self._noop))
             except Exception:
                 pass
 
@@ -455,7 +465,7 @@ class VidyaEnv(gym.Env):
         try:
             period.t_act = now()
             if period.action is not None:
-                period.seq = self.adapter.act(period.action)
+                period.seq = self.adapter.act(self.action_map.decode(period.action))
             period.send_control = now() - period.t_act
             period.late = self._clock.begin()
             sleep_until(self._capture_time())
@@ -482,7 +492,7 @@ class VidyaEnv(gym.Env):
         period = _Period(action=action)
         try:
             period.t_act = now()
-            period.seq = self.adapter.act(action)
+            period.seq = self.adapter.act(self.action_map.decode(action))
             period.send_control = now() - period.t_act
             sleep_until(period.t_act + self.timing_config.period)
             began = now()

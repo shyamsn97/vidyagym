@@ -97,8 +97,12 @@ class Manifest(BaseModel):
         default=None,
         description="Command that builds the bridge, run in the package root.",
     )
-    install: InstallStep | None = Field(
-        default=None, description="Copy a built artifact into the game directory."
+    install: list[InstallStep] | None = Field(
+        default=None,
+        description=(
+            "Copy built artifacts into the game directory: one {from, to} step, or a list of "
+            "them for mods that need several files."
+        ),
     )
     launch: list[str] | None = Field(
         default=None,
@@ -124,6 +128,15 @@ class Manifest(BaseModel):
             "plugin's pixels shape. Override it per environment with "
             "make(..., frame='640x360'). The bridge receives it as options.frame "
             "[height, width] on every reset and scales its capture to it."
+        ),
+    )
+    pixels: Literal["window", "bridge"] = Field(
+        default="window",
+        description=(
+            "Where the pixels observation comes from. window (default): VidyaGym captures "
+            "the game's window on the host (xcap; Windows, macOS, Linux X11), so the bridge "
+            "sends only state, events, and readiness. bridge: the bridge sends each frame "
+            "with its reply (exactly in sync with state; needs engine code)."
         ),
     )
     launch_via: LaunchVia = Field(
@@ -185,6 +198,15 @@ class Manifest(BaseModel):
             "~/.vidyagym/timing.yaml and make(..., timing=...) override it."
         ),
     )
+    actions: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "How continuous actions are discretized, over VidyaGym's defaults: discretize "
+            "(default true), bins (11), spacing (mu_law or uniform), mu (5.0), and axes: "
+            "per-action-key overrides of bins, spacing, mu, low, high, or explicit values. "
+            "make(..., actions=...) overrides it."
+        ),
+    )
     fps_cap_args: list[str] | None = Field(
         default=None,
         description=(
@@ -193,6 +215,22 @@ class Manifest(BaseModel):
             "VidyaGym uses DXVK's limiter under CrossOver or Proton, or MangoHud on Linux."
         ),
     )
+
+    @field_validator("actions")
+    @classmethod
+    def _actions(cls, value: dict[str, Any]) -> dict[str, Any]:
+        from vidyagym.runtime.actions import ActionConfig, ActionConfigError
+
+        try:
+            ActionConfig.from_dict(value)
+        except (ActionConfigError, TypeError) as exc:
+            raise ValueError(str(exc)) from None
+        return value
+
+    @field_validator("install", mode="before")
+    @classmethod
+    def _install_steps(cls, value: Any) -> Any:
+        return [value] if isinstance(value, dict) else value
 
     @field_validator("timing")
     @classmethod
@@ -242,6 +280,7 @@ class Manifest(BaseModel):
             display_name=self.display_name or self.id,
             tasks=self.tasks,
             timing=self.timing,
+            actions=self.actions,
         )
 
     def game_dir_candidates(self) -> list[Path]:

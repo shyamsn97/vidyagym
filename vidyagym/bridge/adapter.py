@@ -74,15 +74,22 @@ class BridgeAdapter:
             )
         self.capabilities: CapabilitySet | None = None
         self.hello: dict[str, Any] | None = None
+        self.connections = 0
+        """Bridge connections opened so far; a change between episodes means the game restarted."""
         self._connection: BridgeConnection | None = None
         self._seq = -1
         self._epoch: int | None = None
+        self.window_pixels = manifest.pixels == "window" and bool(
+            frame_option(observation_space)
+        )
+        """Pixels come from capturing the game window, not from the bridge."""
 
     def reset(
         self, seed: int | None = None, options: dict | None = None
     ) -> ResetResult:
         self._ensure_connected()
-        options = {**frame_option(self.observation_space), **(options or {})}
+        frame = {} if self.window_pixels else frame_option(self.observation_space)
+        options = {**frame, **(options or {})}
         reply, pixels = self._client().reset(
             seed, options, timeout=self.manifest.reset_timeout_s
         )
@@ -118,7 +125,7 @@ class BridgeAdapter:
     def observe(self, *, ready_after: int | None = None, pixels: bool = True) -> Observed:
         polled = self._wait_ready(ready_after) if ready_after is not None else []
         reply, frame, t = self._client().observe(
-            pixels=pixels, timeout=self.manifest.step_timeout_s
+            pixels=pixels and not self.window_pixels, timeout=self.manifest.step_timeout_s
         )
         observation = self._observation(reply, frame) if pixels else None
         observed = observed_from_reply(reply, t, observation, self._epoch)
@@ -180,6 +187,7 @@ class BridgeAdapter:
             window=self.config.options.get("window"),
             fps_cap=self.fps_cap,
         )
+        self.connections += 1
         if game is not None:
             if self._connection.game is None:
                 self._connection.game = game
@@ -196,6 +204,20 @@ class BridgeAdapter:
     def _request(self, message: dict[str, Any], timeout: float | None = None):
         return self._client().request(message, timeout)
 
+    def _capture(self, shape: tuple[int, int]) -> Any:
+        from vidyagym.host import HostError, host
+
+        try:
+            frame = host().capture(
+                self.manifest,
+                port=self.port,
+                shape=shape,
+                window=self.config.options.get("window"),
+            )
+        except HostError as exc:
+            raise BridgeError(f"capturing the game window: {exc}") from exc
+        return frame.pixels
+
     def _observation(self, reply: dict[str, Any], pixels: Any) -> Any:
         space = self.observation_space
         if not isinstance(space, gym.spaces.Dict) or not (
@@ -205,6 +227,8 @@ class BridgeAdapter:
         observation: dict[str, Any] = {}
         for key, sub in space.spaces.items():
             if key == "pixels":
+                if self.window_pixels:
+                    pixels = self._capture(sub.shape[:2])
                 if pixels is None:
                     raise BridgeProtocolError(
                         "observation_space has pixels but none were sent"

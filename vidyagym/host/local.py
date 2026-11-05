@@ -94,6 +94,34 @@ class LocalHost:
             **_state(manifest.id, port),
         }
 
+    def capture(
+        self,
+        package: PackageRef,
+        *,
+        port: int | None = None,
+        shape: tuple[int, int] | None = None,
+        window: str | None = None,
+    ):
+        """The game's window now (`vidyagym.capture.Frame`), scaled to `shape` =
+        `(height, width)`. `window` (WIDTHxHEIGHT, default the manifest's) is the client
+        area's aspect, used to drop the title bar."""
+
+        from vidyagym.capture import CaptureError, WindowCapture
+
+        manifest = self.package(package)
+        port = port or manifest.port
+        key = (manifest.id, port)
+        capture = _CAPTURES.get(key)
+        if capture is None:
+            width, height = (int(n) for n in (window or manifest.window).split("x"))
+            capture = _CAPTURES[key] = WindowCapture(
+                lambda: _game_pids(manifest, port), aspect=width / height
+            )
+        try:
+            return capture.grab(shape)
+        except CaptureError as exc:
+            raise HostError(503, str(exc)) from None
+
     def methods(self, package: PackageRef) -> dict[str, Any]:
         from vidyagym.launch.methods import methods_json
 
@@ -208,6 +236,25 @@ class LocalHost:
                 for child in sorted(target.iterdir())[:500]
             ],
         }
+
+
+_CAPTURES: dict[tuple[str, int], Any] = {}
+"""One `WindowCapture` per instance, so the window is looked up once, not every frame."""
+
+
+def _game_pids(manifest: Manifest, port: int) -> list[int]:
+    """The launched game (from its pidfile) plus anything running from the game directory."""
+
+    from vidyagym.launch.methods import game_processes
+
+    pids = []
+    found = _read_pidfile(state_file(manifest.id, port, "pid"))
+    if found is not None and _running(found[0]):
+        pids.append(found[0])
+    game_dir = Game(manifest).game_dir
+    if game_dir is not None and game_dir.is_dir():
+        pids.extend(game_processes(game_dir))
+    return pids
 
 
 def _split(instance: str) -> tuple[str, int]:

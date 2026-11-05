@@ -4,6 +4,7 @@ package."""
 from __future__ import annotations
 
 import json
+import string
 from pathlib import Path
 from typing import Any
 
@@ -62,9 +63,30 @@ def describe_space(space: gym.Space, indent: int = 0) -> list[str]:
                 lines.append(f"{pad}- `{key}`:")
                 lines += describe_space(sub, indent + 1)
             else:
-                lines.append(f"{pad}- `{key}`: `{sub}`")
+                lines.append(f"{pad}- `{key}`: `{space_text(sub)}`")
         return lines
-    return [f"{pad}- `{space}`"]
+    return [f"{pad}- `{space_text(space)}`"]
+
+
+def space_text(space: gym.Space) -> str:
+    """`str(space)` on one line: a `Text` space's charset is summarized, not listed."""
+
+    if isinstance(space, gym.spaces.Text):
+        chars = set(space.character_set)
+        named = [
+            ("letters", set(string.ascii_letters)),
+            ("digits", set(string.digits)),
+            ("punctuation", set(string.punctuation)),
+            ("space", {" "}),
+            ("newline", {"\n"}),
+        ]
+        parts = [name for name, group in named if group <= chars]
+        rest = chars - set().union(*(group for name, group in named if name in parts))
+        if rest:
+            label = "more" if parts else "characters"
+            parts.append(f"{len(rest)} {label}: {''.join(sorted(rest))!r}")
+        return f"Text({space.min_length}, {space.max_length}, charset: {', '.join(parts)})"
+    return " ".join(str(space).split())
 
 
 def _spaces(
@@ -261,10 +283,8 @@ def render_installation(manifest: Manifest) -> str:
     actions = ["installs this Python package in editable mode"]
     if manifest.build:
         actions.append(f"builds the bridge with `{' '.join(manifest.build)}`")
-    if manifest.install:
-        actions.append(
-            f"copies `{manifest.install.from_}` into `<game_dir>/{manifest.install.to}`"
-        )
+    for copy in manifest.install or []:
+        actions.append(f"copies `{copy.from_}` into `<game_dir>/{copy.to}`")
     actions.append("records a receipt so uninstall removes exactly what was added")
     lines += [
         "This " + ", ".join(actions[:-1]) + ", and " + actions[-1] + ".",
@@ -544,3 +564,14 @@ def write_docs(root: str | Path) -> list[Path]:
         path.write_text(text, encoding="utf-8")
         written.append(path)
     return written
+
+
+def stale_docs(root: str | Path) -> list[Path]:
+    """The generated docs that differ from what `write_docs` would write now."""
+
+    root = Path(root).expanduser().resolve()
+    return [
+        root / name
+        for name, text in render_docs(root).items()
+        if not (root / name).is_file() or (root / name).read_text(encoding="utf-8") != text
+    ]

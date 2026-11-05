@@ -58,6 +58,7 @@ platform: any
 launch: ["{{python}}", "-m", "vidyagym.bridge.fake", "--port", "{{port}}"{flag}]
 port: {port or free_port()}
 ready_timeout_s: 20
+pixels: bridge
 timing: {timing}
 {extra}tasks:
   cross: reach the end of the course

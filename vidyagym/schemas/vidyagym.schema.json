@@ -93,14 +93,18 @@
     "install": {
       "anyOf": [
         {
-          "$ref": "#/$defs/InstallStep"
+          "items": {
+            "$ref": "#/$defs/InstallStep"
+          },
+          "type": "array"
         },
         {
           "type": "null"
         }
       ],
       "default": null,
-      "description": "Copy a built artifact into the game directory."
+      "description": "Copy built artifacts into the game directory: one {from, to} step, or a list of them for mods that need several files.",
+      "title": "Install"
     },
     "launch": {
       "anyOf": [
@@ -138,6 +142,16 @@
       "default": null,
       "description": "Size of the pixels observation as WIDTHxHEIGHT, e.g. '320x180'; replaces the plugin's pixels shape. Override it per environment with make(..., frame='640x360'). The bridge receives it as options.frame [height, width] on every reset and scales its capture to it.",
       "title": "Frame"
+    },
+    "pixels": {
+      "default": "window",
+      "description": "Where the pixels observation comes from. window (default): VidyaGym captures the game's window on the host (xcap; Windows, macOS, Linux X11), so the bridge sends only state, events, and readiness. bridge: the bridge sends each frame with its reply (exactly in sync with state; needs engine code).",
+      "enum": [
+        "window",
+        "bridge"
+      ],
+      "title": "Pixels",
+      "type": "string"
     },
     "launch_via": {
       "default": "auto",
@@ -216,6 +230,12 @@
       "additionalProperties": true,
       "description": "Decision-clock settings the game needs, over VidyaGym's defaults (see docs/REAL_TIME_STEPPING.md): step_hz, capture_at, max_overrun, until ('period' for real time, 'ready' for turn-based or animated games: a step returns once the game accepts input again), action_buffer, frame_stack, wait_on_done, fps_cap, latency_ms, benchmark, smoothing, limits, on_violation. The host file ~/.vidyagym/timing.yaml and make(..., timing=...) override it.",
       "title": "Timing",
+      "type": "object"
+    },
+    "actions": {
+      "additionalProperties": true,
+      "description": "How continuous actions are discretized, over VidyaGym's defaults: discretize (default true), bins (11), spacing (mu_law or uniform), mu (5.0), and axes: per-action-key overrides of bins, spacing, mu, low, high, or explicit values. make(..., actions=...) overrides it.",
+      "title": "Actions",
       "type": "object"
     },
     "fps_cap_args": {

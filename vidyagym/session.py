@@ -103,7 +103,7 @@ class Session:
             self.environment,
             task_kwargs=self.options.get("task_kwargs"),
             code=self.code,
-            frames=True,
+            pixels=True,
         )
         self.rollout.recorders = [self.trace]
         self.rollout.reset(seed, policy="agent")
@@ -152,6 +152,33 @@ class Session:
             if reply["done"]:
                 break
         return Path(self.handle({"cmd": "end"})["record"])
+
+    def run_policy(
+        self,
+        policy: Callable[[Any], Any],
+        *,
+        episodes: int = 1,
+        max_steps: int | None = None,
+        echo: Callable[[str], None] = print,
+    ) -> list[Path]:
+        """Play `episodes` attempts (seeds `seed`, `seed + 1`, ...), each action chosen by
+        `policy(observation)`, until each ends or reaches `max_steps`; returns the recordings."""
+
+        saved: list[Path] = []
+        for n in range(episodes):
+            if n:
+                reply = self.handle({"cmd": "reset", "seed": self.seed + 1})
+                if reply.get("saved"):
+                    saved.append(Path(reply["saved"]))
+            while not self.episode.done and (max_steps is None or self.episode.steps < max_steps):
+                self.rollout.step(policy(self.rollout.observation))
+            episode = self.episode
+            echo(
+                f"seed={self.seed} steps={episode.steps} return={episode.ret:.4g} "
+                f"success={episode.success} reason={episode.reason}"
+            )
+        saved.append(Path(self.handle({"cmd": "end"})["record"]))
+        return saved
 
     def _step(self, action: Any, repeat: int) -> dict[str, Any]:
         from vidyagym.bridge.codec import from_wire, to_wire
@@ -218,6 +245,7 @@ class Session:
             + "\n",
             encoding="utf-8",
         )
+        self.trace.write_pixels(self.record)
         entry = {
             "file": self.record.name,
             "environment": self.environment,
@@ -233,8 +261,29 @@ class Session:
 def _task_module(environment: str) -> str:
     from vidyagym.registry import get_plugin
 
-    adapter_id, task_id = environment.split("/", 1)
-    return type(get_plugin(adapter_id).create_task(task_id)).__module__
+    adapter_id, _, task_id = environment.partition("/")
+    plugin = get_plugin(adapter_id)
+    task_id = task_id or next(iter(plugin.descriptor.tasks))
+    return type(plugin.create_task(task_id)).__module__
+
+
+def package_root(environment: str) -> Path:
+    """The directory holding the `vidyagym.yaml` of the package that defines the environment's
+    task; the current directory for environments outside a package (the built-in dummy)."""
+
+    from vidyagym.package.manifest import MANIFEST_NAME
+
+    path = Path(sys.modules[_task_module(environment)].__file__ or "").resolve()
+    for parent in path.parents:
+        if (parent / MANIFEST_NAME).is_file():
+            return parent
+    return Path.cwd()
+
+
+def runs_dir(environment: str) -> Path:
+    """Where agent runs of `environment` are recorded and where `qualify` reads them."""
+
+    return package_root(environment) / "evidence" / "runs"
 
 
 def code_version(environment: str) -> str:
