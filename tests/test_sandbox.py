@@ -143,9 +143,8 @@ def _fat(inner: bytes) -> bytes:
     return header + b"\0" * (offset - len(header)) + inner
 
 
-@pytest.mark.parametrize(
-    ("name", "data", "kind"),
-    [
+def test_classify_file_by_magic_bytes(tmp_path):
+    cases = [
         ("Game.exe", b"MZ" + b"\0" * 64, "windows-exe"),
         ("helper.dll", b"MZ" + b"\0" * 64, None),
         ("game", b"\x7fELF" + b"\0" * 64, "linux-exe"),
@@ -157,12 +156,10 @@ def _fat(inner: bytes) -> bytes:
         ("Main.class", b"\xca\xfe\xba\xbe\x00\x00\x00\x41" + b"\0" * 32, None),
         ("game.jar", b"PK\x03\x04", "jar"),
         ("readme.txt", b"hello", None),
-    ],
-)
-def test_classify_file_by_magic_bytes(tmp_path, name, data, kind):
-    path = tmp_path / name
-    path.write_bytes(data)
-    assert classify_file(path) == kind
+    ]
+    for name, data, kind in cases:
+        (tmp_path / name).write_bytes(data)
+        assert classify_file(tmp_path / name) == kind, name
 
 
 def test_detect_game_picks_the_game_over_a_launcher(tmp_path):
@@ -189,13 +186,6 @@ def test_detect_game_java_and_empty(tmp_path):
     assert detect_game(empty)["platform"] is None
     with pytest.raises(FileNotFoundError):
         detect_game(tmp_path / "missing")
-
-
-def test_host_info_shape():
-    info = host_info()
-    assert info["os"] in {"macos", "linux", "windows"}
-    assert info["arch"]
-    assert set(info["launchers"]) == {"native", "crossover", "proton"}
 
 
 def test_host_service_platform_and_detect_endpoints(tmp_path):

@@ -7,13 +7,14 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+
+from vidyagym.wrappers import Record
 from typer.testing import CliRunner
 
 from tests.test_bridge import jump_course, write_package
 from vidyagym.adapters.dummy.plugin import TIMING, CAPABILITIES, CounterTask, DummyAdapter
 from vidyagym.bridge.fake import ACTION_SPACE, OBSERVATION_SPACE, FakeBridgeServer
 from vidyagym.cli import app
-from vidyagym.package.traces import TraceRecorder
 from vidyagym.qualification import qualify, validity_checks
 from vidyagym.rollout import Rollout
 from vidyagym.runtime import SimplePlugin, VidyaEnv
@@ -30,8 +31,8 @@ def win(task, seed: int = 0, waits: int = 0) -> dict:
     doing nothing `waits` times before each press: the actions, rewards, and the timed trace."""
 
     env = counter_env(task)
-    trace = TraceRecorder(env, "dummy/counter", frames=True)
-    rollout = Rollout(env, [trace])
+    env = trace = Record(env, environment="dummy/counter", frames=True)
+    rollout = Rollout(env)
     episode = rollout.reset(seed, policy="agent")
     while not episode.done:
         for action in [0] * waits + [1]:
@@ -184,41 +185,22 @@ def test_runs_with_other_code_or_options_are_ignored(tmp_path, monkeypatch):
     assert runs == [] and outdated == 2
 
 
-def test_agent_runs_are_required():
-    assert "agent_runs" in failed(CounterTask(), runs=[])
+def test_agent_runs_reject_missing_lost_forged_and_tampered_runs():
+    def detail(runs):
+        checks = validity_checks(lambda: counter_env(CounterTask()), runs=runs)
+        return next(c for c in checks if c.name == "agent_runs")
 
-
-def test_failed_agent_runs_do_not_count():
-    lost = {
-        **win(CounterTask()),
-        "actions": [2, 2],
-        "rewards": [-0.1, -0.1],
-        "success": False,
-    }
-    assert "agent_runs" in failed(CounterTask(), runs=[lost])
-
-
-def test_tampered_recording_fails_replay():
-    tampered = {**win(CounterTask()), "rewards": [5.0, 5.0, 5.0]}
-    checks = validity_checks(lambda: counter_env(CounterTask()), runs=[tampered])
-    detail = next(c.detail for c in checks if c.name == "agent_runs")
-    assert "replaying" in detail
-
-
-def test_recordings_must_come_from_vidyagym():
+    lost = {**win(CounterTask()), "actions": [2, 2], "rewards": [-0.1, -0.1], "success": False}
     forged = {**win(CounterTask()), "recorded_by": "me"}
-    assert "agent_runs" in failed(CounterTask(), runs=[forged])
-
-
-def test_recorded_trace_must_verify():
-    run = win(CounterTask())
-    step = next(line for line in run["trace"] if line["type"] == "step")
-    step["action_seq"] = 7
-    checks = validity_checks(lambda: counter_env(CounterTask()), runs=[run])
-    detail = next(c.detail for c in checks if c.name == "agent_runs")
-    assert "trace verify failed sequence" in detail
     untimed = {k: v for k, v in win(CounterTask()).items() if k != "trace"}
-    assert "agent_runs" in failed(CounterTask(), runs=[untimed])
+    for runs in ([], [lost], [forged], [untimed]):
+        assert detail(runs).status.value == "failed", runs
+    tampered = {**win(CounterTask()), "rewards": [5.0, 5.0, 5.0]}
+    assert "replaying" in detail([tampered]).detail
+    unordered = win(CounterTask())
+    step = next(line for line in unordered["trace"] if line["type"] == "step")
+    step["action_seq"] = 7
+    assert "trace verify failed sequence" in detail([unordered]).detail
 
 
 class Cross:

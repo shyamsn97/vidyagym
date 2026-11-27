@@ -37,16 +37,13 @@ class Backend:
         return image.shape[1], image.shape[0], image.tobytes()
 
 
-def test_resize_averages_down_and_repeats_up():
+def test_resize_and_crop_the_title_bar_to_the_client_aspect():
     image = np.zeros((4, 4, 3), np.uint8)
     image[:2, :2] = 200
     down = resize(image, 2, 2)
     assert down.shape == (2, 2, 3) and down[0, 0, 0] == 200 and down[1, 1, 0] == 0
     assert resize(image, 8, 8).shape == (8, 8, 3)
     assert resize(np.zeros((1080, 1920, 3), np.uint8), 180, 320).shape == (180, 320, 3)
-
-
-def test_crop_drops_the_title_bar_to_the_client_aspect():
     image = np.zeros((750, 1280, 3), np.uint8)
     image[:30] = 255
     cropped = crop_to_aspect(image, 1280 / 720)
@@ -84,7 +81,7 @@ def test_capture_refinds_a_recreated_window_and_scales(monkeypatch):
         grabber.grab()
 
 
-def test_window_pixels_replace_bridge_pixels(tmp_path, monkeypatch):
+def test_bridge_adapter_pixels_come_from_the_window(tmp_path, monkeypatch):
     marker = np.full((16, 16, 3), 42, np.uint8)
     calls = []
 
@@ -95,7 +92,6 @@ def test_window_pixels_replace_bridge_pixels(tmp_path, monkeypatch):
     monkeypatch.setattr(LocalHost, "capture", fake_capture)
     with FakeBridgeServer() as server:
         manifest = load_manifest(write_package(tmp_path, port=server.port))
-        manifest = manifest.model_copy(update={"pixels": "window"})
         config = AdapterConfig(game=manifest.id, task="cross", options={"attach": True})
         adapter = BridgeAdapter(
             manifest,
@@ -104,7 +100,7 @@ def test_window_pixels_replace_bridge_pixels(tmp_path, monkeypatch):
             config=config,
         )
         try:
-            started = adapter.reset(seed=0, options={**COURSE, "frame": [16, 16]})
+            started = adapter.reset(seed=0, options=COURSE)
             observed = adapter.observe()
         finally:
             adapter.close()

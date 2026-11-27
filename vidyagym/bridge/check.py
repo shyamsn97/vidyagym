@@ -9,7 +9,7 @@ from typing import Any
 
 import gymnasium as gym
 
-from vidyagym.bridge.client import BridgeClient, BridgeError, frame_option
+from vidyagym.bridge.client import BridgeClient, BridgeError
 from vidyagym.bridge.codec import from_wire, to_wire
 from vidyagym.checks import Checklist, CheckSuite, Fail, check
 from vidyagym.runtime.env import ContractViolation
@@ -25,7 +25,9 @@ class BridgeChecks(CheckSuite):
     anything.
 
     `wait` seconds are spent retrying the connection, for a game that is still starting.
-    `until="ready"` also waits for `ready: true` after each action.
+    `until="ready"` also waits for `ready: true` after each action. `capture` (`(height, width)`
+    -> `vidyagym.capture.Frame`) reads the game window for the `pixels` observation; without it
+    only the bridge's replies are checked.
     """
 
     report_kind = QualificationReport
@@ -44,12 +46,13 @@ class BridgeChecks(CheckSuite):
         name: str | None = None,
         wait: float = 0.0,
         until: str = "period",
+        capture: Callable[[tuple[int, int]], Any] | None = None,
     ):
         self.host, self.port = host, port
         self.action_space, self.observation_space = action_space, observation_space
         self.action, self.steps, self.seed = action, steps, seed
-        self.reset_options = {**frame_option(observation_space), **(reset_options or {})}
-        self.name, self.wait, self.until = name, wait, until
+        self.reset_options = reset_options or {}
+        self.name, self.wait, self.until, self.capture = name, wait, until, capture
         self.client = BridgeClient(host, port, timeout=30)
         self.capabilities: CapabilitySet | None = None
         self.fingerprint: Any = None
@@ -115,7 +118,7 @@ class BridgeChecks(CheckSuite):
             sent = time.perf_counter()
             while True:
                 time.sleep(POLL_S)
-                reply, pixels, t = self.client.observe()
+                reply, t = self.client.observe()
                 for key in ("epoch", "state"):
                     if reply.get(key) is None:
                         raise Fail(f"observe reply after act {seq} is missing {key!r}")
@@ -139,7 +142,7 @@ class BridgeChecks(CheckSuite):
                         f"{applied!r}; observe must report the newest action the game applied"
                     )
             applied_in.append(t - sent)
-            self._check_observation(reply, pixels)
+            self._check_observation(reply)
         slowest = max(applied_in) * 1000
         return f"{self.steps} actions applied, slowest seen after {slowest:.0f} ms"
 
@@ -161,7 +164,7 @@ class BridgeChecks(CheckSuite):
         if self.capabilities.ready or self.until == "ready":
             needed.append("ready")
         if self.capabilities.frame_times:
-            needed += ["frame_age_ms", "frame_interval_ms"]
+            needed.append("frame_interval_ms")
         for key in needed:
             if reply.get(key) is None:
                 raise Fail(f"observe reply is missing {key!r} (see the capabilities claimed)")
@@ -182,21 +185,23 @@ class BridgeChecks(CheckSuite):
         return f"fingerprint {str(reply['fingerprint'])[:12]}"
 
     def _reset(self) -> dict[str, Any]:
-        reply, pixels = self.client.reset(self.seed, self.reset_options)
+        reply = self.client.reset(self.seed, self.reset_options)
         for key in ("epoch", "tick", "fingerprint", "state"):
             if key not in reply:
                 raise Fail(f"reset reply is missing {key!r}")
         self.epoch, self.tick = reply["epoch"], reply["tick"]
-        self._check_observation(reply, pixels)
+        self._check_observation(reply)
         return reply
 
-    def _check_observation(self, reply: dict[str, Any], pixels: Any) -> None:
+    def _check_observation(self, reply: dict[str, Any]) -> None:
         space = self.observation_space
         if not isinstance(space, gym.spaces.Dict):
             return
-        if "pixels" in space.spaces:
-            if pixels is None:
-                raise Fail("observation_space has pixels but none were sent")
+        if "pixels" in space.spaces and self.capture is not None:
+            try:
+                pixels = self.capture(space["pixels"].shape[:2]).pixels
+            except BridgeError as exc:
+                raise Fail(str(exc)) from None
             if pixels not in space["pixels"]:
                 raise Fail(
                     f"pixels shape {pixels.shape}/{pixels.dtype} do not match "
@@ -234,7 +239,7 @@ def check_installed_bridge(
     from vidyagym.registry import get_plugin
     from vidyagym.schemas import AdapterConfig
 
-    observation_space = action_space = manifest = None
+    observation_space = action_space = manifest = capture = None
     if adapter:
         plugin = get_plugin(adapter)
         task_id = next(iter(plugin.descriptor.tasks))
@@ -242,6 +247,7 @@ def check_installed_bridge(
         observation_space, action_space = built.observation_space, built.action_space
         manifest = getattr(built, "manifest", None)
         port = port or getattr(manifest, "port", None)
+        capture = getattr(built, "capture_window", None)
         if reset_options is None:
             reset_options = plugin.create_task(task_id).reset_options(0)
     if port is None:
@@ -268,4 +274,5 @@ def check_installed_bridge(
         reset_options=reset_options or {},
         name=adapter,
         until=(manifest.timing.get("until", "period") if manifest else "period"),
+        capture=capture,
     )

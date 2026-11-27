@@ -89,13 +89,11 @@ def missing(report) -> list[str]:
     return [check.name for check in report.failed()]
 
 
-def test_check_lists_each_missing_step_with_its_fix(fake_cx):
+def test_check_lists_missing_steps_and_setup_does_each_once(fake_cx):
     steps = runtime.check(load_manifest(fake_cx["package"]))
     assert missing(steps) == ["bottle", "steam", "login", "library"]
     assert all("vidyagym runtime setup" in check.fix for check in steps.failed())
 
-
-def test_setup_does_what_is_missing_once(fake_cx):
     manifest = load_manifest(fake_cx["package"])
     lines: list[str] = []
     steps = runtime.setup(manifest, log=lines.append, login_timeout=10)

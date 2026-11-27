@@ -12,7 +12,6 @@ from vidyagym.bridge.client import (
     BridgeClient,
     BridgeError,
     BridgeTimeout,
-    frame_option,
     observed_from_reply,
 )
 from vidyagym.bridge.codec import BridgeProtocolError, from_wire, to_wire
@@ -79,37 +78,29 @@ class BridgeAdapter:
         self._connection: BridgeConnection | None = None
         self._seq = -1
         self._epoch: int | None = None
-        self.window_pixels = manifest.pixels == "window" and bool(
-            frame_option(observation_space)
-        )
-        """Pixels come from capturing the game window, not from the bridge."""
 
     def reset(
         self, seed: int | None = None, options: dict | None = None
     ) -> ResetResult:
         self._ensure_connected()
-        frame = {} if self.window_pixels else frame_option(self.observation_space)
-        options = {**frame, **(options or {})}
-        reply, pixels = self._client().reset(
-            seed, options, timeout=self.manifest.reset_timeout_s
-        )
-        return self._started(reply, pixels)
+        reply = self._client().reset(seed, options or {}, timeout=self.manifest.reset_timeout_s)
+        return self._started(reply)
 
     def snapshot(self) -> str:
-        reply, _ = self._request({"cmd": "snapshot"})
+        reply = self._request({"cmd": "snapshot"})
         if not isinstance(reply.get("id"), str):
             raise BridgeProtocolError("snapshot reply needs a string id")
         return reply["id"]
 
     def restore(self, snapshot_id: str) -> ResetResult:
-        reply, pixels = self._request({"cmd": "restore", "id": snapshot_id})
-        return self._started(reply, pixels)
+        return self._started(self._request({"cmd": "restore", "id": snapshot_id}))
 
-    def _started(self, reply: dict[str, Any], pixels: Any) -> ResetResult:
+    def _started(self, reply: dict[str, Any]) -> ResetResult:
         self._seq = -1
         self._epoch = reply.get("epoch")
+        observation, _ = self._observation(reply)
         return ResetResult(
-            observation=self._observation(reply, pixels),
+            observation=observation,
             info=dict(reply.get("info", {})),
             epoch=self._epoch,
             tick=reply.get("tick"),
@@ -124,25 +115,22 @@ class BridgeAdapter:
 
     def observe(self, *, ready_after: int | None = None, pixels: bool = True) -> Observed:
         polled = self._wait_ready(ready_after) if ready_after is not None else []
-        reply, frame, t = self._client().observe(
-            pixels=pixels and not self.window_pixels, timeout=self.manifest.step_timeout_s
-        )
-        observation = self._observation(reply, frame) if pixels else None
-        observed = observed_from_reply(reply, t, observation, self._epoch)
+        reply, t = self._client().observe(timeout=self.manifest.step_timeout_s)
+        observation, shown = self._observation(reply) if pixels else (None, None)
+        frame_age = t - shown if shown is not None else None
+        observed = observed_from_reply(reply, t, observation, self._epoch, frame_age)
         if polled:
             observed = replace(observed, events=(*polled, *observed.events))
         return observed
 
     def _wait_ready(self, seq: int) -> list[GameEvent]:
-        """Poll (without pixels) until the game applied `seq` and accepts input; returns the
-        events those polls drained."""
+        """Poll until the game applied `seq` and accepts input; returns the events those polls
+        drained."""
 
         deadline = time.monotonic() + self.manifest.step_timeout_s
         events: list[GameEvent] = []
         while True:
-            reply, _, t = self._client().observe(
-                pixels=False, timeout=self.manifest.step_timeout_s
-            )
+            reply, t = self._client().observe(timeout=self.manifest.step_timeout_s)
             if "ready" not in reply:
                 raise ContractViolation(
                     "timing until: ready, but the bridge's observe reply has no `ready`"
@@ -204,7 +192,10 @@ class BridgeAdapter:
     def _request(self, message: dict[str, Any], timeout: float | None = None):
         return self._client().request(message, timeout)
 
-    def _capture(self, shape: tuple[int, int]) -> Any:
+    def capture_window(self, shape: tuple[int, int] | None = None) -> Any:
+        """The game window now (`vidyagym.capture.Frame`), scaled to `shape` =
+        `(height, width)`."""
+
         from vidyagym.host import HostError, host
 
         try:
@@ -216,26 +207,25 @@ class BridgeAdapter:
             )
         except HostError as exc:
             raise BridgeError(f"capturing the game window: {exc}") from exc
-        return frame.pixels
+        return frame
 
-    def _observation(self, reply: dict[str, Any], pixels: Any) -> Any:
+    def _observation(self, reply: dict[str, Any]) -> tuple[Any, float | None]:
+        """The observation for `reply`, with `pixels` captured from the game window, and the
+        host time the window was captured (`None` without pixels)."""
+
         space = self.observation_space
         if not isinstance(space, gym.spaces.Dict) or not (
             {"pixels", "state"} & set(space.spaces)
         ):
-            return from_wire(reply.get("state"), space)
+            return from_wire(reply.get("state"), space), None
         observation: dict[str, Any] = {}
+        shown = None
         for key, sub in space.spaces.items():
             if key == "pixels":
-                if self.window_pixels:
-                    pixels = self._capture(sub.shape[:2])
-                if pixels is None:
-                    raise BridgeProtocolError(
-                        "observation_space has pixels but none were sent"
-                    )
-                observation[key] = pixels
+                frame = self.capture_window(sub.shape[:2])
+                observation[key], shown = frame.pixels, frame.t
             elif key == "state":
                 observation[key] = from_wire(reply.get("state"), sub)
             else:
                 observation[key] = from_wire(reply.get(key), sub, key)
-        return observation
+        return observation, shown

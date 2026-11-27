@@ -126,17 +126,8 @@ class Manifest(BaseModel):
         description=(
             "Size of the pixels observation as WIDTHxHEIGHT, e.g. '320x180'; replaces the "
             "plugin's pixels shape. Override it per environment with "
-            "make(..., frame='640x360'). The bridge receives it as options.frame "
-            "[height, width] on every reset and scales its capture to it."
-        ),
-    )
-    pixels: Literal["window", "bridge"] = Field(
-        default="window",
-        description=(
-            "Where the pixels observation comes from. window (default): VidyaGym captures "
-            "the game's window on the host (xcap; Windows, macOS, Linux X11), so the bridge "
-            "sends only state, events, and readiness. bridge: the bridge sends each frame "
-            "with its reply (exactly in sync with state; needs engine code)."
+            "make(..., frame='640x360'). VidyaGym captures the game window and scales it to "
+            "this size; the bridge never sends frames."
         ),
     )
     launch_via: LaunchVia = Field(

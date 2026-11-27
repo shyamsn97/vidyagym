@@ -17,9 +17,10 @@ description: Write the Python side of a VidyaGym environment package (plugin.py 
 ## Spaces
 
 - Observation is `Dict(pixels=Box(0, 255, (H, W, 3), uint8), state=Dict(...))`. `pixels` is
-  required (`VidyaEnv` and `package check` reject spaces without it) and must match the frame
-  the bridge sends exactly. `state` keys must match the bridge's `state` object
-  exactly; use bounded `Box`es where bounds are known and `Discrete` for flags and enums.
+  required (`VidyaEnv` and `package check` reject spaces without it); VidyaGym captures it from
+  the game window at the manifest's `frame` size. `state` keys must match the bridge's `state`
+  object exactly; use bounded `Box`es where bounds are known and `Discrete` for flags and enums.
+  Other keys (a `Text` log, the cards in hand) are read from the bridge reply key of that name.
 - Every environment also observes `text`, built by the task's `describe(state)` in `tasks.py`
   (`vidyagym-design-task-and-reward`). Do not put `text` in `OBSERVATION_SPACE`; `VidyaEnv`
   adds it.

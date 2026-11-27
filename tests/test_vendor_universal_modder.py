@@ -5,7 +5,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 
 from vidyagym.vendor import universal_modder
 from vidyagym.vendor.universal_modder.um import kb, publish, scan
@@ -26,7 +25,7 @@ def engine_of(tmp_path, files):
     return hits[0][0], hits[0][3]
 
 
-def test_cli_lists_only_vendored_groups():
+def test_only_the_vendored_subset_is_present():
     out = subprocess.run(
         CLI + ["--help"], capture_output=True, text=True, check=True
     ).stdout
@@ -34,9 +33,6 @@ def test_cli_lists_only_vendored_groups():
         assert group in out
     for group in ("fal", "sprite", "render3d", "video"):
         assert f"  {group} " not in out
-
-
-def test_vendored_files_present():
     root = universal_modder.ROOT
     assert (root / "LICENSE").read_text().startswith("MIT License")
     for skill in (
@@ -107,14 +103,11 @@ def test_vendored_knowledge_is_valid_and_local():
     assert kb.search(root, ["terraria"])
 
 
-@pytest.mark.parametrize(
-    "args",
-    [
+def test_kb_writes_are_disabled():
+    for args in (
         ["kb", "new", "--title", "x"],
         ["kb", "index"],
         ["kb", "pr", "knowledge/README.md", "--yes"],
-    ],
-)
-def test_kb_writes_are_disabled(args):
-    r = subprocess.run(CLI + args, capture_output=True, text=True)
-    assert r.returncode == 1 and "read-only vendored copy" in r.stderr
+    ):
+        r = subprocess.run(CLI + args, capture_output=True, text=True)
+        assert r.returncode == 1 and "read-only vendored copy" in r.stderr, args

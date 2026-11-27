@@ -7,12 +7,13 @@ import copy
 import json
 
 import pytest
+
+from vidyagym.wrappers import Record
 from typer.testing import CliRunner
 
 from tests.test_validity import counter_env
 from vidyagym.adapters.dummy.plugin import CounterTask
 from vidyagym.cli import app
-from vidyagym.package.traces import TraceRecorder
 from vidyagym.package.verify import verify_trace
 from vidyagym.rollout import Rollout
 
@@ -22,8 +23,8 @@ def lines() -> list[dict]:
     """Two episodes of the counter task, pressing 1, 0, 1, ... with frame hashes."""
 
     env = counter_env(CounterTask())
-    trace = TraceRecorder(env, "dummy/counter", frames=True)
-    rollout = Rollout(env, [trace])
+    env = trace = Record(env, environment="dummy/counter", frames=True)
+    rollout = Rollout(env)
     for seed in (0, 1):
         episode = rollout.reset(seed, policy="agent")
         n = 0

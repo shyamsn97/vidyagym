@@ -20,7 +20,6 @@ from vidyagym.schemas import (
     CapabilitySet,
     GameEvent,
     Observed,
-    PixelSync,
     ResetResult,
     TaskResult,
     Transition,
@@ -46,7 +45,6 @@ class DummyFault(StrEnum):
 CAPABILITIES = CapabilitySet(
     reset="construct",
     events_lossless=True,
-    pixels=PixelSync.SYNCED,
     deterministic=True,
     headless=True,
     ready=True,

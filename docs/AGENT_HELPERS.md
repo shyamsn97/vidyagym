@@ -395,7 +395,7 @@ finished package and task.
 ```bash
 vidyagym bridge send sts2 '{"cmd": "reset", "options": {"encounter": "BOWLBUGS_WEAK"}, "seed": 3}'
 vidyagym bridge send sts2 '{"cmd": "observe"}' --frame /tmp/frame.png
-vidyagym bridge send sts2 '{"cmd": "observe"}' --watch 5   # tick, frames, frame_age_ms, ready each second; flags a frozen frame
+vidyagym bridge send sts2 '{"cmd": "observe"}' --watch 5   # tick, frames, ready each second; flags a frozen window
 ```
 
 **Read traces and recordings: `vidyagym trace show`.** Seven times the agent wrote Python to read trace
@@ -475,7 +475,7 @@ loads.
 
 ### 14. Todo: background play and shipping window capture
 
-Pixels now come from the game window by default (`pixels: window`; `vidyagym/capture/` on the
+Pixels come from the game window (`vidyagym/capture/` on the
 `vidyagym-capture` PyO3 wrapper around xcap in `capture/`). Two things are left:
 
 - **Background play.** Capture reads a covered window, but some engines stop drawing while
@@ -487,6 +487,63 @@ Pixels now come from the game window by default (`pixels: window`; `vidyagym/cap
 - **Distribution.** Build `vidyagym-capture` abi3 wheels in CI with `maturin-action` (macOS
   arm64/x86_64, Windows x64, manylinux x86_64/aarch64; Linux needs PipeWire and XCB headers,
   bundled by `auditwheel`), publish to PyPI, and add it to VidyaGym's `dependencies`.
+
+### 15. Bridges carry no frames (November 6, implemented)
+
+Protocol 3 removes frames from the bridge. VidyaGym captures the game window after every reset,
+restore and observe reply, scales it to `frame:`, and uses the capture's time as the frame's
+time. The bridge sends state, events, readiness and any extra observation keys the plugin
+declares (a `Text` log, the cards in hand), nothing else. Gone: the `pixels` header and its raw
+bytes, `options.frame`, `"pixels": false`, `frame_age_ms`, the `pixels` capability and the
+manifest's `pixels:` field. A reply with a `pixels` key is rejected. `bridge check` and
+`bridge send --frame/--watch` capture the window too, so they need the adapter id.
+
+`build-game-bridge` now lists the functions a bridge implements (`serve`, `dispatch`,
+`on_game_thread`, `reset`, `started`, `act`, `apply_pending`, `hold`, `observe`,
+`snapshot_state`, `event`, `ready`, `fingerprint`) with where each runs and what it does, in no
+particular language, instead of a Java snippet.
+
+Existing bridges (STS2's `Bridge.cs`) need their frame code removed and `protocol: 3` in hello.
+
+### 16. Proposed next
+
+- **`vidyagym host screenshot <instance>`.** Capture runs on the host, so the agent could see
+  the game from the first launch, before any bridge answers.
+- **`vidyagym next <package>`.** One command that reports the stage the package is at (scanned,
+  scaffolded, bridge answering, installed, recorded runs, qualified) and the exact next command,
+  built from the checks that already exist. The ten skills are 893 lines; the agent rereads them
+  to work out what's next.
+- **A smaller CLI.** 26 top-level commands. `make()` records by default now, so `record` is
+  `play --policy random`, `run` is `play` without saving, and `frames` is `trace render`. Fold
+  them, and fold `platform` and `runtime check` into `doctor`.
+- **Game console tool** (from the CS2 and STS2 runs, which each wrote a console relay script):
+  `vidyagym host console <instance> "<cmd>"` for games that expose one, declared in the manifest.
+
+### 17. Modal GPU host (November 9, spike works)
+
+Modal GPU containers run gVisor: NVIDIA compute, EGL and Vulkan work, but there is no
+`/dev/nvidia-modeset` or `/dev/dri`, so nothing can present to an X server directly, and 32-bit
+Linux binaries don't execute. What works on a T4 (ubuntu:24.04, `NVIDIA_DRIVER_CAPABILITIES=all`):
+
+- `Xvfb :99` + VirtualGL (64-bit `virtualgl_*_amd64.deb`) with `vglrun -d egl`: OpenGL renders
+  on the T4 (`Tesla T4/PCIe/SSE2`, GL 4.6) and VirtualGL copies each frame into the Xvfb window,
+  so window capture works unchanged. glxgears runs at ~1500 fps.
+- `vglrun -d egl /usr/lib/wine/wine64 app.exe`: a Windows OpenGL program and a Direct3D 11
+  program (Wine's wined3d, adapter "NVIDIA Tesla T4", feature level 11_0) both render on the GPU
+  at 60 fps into a visible window.
+
+Limits: DXVK and vkd3d (Proton's default Direct3D path) need a Vulkan swapchain, which can't be
+created here, so Proton must run with `PROTON_USE_WINED3D=1`; Direct3D 12 games have no path.
+32-bit Windows games need Wine's new WoW64 mode (no 32-bit Linux libraries). Steam and steamcmd
+are 32-bit, so games come from DepotDownloader. Godot games can take `--rendering-driver opengl3`.
+Untested: a real game, Proton/umu itself, and how `vidyagym host` would run inside a sandbox.
+
+Workarounds tried (November 12): Kron4ek's WoW64 Wine 11.21 (no 32-bit Linux libraries) boots
+and runs 64-bit programs, but a 32-bit program loops on `EXCEPTION_ILLEGAL_INSTRUCTION` /
+"unexpected trap 0": gVisor doesn't handle the switch into 32-bit code. NVIDIA's Vulkan has no
+`VK_EXT_headless_surface`. Left: a Vulkan layer that fakes the swapchain (render offscreen, copy
+to the X window, as VirtualGL does for OpenGL) would unlock DXVK, vkd3d-proton and Vulkan games;
+asking Modal for `/dev/nvidia-modeset` or a GPU VM sandbox would remove both limits.
 
 ## Not proposed
 

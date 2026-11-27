@@ -175,8 +175,8 @@ The reference transport is a local, versioned binary protocol over:
 Loopback services must bind to `127.0.0.1`, use a per-launch random token, accept one supervisor-owned
 client, limit message sizes, and expose no arbitrary memory or code-execution command to the trainer.
 
-Messages are newline-delimited JSON with raw frame bytes after a `pixels` header
-([BRIDGE_PROTOCOL.md](BRIDGE_PROTOCOL.md), version 2):
+Messages are newline-delimited JSON; frames never cross the bridge, VidyaGym captures the game
+window ([BRIDGE_PROTOCOL.md](BRIDGE_PROTOCOL.md), version 3):
 
 ```json
 {"cmd": "act", "seq": 17, "action": {"move": [0.4, -0.1], "jump": 1}}

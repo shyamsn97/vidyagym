@@ -69,15 +69,14 @@ Prefer, in order:
 5. pixels plus synthetic input (last resort; declare `realtime`).
 
 Choose the least invasive route that can implement the protocol: a TCP server in the game
-process, a per-step action hook, a framebuffer readback for `pixels`, and a way to construct the
-start state for `reset`.
+process, a per-step action hook, a way to read `state`, and a way to construct the start state
+for `reset`. Frames are never part of the route: VidyaGym captures the game window.
 
 ## Output
 
 Write to `.vidyagym/NOTES.md`: the chosen route and exact versions, whether the game is real-time
 (`until: period`, and a `step_hz` it can sustain) or turn-based (`until: ready`, and how the
-bridge tells the game accepts input), how reset will work, how pixels are captured, the
-launch command, and known risks, plus the next-ranked route to fall back on. Then continue
+bridge tells the game accepts input), how reset will work, the launch command, and known risks, plus the next-ranked route to fall back on. Then continue
 with the chosen route; this is not a stopping point. Only with `$VIDYAGYM_INTERACTIVE` set do
 you present the route and wait for a go-ahead.
 

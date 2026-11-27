@@ -207,7 +207,7 @@ class Qualification(CheckSuite):
             extra = getattr(api.get_plugin(self.adapter_id), "instance_options", None)
             if callable(extra):
                 options.update(extra(instance))
-        return make(self.adapter_id, task=self.task, **options)
+        return make(self.adapter_id, task=self.task, record=False, **options)
 
     def extra_checks(self) -> list[tuple[str, str, Callable[[], Any]]]:
         """The plugin's own reference checks (`qualification_checks`), in the api stage."""

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any
+
+import gymnasium as gym
 
 from vidyagym.registry import get_plugin
 from vidyagym.runtime import VidyaEnv
@@ -32,8 +35,10 @@ def make(
     timing: Timing | dict[str, Any] | str | None = None,
     actions: ActionConfig | dict[str, Any] | bool | None = None,
     task_kwargs: dict[str, Any] | None = None,
+    record: bool | str | os.PathLike[str] = True,
+    record_pixels: bool = False,
     **options: Any,
-) -> VidyaEnv:
+) -> gym.Env:
     """Create an environment: `make("minecraft/parkour")` or `make("minecraft", task="parkour")`.
 
     `timing` is a `Timing`, a dict of `Timing` fields, or a profile name (`"slow-host"`); it
@@ -42,7 +47,9 @@ def make(
     fields (for example `{"bins": 7, "axes": {"yaw": {"bins": 15}}}`), or `False` to keep
     them continuous; it overrides the package's `actions:`.
     `task_kwargs` are task parameters (for example `{"gaps": (2, 4)}`), passed to the task
-    class. Extra keyword arguments are passed to the adapter as `config.options`, for example
+    class. `record` saves every episode through `vidyagym.wrappers.Record`: `True` to
+    `~/.vidyagym/runs/<id>-<task>/`, a directory, or `False` for none; `record_pixels` keeps
+    the frames too. The `VidyaEnv` is `env.unwrapped`. Extra keyword arguments are passed to the adapter as `config.options`, for example
     `frame="640x360"` (observation size) and `window="1920x1080"` (game window size).
     """
 
@@ -78,7 +85,7 @@ def make(
         )
     try:
         action_config = resolve_actions(descriptor.actions, actions)
-        return VidyaEnv(
+        env = VidyaEnv(
             adapter,
             plugin.create_task(task, **(task_kwargs or {})),
             config,
@@ -91,3 +98,17 @@ def make(
     except Exception:
         adapter.close()
         raise
+    if record is False:
+        return env
+    from vidyagym.wrappers import Record, history_dir
+
+    environment = f"{adapter_id}/{task}"
+    return Record(
+        env,
+        history_dir(environment) if record is True else record,
+        environment=environment,
+        options=options,
+        task_kwargs=task_kwargs,
+        pixels=record_pixels,
+        recorded_by="vidyagym make",
+    )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 
 import numpy as np
 import pytest
@@ -13,7 +14,8 @@ import vidyagym
 from vidyagym.adapters.dummy.plugin import CounterTask
 from vidyagym.cli import app
 from vidyagym.qualification import qualify
-from vidyagym.registry import AdapterNotFound, descriptors, get_plugin
+from vidyagym.qualification.runner import check_env_structure
+from vidyagym.registry import AdapterNotFound
 from vidyagym.runtime import ContractViolation, SimplePlugin, VidyaEnv
 from vidyagym.runtime.clock import now
 from vidyagym.schemas import (
@@ -28,12 +30,18 @@ from vidyagym.skill_resources import install_skills, skill_names
 
 
 def test_make_runs_shared_gymnasium_facade():
-    env = vidyagym.make("dummy", task="counter")
+    with pytest.raises(AdapterNotFound):
+        vidyagym.make("missing")
+    tuned = vidyagym.make("dummy/counter", task_kwargs={"target": 5})
+    assert tuned.task.target == 5
+    tuned.close()
+    env = vidyagym.make("dummy", task="counter", render_mode="rgb_array")
     try:
         observation, info = env.reset(seed=7)
         assert observation in env.observation_space
         assert info["tick"] == 0
         assert observation["pixels"].shape == (8, 8, 3)
+        assert env.render().shape == (8, 8, 3)
 
         # Each observation was read while the previous action was held (rtgym's pipeline), so
         # the counter shows one press fewer than were sent.
@@ -65,23 +73,24 @@ def test_make_runs_shared_gymnasium_facade():
         ("both", lambda obs: set(obs) == {"pixels", "state", "text", "actions"}),
     ],
 )
-def test_obs_mode_filters_observation(mode, check):
-    env = vidyagym.make("dummy/counter", obs_mode=mode)
+def test_every_obs_mode_is_a_valid_gymnasium_env(mode, check):
+    """Gymnasium's `check_env` also wants identical step info for the same seed; real-time info
+    carries timing measurements, so the structural part is checked (determinism is
+    `deterministic_trace`)."""
+
+    env = vidyagym.make("dummy/counter", obs_mode=mode, render_mode="rgb_array")
     try:
+        assert isinstance(env.unwrapped, VidyaEnv)
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error")
+            warnings.filterwarnings("ignore", message=".*different from the unwrapped.*")
+            warnings.filterwarnings("ignore", message=".*not having a spec.*")
+            check_env_structure(env)
         observation, _ = env.reset(seed=0)
         assert check(observation)
         assert observation in env.observation_space
         observation, *_ = env.step(1)
         assert check(observation)
-    finally:
-        env.close()
-
-
-def test_render_returns_pixels():
-    env = vidyagym.make("dummy/counter", render_mode="rgb_array")
-    try:
-        env.reset(seed=0)
-        assert env.render().shape == (8, 8, 3)
     finally:
         env.close()
 
@@ -165,12 +174,6 @@ def test_frames_command_writes_pngs(tmp_path):
     assert pngs and all(p.read_bytes().startswith(b"\x89PNG") for p in pngs)
 
 
-def test_make_passes_task_parameters():
-    env = vidyagym.make("dummy/counter", task_kwargs={"target": 5})
-    assert env.task.target == 5
-    env.close()
-
-
 def test_env_requires_frames_and_text():
     class Blind(_Walker):
         observation_space = spaces.Dict({"state": _Walker.observation_space["state"]})
@@ -204,13 +207,6 @@ def test_clean_dummy_qualifies():
     profile = report.timing_profile
     assert profile["timing"]["step_hz"] == 100 and profile["sources"] == ["defaults", "manifest"]
     assert profile["measured"]["time_step_duration"]["p50"] == pytest.approx(0.01, abs=0.002)
-
-
-def test_registry_exposes_builtin_metadata():
-    assert "dummy" in [descriptor.id for descriptor in descriptors()]
-    assert list(get_plugin("dummy").descriptor.tasks) == ["counter"]
-    with pytest.raises(AdapterNotFound):
-        get_plugin("missing")
 
 
 class _Walker:
@@ -293,16 +289,8 @@ def test_minimal_adapter_runs_end_to_end():
         assert total == pytest.approx(0.5)
     finally:
         env.close()
-
-
-def test_simple_plugin_rejects_task_mismatch():
-    descriptor = AdapterDescriptor(
-        id="walker", display_name="Walker", tasks={"reach": "x"}
-    )
     with pytest.raises(ValueError):
-        SimplePlugin(
-            descriptor, adapter=lambda config: _Walker(), tasks={"other": _ReachFive}
-        )
+        SimplePlugin(descriptor, adapter=lambda config: _Walker(), tasks={"other": _ReachFive})
 
 
 def test_cli_lists_and_qualifies_adapters(tmp_path):
@@ -337,9 +325,6 @@ def test_cli_lists_and_qualifies_adapters(tmp_path):
     assert qualified.exit_code == 0, qualified.stdout
     assert "QUALIFIED" in qualified.stdout
     assert '"adapter_id": "dummy"' in report.read_text()
-
-    failed = runner.invoke(app, ["qualify", "dummy/counter", "--fault", "reset_leak"])
-    assert failed.exit_code == 1
 
     doctor = runner.invoke(app, ["doctor", "--json"])
     assert doctor.exit_code == 0

@@ -20,9 +20,9 @@ from pathlib import Path
 from typing import Any
 
 from vidyagym.rollout import Episode, Rollout, write_png
+from vidyagym.wrappers import RUN_LOG, Record, next_record_path
 
 SESSION_DIR = Path(".vidyagym/session")
-RUN_LOG = "index.jsonl"
 
 
 class SessionError(RuntimeError):
@@ -38,14 +38,6 @@ def load_plan(path: Path) -> list[dict[str, Any]]:
     return segments
 
 
-def next_record_path(directory: Path, environment: str, seed: int) -> Path:
-    stem = f"{environment.replace('/', '-')}-seed{seed}"
-    path, n = directory / f"{stem}.json", 2
-    while path.exists():
-        path, n = directory / f"{stem}-{n}.json", n + 1
-    return path
-
-
 class Session:
     """One open episode and its recording."""
 
@@ -58,7 +50,7 @@ class Session:
         directory: str,
         label: str = "session",
     ):
-        from vidyagym import __version__, make
+        from vidyagym import __version__
 
         self.environment = environment
         self.record = Path(record)
@@ -66,14 +58,26 @@ class Session:
         self.recorded_by = f"vidyagym {label} {__version__}"
         self.options = options
         self.code = code_version(environment)
-        self.env = make(environment, **options)
+        self.env = self._make()
         self.rollout = Rollout(self.env)
         self._begin(seed)
 
+    def _make(self) -> Record:
+        from vidyagym import make
+
+        return Record(
+            make(self.environment, record=False, **self.options),
+            self.record.parent,
+            environment=self.environment,
+            code=self.code,
+            options=self.options,
+            task_kwargs=self.options.get("task_kwargs"),
+            pixels=True,
+            recorded_by=self.recorded_by,
+        )
+
     def _rebuild(self, options: dict[str, Any]) -> bool:
         """Remake the environment with new options or changed package code; the game stays up."""
-
-        from vidyagym import make
 
         code = code_version(self.environment)
         options = {**self.options, **options}
@@ -83,7 +87,7 @@ class Session:
         if code != self.code:
             _forget_package(self.environment)
         self.code, self.options = code_version(self.environment), options
-        self.env = make(self.environment, **options)
+        self.env = self._make()
         self.rollout = Rollout(self.env)
         return True
 
@@ -95,18 +99,16 @@ class Session:
         self.env.close()
 
     def _begin(self, seed: int) -> None:
-        from vidyagym.package.traces import TraceRecorder
-
         self.seed = seed
-        self.trace = TraceRecorder(
-            self.env,
-            self.environment,
-            task_kwargs=self.options.get("task_kwargs"),
-            code=self.code,
-            pixels=True,
-        )
-        self.rollout.recorders = [self.trace]
+        self.env.path = self.record
+        self._saved = len(self.env.saved)
         self.rollout.reset(seed, policy="agent")
+
+    def _save(self) -> Path | None:
+        """Save the episode (if `Record` has not already, at its end); returns its file."""
+
+        self.env.save()
+        return self.env.saved[-1] if len(self.env.saved) > self._saved else None
 
     @property
     def episode(self) -> Episode:
@@ -119,22 +121,21 @@ class Session:
         if command == "step":
             return self._step(request.get("action"), int(request.get("repeat", 1)))
         if command == "reset":
-            saved = self._write() if self.episode.actions else None
+            saved = self._save()
             rebuilt = self._rebuild(request.get("options") or {})
             seed = request.get("seed")
-            self._begin(self.seed if seed is None else int(seed))
-            self.record = next_record_path(
-                self.record.parent, self.environment, self.seed
-            )
+            seed = self.seed if seed is None else int(seed)
+            self.record = next_record_path(self.record.parent, self.environment, seed)
+            self._begin(seed)
             return {
                 **self._reply(0.0),
                 "saved": str(saved) if saved else None,
                 "rebuilt": rebuilt,
             }
         if command == "end":
-            record = self._write()
+            record = self._save()
             self._release()
-            return {"record": str(record)}
+            return {"record": str(record) if record else None}
         raise SessionError(f"unknown command {command!r}")
 
     def play(
@@ -151,7 +152,10 @@ class Session:
             echo(f"segment={index} steps={reply['step']} reward={reply['reward']:.4g}{end}")
             if reply["done"]:
                 break
-        return Path(self.handle({"cmd": "end"})["record"])
+        record = self.handle({"cmd": "end"})["record"]
+        if record is None:
+            raise SessionError("nothing was played, so nothing was recorded")
+        return Path(record)
 
     def run_policy(
         self,
@@ -177,7 +181,9 @@ class Session:
                 f"seed={self.seed} steps={episode.steps} return={episode.ret:.4g} "
                 f"success={episode.success} reason={episode.reason}"
             )
-        saved.append(Path(self.handle({"cmd": "end"})["record"]))
+        record = self.handle({"cmd": "end"})["record"]
+        if record:
+            saved.append(Path(record))
         return saved
 
     def _step(self, action: Any, repeat: int) -> dict[str, Any]:
@@ -219,43 +225,6 @@ class Session:
             "state": to_wire(observation.get("state")),
             "frame": str(frame.resolve()),
         }
-
-    def _write(self) -> Path:
-        from vidyagym.bridge.codec import to_wire
-
-        self.record.parent.mkdir(parents=True, exist_ok=True)
-        self.record.write_text(
-            json.dumps(
-                {
-                    "environment": self.environment,
-                    "seed": self.seed,
-                    "fingerprint": self.episode.fingerprint,
-                    "actions": [to_wire(action) for action in self.episode.actions],
-                    "rewards": self.episode.rewards,
-                    "success": self.episode.success,
-                    "terminal_reason": self.episode.reason,
-                    "recorded_by": self.recorded_by,
-                    "code": self.code,
-                    "options": self.options,
-                    "timing": self.trace.lines[0].get("timing") if self.trace.lines else None,
-                    "trace": self.trace.lines,
-                },
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        self.trace.write_pixels(self.record)
-        entry = {
-            "file": self.record.name,
-            "environment": self.environment,
-            "code": self.code,
-            "options": self.options,
-            "sha256": hashlib.sha256(self.record.read_bytes()).hexdigest(),
-        }
-        with (self.record.parent / RUN_LOG).open("a", encoding="utf-8") as log:
-            log.write(json.dumps(entry) + "\n")
-        return self.record
 
 
 def _task_module(environment: str) -> str:

@@ -15,25 +15,18 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-class PixelSync(StrEnum):
-    SYNCED = "synced"
-    WINDOW = "window"
-    NONE = "none"
-
-
 class CapabilitySet(StrictModel):
     """What an adapter or bridge claims; qualification gates checks on these claims."""
 
     reset: str = "unknown"
     events_lossless: bool = False
-    pixels: PixelSync = PixelSync.NONE
     deterministic: bool = False
     snapshot: bool = False
     headless: bool = False
     ready: bool = False
     """Observations say whether the game accepts input now (needed by `until: ready`)."""
     frame_times: bool = False
-    """Observations carry the frame's age and the game's frame interval."""
+    """Observations carry the game's own frame interval (`frame_interval_ms`)."""
 
 
 class GameEvent(StrictModel):

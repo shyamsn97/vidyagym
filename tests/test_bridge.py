@@ -24,7 +24,7 @@ from vidyagym.launch import (
     expand_command,
     select_launcher,
 )
-from vidyagym.package import Platform, load_manifest
+from vidyagym.package import load_manifest
 from vidyagym.runtime import ContractViolation, VidyaEnv
 from vidyagym.schemas import AdapterConfig, TaskResult
 
@@ -58,7 +58,6 @@ platform: any
 launch: ["{{python}}", "-m", "vidyagym.bridge.fake", "--port", "{{port}}"{flag}]
 port: {port or free_port()}
 ready_timeout_s: 20
-pixels: bridge
 timing: {timing}
 {extra}tasks:
   cross: reach the end of the course
@@ -340,7 +339,7 @@ def test_bridge_check_passes_clean_and_catches_faults():
             reset_options=COURSE,
         )
         assert report.passed, report.model_dump()
-    for fault in ("stale_seq", "no_pixels", "hang_observe"):
+    for fault in ("stale_seq", "hang_observe"):
         with FakeBridgeServer(faults={fault}) as server:
             report = check_bridge(
                 "127.0.0.1",
@@ -407,10 +406,6 @@ def test_expand_command_placeholders(tmp_path):
     assert command == [sys.executable, f"{tmp_path}/x", "--port=9", '{"a": 1}']
     with pytest.raises(LaunchError):
         expand_command(["{game_dir}"], game_dir=None, port=1)
-
-
-def test_platform_enum_values():
-    assert {p.value for p in Platform} == {"any", "windows", "macos", "linux"}
 
 
 def test_host_service_auth_scope_and_launch(tmp_path):

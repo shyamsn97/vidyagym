@@ -263,15 +263,17 @@ def save_frames(
 ) -> None:
     """Save the observation frames (reset, then random steps) as PNGs to look at."""
 
-    from vidyagym.rollout import FrameRecorder, Rollout
+    from vidyagym.rollout import Rollout
+    from vidyagym.wrappers import SaveFrames
 
-    env = make(environment, **_parse_options(option))
-    frames = FrameRecorder(out, every=every, scale=scale)
+    env = SaveFrames(
+        make(environment, **_parse_options(option)), out, every=every, scale=scale
+    )
     try:
-        Rollout(env, [frames]).run(seed=seed, cap=steps)
+        Rollout(env).run(seed=seed, cap=steps)
     finally:
         env.close()
-    for path in frames.saved:
+    for path in env.saved:
         typer.echo(path)
 
 
@@ -998,14 +1000,14 @@ def bridge_send(
         str | None, typer.Option(help="Default: $VIDYAGYM_BRIDGE_HOST or 127.0.0.1.")
     ] = None,
     frame: Annotated[
-        Path | None, typer.Option(help="Save the reply's frame as this PNG.")
+        Path | None, typer.Option(help="Save the game window after the reply as this PNG.")
     ] = None,
     scale: Annotated[int, typer.Option(min=1, help="Upscale the saved frame.")] = 1,
     watch: Annotated[
         float | None,
         typer.Option(
             help="Instead, observe every --interval seconds for this many seconds and print "
-            "tick, frames, frame age, ready, and whether the frame changed or froze."
+            "tick, frames, ready, and whether the game window changed or froze."
         ),
     ] = None,
     interval: Annotated[float, typer.Option(min=0.05)] = 1.0,
@@ -1019,6 +1021,7 @@ def bridge_send(
 
     from vidyagym.bridge import tools
     from vidyagym.bridge.client import BridgeError, BridgeProtocolError
+    from vidyagym.host import HostError
 
     if message is None and adapter is not None and adapter.lstrip().startswith("{"):
         adapter, message = None, adapter
@@ -1029,10 +1032,12 @@ def bridge_send(
     if not isinstance(request, dict) or "cmd" not in request:
         raise typer.BadParameter('message must be a JSON object with "cmd"')
     try:
+        manifest = tools.package_manifest(adapter) if adapter is not None else None
         if port is None:
-            if adapter is None:
+            if manifest is None:
                 raise typer.BadParameter("pass an adapter id or --port")
-            port = tools.manifest_port(adapter)
+            port = manifest.port
+        capture = tools.window_capture(manifest, port) if manifest is not None else None
         client = tools.connect(host, port, timeout)
     except (ValueError, BridgeError) as exc:
         typer.echo(f"ERROR: {exc}", err=True)
@@ -1041,7 +1046,7 @@ def bridge_send(
         if request["cmd"] != "hello":
             client.hello()
         if watch is not None:
-            for row in tools.watch(client, watch, interval):
+            for row in tools.watch(client, watch, interval, capture=capture):
                 flag = (
                     "  UNCHANGED while the game kept rendering (a static scene, or a capture "
                     "that does not follow the game)"
@@ -1049,16 +1054,17 @@ def bridge_send(
                     else "  changed" if row["changed"] else ""
                 )
                 typer.echo(
-                    f"tick={row['tick']} frames={row['frames']} "
-                    f"frame_age_ms={row['frame_age_ms']} ready={row['ready']} "
+                    f"tick={row['tick']} frames={row['frames']} ready={row['ready']} "
                     f"seq={row['seq']} events={row['events']} frame={row['frame']}{flag}"
                 )
             return
-        reply, saved = tools.send(client, request, frame, scale)
+        if frame is not None and capture is None:
+            raise typer.BadParameter("--frame captures the game window; pass the adapter id")
+        reply, saved = tools.send(client, request, frame, scale, capture)
         typer.echo(_dump(reply))
         if saved is not None:
             typer.echo(f"frame: {saved.resolve()}")
-    except (BridgeError, BridgeProtocolError) as exc:
+    except (BridgeError, BridgeProtocolError, HostError) as exc:
         typer.echo(f"ERROR: {exc}", err=True)
         raise typer.Exit(1) from exc
     finally:

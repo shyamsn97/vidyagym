@@ -32,8 +32,7 @@ def _backend():
     except ImportError as exc:
         raise CaptureError(
             "window capture needs the vidyagym-capture extension: "
-            "`pip install vidyagym-capture` (or `maturin develop -r` in capture/), "
-            "or set `pixels: bridge` in vidyagym.yaml to take frames from the bridge"
+            "`pip install vidyagym-capture` (or `maturin develop -r` in capture/)"
         ) from exc
     return vidyagym_capture
 

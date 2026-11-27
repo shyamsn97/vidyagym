@@ -1,4 +1,4 @@
-# VidyaGym bridge protocol, version 2
+# VidyaGym bridge protocol, version 3
 
 A bridge is game-side code (a mod, plugin, emulator script, or small helper process) that lets
 VidyaGym reset the game, apply actions, and read observations. Every game integration speaks this
@@ -15,14 +15,8 @@ implementation in Python is `vidyagym/bridge/fake.py` (`python -m vidyagym.bridg
   use that port instead.
 - Each message is one UTF-8 JSON object followed by `\n`. One request, then one reply, in order.
   VidyaGym never pipelines requests.
-- A reply may carry a raw frame: if the reply object has a `"pixels"` header, exactly
-  `nbytes` raw bytes follow immediately after the reply's `\n`.
-
-```json
-{"pixels": {"shape": [128, 128, 3], "dtype": "uint8", "nbytes": 49152}}
-```
-
-  Pixels are row-major, top row first, RGB, `uint8`. Do not base64-encode frames.
+- Bridges never send images. VidyaGym captures the game's window itself for the `pixels`
+  observation, scaled to the manifest's `frame` size. A reply with a `pixels` key is rejected.
 - Errors: reply `{"error": "message"}`. VidyaGym ends the episode as truncated and reports it.
 - After a client disconnects, keep listening so a new client can connect.
 - Answer quickly: `act` and `observe` sit inside VidyaGym's decision period (100 ms at the
@@ -36,17 +30,14 @@ bridge only applies inputs and reports what the game shows, with how old it is.
 
 - `act` changes the held input. Keep applying it (keys down, stick deflected) until the next
   `act` replaces it. Apply it on the game's next frame or update, not later.
-- `observe` returns the newest complete state and frame, and the `seq` of the newest action the
-  game has applied when that state was read.
-- Ages are in milliseconds measured by the bridge at reply time: `frame_age_ms` is how long ago
-  the frame was presented (reached the screen or capture), `age_ms` on an event is how long ago
-  it happened. VidyaGym turns them
-  into its own times using the middle of the request's round trip, so the two clocks never need
-  to agree.
+- `observe` returns the newest complete state, and the `seq` of the newest action the game has
+  applied when that state was read.
+- Ages are in milliseconds measured by the bridge at reply time: `age_ms` on an event is how
+  long ago it happened. VidyaGym turns them into its own times using the middle of the
+  request's round trip, so the two clocks never need to agree.
 
 Turn-based and animated games set `timing: {until: ready}` in `vidyagym.yaml`: one step is one
-decision. VidyaGym sends `act`, waits at least one period, then polls `observe` (with
-`"pixels": false`) until the reply has `"ready": true` and `seq` at least that action's, and
+decision. VidyaGym sends `act`, waits at least one period, then polls `observe` until the reply has `"ready": true` and `seq` at least that action's, and
 then reads the observation. Report `ready: true` only when the game accepts input again
 (animations finished, nothing queued). `step_timeout_s` bounds the wait.
 
@@ -55,10 +46,10 @@ then reads the observation. Report `ready: true` only when the game accepts inpu
 ### `hello`
 
 ```json
-→ {"cmd": "hello", "protocol": 2}
-← {"protocol": 2, "game": "minecraft", "game_version": "1.21.1", "bridge_version": "0.2.0",
-   "capabilities": {"reset": "construct", "events_lossless": true, "pixels": "synced",
-                    "deterministic": false, "ready": false, "frame_times": true}}
+→ {"cmd": "hello", "protocol": 3}
+← {"protocol": 3, "game": "minecraft", "game_version": "1.21.1", "bridge_version": "0.2.0",
+   "capabilities": {"reset": "construct", "events_lossless": true, "deterministic": false,
+                    "ready": false, "frame_times": true}}
 ```
 
 `capabilities` are claims VidyaGym checks. Only claim what is true:
@@ -67,28 +58,23 @@ then reads the observation. Report `ready: true` only when the game accepts inpu
 |---|---|---|
 | `reset` | free text, e.g. `construct`, `snapshot`, `reload_save` | how reset is done |
 | `events_lossless` | bool | no event between two observes is ever dropped |
-| `pixels` | `synced`, `window` | frames read from the game's renderer, or from a window capture |
 | `deterministic` | bool | same seed + same timed actions gives the same observations |
 | `snapshot` | bool | the optional `snapshot` and `restore` commands are supported |
 | `ready` | bool | `observe` replies carry `ready` |
-| `frame_times` | bool | `observe` replies carry `frame_age_ms` and `frame_interval_ms` |
+| `frame_times` | bool | `observe` replies carry `frame_interval_ms` |
 
 ### `reset`
 
 ```json
-→ {"cmd": "reset", "seed": 42, "options": {"frame": [90, 160],
+→ {"cmd": "reset", "seed": 42, "options": {
      "course": {"blocks": [[0, 64, 0, "stone"], ...], "spawn": [0.5, 65, 0.5]}, "start_x": 0.5}}
 ← {"epoch": 3, "tick": 0, "fingerprint": "a91f...", "state": {...},
    "info": {"built": {"course": {...}, "start_x": 0.5}}}
-   + pixels header and frame bytes
 ```
 
 - `options` are the full spec of the start state, from the task's `reset_options()`. The task
   owns all task data (layout, spawn, goal, parameters); the bridge holds none and builds exactly
   what it is sent. Unknown options should produce an error, not be ignored silently.
-- `options.frame` is `[height, width]`, added by VidyaGym: the manifest's `frame` (or
-  `make(..., frame="WxH")`), else the plugin's `pixels` shape. Scale the capture to it.
-  Send frames at that size.
 - Release every held input. Reply once the start state is built and shown.
 - `info.built` (recommended) echoes the options the bridge applied, as it applied them.
   Qualification compares it to what the task sent.
@@ -117,8 +103,7 @@ then reads the observation. Report `ready: true` only when the game accepts inpu
 → {"cmd": "observe"}
 ← {"epoch": 3, "seq": 17, "tick": 1021, "state": {...},
    "events": [{"seq": 40, "kind": "landed", "age_ms": 31.5, "payload": {"block": "gold_block"}}],
-   "frame_age_ms": 6.1, "frame_interval_ms": 16.7, "frames": 412, "ready": true, "info": {}}
-   + pixels header and frame bytes
+   "frame_interval_ms": 16.7, "frames": 412, "ready": true, "info": {}}
 ```
 
 - `seq` is the newest action the game had applied when this state was read (`null` before the
@@ -127,11 +112,9 @@ then reads the observation. Report `ready: true` only when the game accepts inpu
 - `events` are facts that happened since the previous `observe` (or reset), never rewards; each
   is reported once. Each event has a `seq` that strictly increases across the episode
   (restarting after reset), a `kind`, `age_ms`, an optional `tick`, and an optional `payload`.
-- `frame_age_ms`, `frame_interval_ms` (the game's recent time per frame) and `frames` (a running
-  count of rendered frames) are optional; claim `frame_times` when the first two are sent.
+- `frame_interval_ms` (the game's recent time per frame) and `frames` (a running count of
+  rendered frames) are optional; claim `frame_times` when `frame_interval_ms` is sent.
 - `ready` (required with `until: ready`): the game accepts input now.
-- `"pixels": false` in the request asks for a reply without the frame (VidyaGym's ready polls).
-  Report events in it as usual.
 
 ### `snapshot` and `restore` (optional)
 
@@ -140,7 +123,6 @@ then reads the observation. Report `ready: true` only when the game accepts inpu
 ← {"id": "s7"}
 → {"cmd": "restore", "id": "s7"}
 ← {"epoch": 9, "tick": 412, "fingerprint": "c03e...", "state": {...}, "info": {}}
-   + pixels header and frame bytes
 ```
 
 Claim `capabilities.snapshot` only if both work. `snapshot` saves the game state mid-episode (in
@@ -161,9 +143,13 @@ Release held inputs. The bridge may keep the game running for the next connectio
 
 The environment's observation space is a dict with two keys:
 
-- `pixels` (required): `Box(0, 255, (H, W, 3), uint8)`, sent as the binary frame with every
-  reset, restore, and observe reply.
+- `pixels` (required): `Box(0, 255, (H, W, 3), uint8)`. VidyaGym captures it from the game
+  window after every reset, restore, and observe reply; the bridge sends nothing for it.
 - `state`: a dict of named values sent as the reply's `state` object. Numbers and arrays become
   `Box` values, integers become `Discrete` values.
+
+Any other key in the space (a `Text` of the game log, a list of the cards in hand) is read from
+the reply key of the same name. These are the bridge's part of the observation: what the game
+knows that the screen doesn't show plainly.
 
 Spaces are declared in the package's `plugin.py`; the bridge must send values that fit them.

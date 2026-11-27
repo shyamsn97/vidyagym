@@ -2,10 +2,13 @@
 
 It exists for tests and as a readable example of what a game-side bridge does. The world runs
 on its own thread at `fps` frames per second whether or not anyone is connected, like a game:
-`act` only changes the held input, `observe` reads the newest frame. It holds no task data:
-`reset` builds the course in `options["course"]` (`{"length": L, "gaps": [...]}`), renders
-frames at `options["frame"]`, and echoes what it built. Run it standalone with
-`python -m vidyagym.bridge.fake --port 7777`.
+`act` only changes the held input, `observe` reads the newest state. It holds no task data:
+`reset` builds the course in `options["course"]` (`{"length": L, "gaps": [...]}`) and echoes
+what it built. Run it standalone with `python -m vidyagym.bridge.fake --port 7777`.
+
+Like every bridge it sends no frames. The fake game has no real window either, so when
+`$VIDYAGYM_FAKE_WINDOWS` is set it shows each frame in `<dir>/<port>.npy` instead, and
+`read_window` stands in for capturing it (the tests patch `LocalHost.capture` with it).
 """
 
 from __future__ import annotations
@@ -13,10 +16,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import socket
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import gymnasium as gym
@@ -49,7 +54,6 @@ ACTION_SPACE = gym.spaces.Dict(
 CAPABILITIES = {
     "reset": "construct",
     "events_lossless": True,
-    "pixels": "synced",
     "deterministic": False,
     "snapshot": True,
     "headless": True,
@@ -57,13 +61,15 @@ CAPABILITIES = {
     "frame_times": True,
 }
 
+FAKE_WINDOWS = "VIDYAGYM_FAKE_WINDOWS"
+"""Directory where fake games show their window, one `<port>.npy` each."""
+
 FAULTS = {
     "stale_seq": "observe reports the action before the newest one",
-    "no_pixels": "replies never carry pixels",
     "hang_observe": "observe never answers",
     "slow_observe": "observe takes 30 ms to answer",
-    "frozen_frames": "the frame stops updating after reset",
-    "blank_frames": "every frame is black",
+    "frozen_frames": "the window stops updating after reset",
+    "blank_frames": "the window is black",
     "not_ready": "observe always says ready: false",
     "ignore_course": "reset builds a hardcoded course instead of options.course",
     "fps_physics": "movement is per frame, so it runs faster at a higher frame rate",
@@ -91,7 +97,8 @@ class FakeGame:
         self.epoch = -1
         self.tick = 0
         self.course: dict[str, Any] = {"length": MAX_LENGTH, "gaps": []}
-        self.shape = FRAME
+        self.window: Path | None = None
+        """Where this game shows its frames (see `read_window`)."""
         self.speed = SPEED
         self.x = 0.0
         self.air_left = 0.0
@@ -152,6 +159,7 @@ class FakeGame:
             while len(self.shown) > 1 and self.shown[1][0] <= now - self.render_lag:
                 self.shown.pop(0)
             self.frame_dt, self.frame_t, self.frame = now - self.frame_t, now, self.shown[0][1]
+            self._show()
             self.frames += 1
         self.frames_since += 1
 
@@ -167,14 +175,13 @@ class FakeGame:
     # ------------------------------------------------------------------ commands
 
     def reset(self, seed: int | None, options: dict[str, Any]) -> dict[str, Any]:
-        if "course" not in options or "frame" not in options:
-            return {"error": "reset needs options.course {length, gaps} and options.frame"}
+        if "course" not in options:
+            return {"error": "reset needs options.course {length, gaps}"}
         course = BUILT_IN if "ignore_course" in self.faults else options["course"]
         length = int(course["length"])
         if not 1 <= length <= MAX_LENGTH:
             return {"error": f"course length must be 1..{MAX_LENGTH}, got {length}"}
         self.course = {"length": length, "gaps": sorted(int(g) for g in course["gaps"])}
-        self.shape = (*options["frame"], 3)
         self.speed = float(options.get("speed", self.speed))
         self.x = float(options.get("start_x", 0))
         self.air_left = 0.0
@@ -201,6 +208,7 @@ class FakeGame:
         self.frame = self._render()
         self.frame_t, self.frames_since = time.perf_counter(), 0
         self.shown = [(self.frame_t, self.frame)]
+        self._show()
         state = f"{json.dumps(self.course)}:{self.x}:{self.air_left > 0}".encode()
         return {
             "epoch": self.epoch,
@@ -230,7 +238,6 @@ class FakeGame:
             "ready": self.pending is None
             and self.air_left <= 0
             and "not_ready" not in self.faults,
-            "frame_age_ms": (now - self.frame_t) * 1000,
             "frame_interval_ms": self.frame_dt * 1000,
             "frames": self.frames,
         }
@@ -239,28 +246,49 @@ class FakeGame:
     def state(self) -> dict[str, Any]:
         return {"x": round(self.x, 3), "airborne": int(self.air_left > 0)}
 
-    def _render(self) -> np.ndarray:
-        """The rendered view, downscaled to the size reset asked for."""
+    def _show(self) -> None:
+        """Put the newest shown frame on the window, with when it got there."""
 
+        if self.window is None:
+            return
+        scratch = self.window.with_suffix(".tmp")
+        with open(scratch, "wb") as f:
+            np.save(f, np.array([self.frame_t]))
+            np.save(f, self.frame)
+        os.replace(scratch, self.window)
+
+    def _render(self) -> np.ndarray:
         image = np.zeros(FRAME, dtype=np.uint8)
         if "blank_frames" in self.faults:
-            return np.zeros(self.shape, dtype=np.uint8)
+            return image
         image[12:, :, 1] = 120
         for gap in self.course["gaps"]:
             image[12:, gap, :] = 0
         airborne = int(self.air_left > 0)
-        image[10 - 3 * airborne, min(int(self.x), FRAME[1] - 1), :] = 255
-        rows = np.arange(self.shape[0]) * FRAME[0] // self.shape[0]
-        cols = np.arange(self.shape[1]) * FRAME[1] // self.shape[1]
-        return image[rows][:, cols]
+        cell = min(int(self.x), FRAME[1] - 1)
+        # Brightness carries the position within the cell, so the frame moves with the state.
+        image[10 - 3 * airborne, cell, :] = 128 + int(127 * (self.x - cell))
+        return image
 
 
-def _send(conn: socket.socket, reply: dict[str, Any], frame: np.ndarray | None = None) -> None:
-    if frame is not None and "error" not in reply:
-        data = frame.tobytes()
-        reply["pixels"] = {"shape": list(frame.shape), "dtype": "uint8", "nbytes": len(data)}
-        conn.sendall(json.dumps(reply).encode() + b"\n" + data)
-        return
+def read_window(directory: Path, port: int, shape: tuple[int, int] | None = None):
+    """Capture the fake game on `port`: its window as a `vidyagym.capture.Frame`, scaled to
+    `shape` = `(height, width)`."""
+
+    from vidyagym.capture import Frame, resize
+    from vidyagym.host import HostError
+
+    try:
+        with open(Path(directory) / f"{port}.npy", "rb") as f:
+            shown, image = float(np.load(f)[0]), np.load(f)
+    except (OSError, ValueError) as exc:
+        raise HostError(503, f"no fake game window on port {port}") from exc
+    if shape is not None:
+        image = resize(image, *shape)
+    return Frame(image, shown, {"pid": None, "title": f"fake-jump:{port}"})
+
+
+def _send(conn: socket.socket, reply: dict[str, Any]) -> None:
     conn.sendall(json.dumps(reply).encode() + b"\n")
 
 
@@ -268,7 +296,6 @@ def serve_connection(conn: socket.socket, game: FakeGame, crash_after: int | Non
     """Serve one client; returns False when the client asked the game to close."""
 
     reader = conn.makefile("rb")
-    pixels = "no_pixels" not in game.faults
     for line in reader:
         request = json.loads(line)
         cmd = request.get("cmd")
@@ -276,7 +303,7 @@ def serve_connection(conn: socket.socket, game: FakeGame, crash_after: int | Non
             _send(
                 conn,
                 {
-                    "protocol": 2,
+                    "protocol": 3,
                     "game": "fake-jump",
                     "game_version": "1",
                     "bridge_version": "2",
@@ -294,27 +321,23 @@ def serve_connection(conn: socket.socket, game: FakeGame, crash_after: int | Non
             return True
         if cmd == "observe" and "slow_observe" in game.faults:
             time.sleep(0.03)
-        frame = None
         with game.lock:
             if cmd == "reset":
                 reply = game.reset(request.get("seed"), request.get("options") or {})
-                frame = game.frame
             elif cmd == "act":
                 reply = game.act(request["seq"], request.get("action") or {})
             elif cmd == "observe":
                 reply = game.observe()
-                frame = game.frame if request.get("pixels", True) else None
             elif cmd == "snapshot":
                 reply = game.snapshot()
             elif cmd == "restore":
                 if request.get("id") in game.snapshots:
                     reply = game.restore(request["id"])
-                    frame = game.frame
                 else:
                     reply = {"error": f"unknown snapshot {request.get('id')!r}"}
             else:
                 reply = {"error": f"unknown cmd {cmd!r}"}
-        _send(conn, reply, frame if pixels else None)
+        _send(conn, reply)
     return True
 
 
@@ -342,6 +365,9 @@ class FakeBridgeServer:
         self.game = FakeGame(self.faults, fps=fps, jitter=jitter, render_lag=render_lag)
         self._server = socket.create_server(("127.0.0.1", port))
         self.port = self._server.getsockname()[1]
+        if os.environ.get(FAKE_WINDOWS):
+            self.game.window = Path(os.environ[FAKE_WINDOWS]) / f"{self.port}.npy"
+            self.game._show()
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._world = threading.Thread(target=self.game.run, daemon=True)
         self._stopped = threading.Event()

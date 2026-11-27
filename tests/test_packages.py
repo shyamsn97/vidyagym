@@ -13,7 +13,7 @@ from vidyagym.adapters.dummy.plugin import CounterTask
 from vidyagym.cli import app
 from vidyagym.package import ManifestError, load_manifest
 from vidyagym.package.check import check_package
-from vidyagym.package.docs import render_docs, write_docs
+from vidyagym.package.docs import write_docs
 from vidyagym.package.install import InstallError, install, read_receipt, uninstall
 from vidyagym.package.manifest import json_schema
 from vidyagym.package.package import Package
@@ -43,6 +43,7 @@ def test_exported_schema_is_current():
         ("id: ok\nplatform: amiga\nport: 1\ntasks: {a: b}\n", "platform"),
         ("id: ok\nplatform: any\nport: 1\ntasks: {}\n", "tasks"),
         ("id: ok\nplatform: any\nport: 1\ntasks: {a: b}\nsurprise: 1\n", "surprise"),
+        ("id: ok\nplatform: any\nport: 1\ntasks: {a: b}\nactions: {bins: 1}\n", "bins"),
     ],
 )
 def test_manifest_rejects_invalid(tmp_path, body, match):
@@ -169,12 +170,6 @@ def test_new_from_copies_a_package_under_a_new_id(tmp_path):
 
     again = CliRunner().invoke(app, ["new", "variant-hard", "--from", str(source)])
     assert again.exit_code == 1
-
-
-def test_render_docs_is_deterministic(tmp_path):
-    root = tmp_path / "vidyagym-docs"
-    scaffold("docs", root)
-    assert render_docs(root) == render_docs(root)
 
 
 def _mod_package(tmp_path: Path) -> Path:
@@ -315,6 +310,7 @@ def test_cli_new_docs_check(tmp_path):
         == 0
     )
     assert runner.invoke(app, ["docs", str(root)]).exit_code == 0
+    assert runner.invoke(app, ["docs", str(root), "--check"]).exit_code == 0
     checked = runner.invoke(
         app, ["package", "check", str(root), "--allow-unqualified", "--json"]
     )
@@ -322,3 +318,6 @@ def test_cli_new_docs_check(tmp_path):
     assert json.loads(checked.stdout)["ok"]
     assert runner.invoke(app, ["schema"]).exit_code == 0
     assert "hello" in runner.invoke(app, ["bridge", "spec"]).stdout
+    (root / "README.md").write_text("edited\n")
+    stale = runner.invoke(app, ["docs", str(root), "--check"])
+    assert stale.exit_code == 1 and "README.md" in stale.output

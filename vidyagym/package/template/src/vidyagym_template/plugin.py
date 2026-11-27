@@ -11,7 +11,8 @@ from .tasks import TASKS
 
 MANIFEST = Path(__file__).resolve().parents[2] / "vidyagym.yaml"
 
-# Standard observation: "pixels" (RGB frame from the bridge) + "state" (named game values).
+# Standard observation: "pixels" (the game window, captured by VidyaGym) + "state" (named game
+# values from the bridge).
 # The pixels size comes from `frame` in vidyagym.yaml (or make(..., frame=...)).
 OBSERVATION_SPACE = gym.spaces.Dict(
     {

@@ -38,6 +38,10 @@ env.close()                                          # stops the game
 - Three interfaces (`GameAdapter`, `Task`, `AdapterPlugin`) and `VidyaEnv`, which validates every
   observation (epochs, action sequence, events), steps the live game on a real-time decision clock
   configurable per call (`make(..., timing=...)`), and returns the Gymnasium five-tuple.
+- Wrappers in `vidyagym.wrappers`. `make()` applies `Record`, which saves every episode to
+  `~/.vidyagym/runs/<id>-<task>/` as the trace `vidyagym trace show`, `trace render`, and
+  `qualify` read (`record=False` to turn it off, a directory to save elsewhere,
+  `record_pixels=True` for frames). Sessions, `play`, and `trace record` record through it too.
 - One [bridge protocol](docs/BRIDGE_PROTOCOL.md) for every game mod, with a generic `BridgeAdapter`,
   a reference fake bridge, and `vidyagym bridge check`.
 - Launchers chosen from the game's platform and your OS: native, CrossOver (Windows games on macOS),

@@ -21,7 +21,7 @@ import gymnasium as gym
 import numpy as np
 
 from vidyagym.bridge.codec import from_wire, to_wire
-from vidyagym.rollout import Episode, Recorder, Rollout
+from vidyagym.rollout import Rollout
 from vidyagym.runtime import Task
 from vidyagym.schemas import GameEvent, ResetResult, TaskResult, Transition
 
@@ -119,110 +119,6 @@ def header(
     }
 
 
-class TraceRecorder(Recorder):
-    """One JSON-ready line per reset and step (pixels omitted), after a header line."""
-
-    def __init__(
-        self,
-        env: gym.Env | None = None,
-        environment: str | None = None,
-        *,
-        task_kwargs: dict[str, Any] | None = None,
-        code: str | None = None,
-        frames: bool = False,
-        pixels: bool = False,
-    ) -> None:
-        self.env = env
-        self.environment = environment
-        self.task_kwargs = task_kwargs
-        self.code = code
-        self.frames = frames or pixels
-        self.pixels: dict[str, np.ndarray] | None = {} if pixels else None
-        """Each distinct frame by hash, written next to the trace (`frames_path`)."""
-        self.lines: list[dict[str, Any]] = []
-        host_summary()
-
-    def _frame(self, line: dict[str, Any], observation: Any) -> None:
-        if not self.frames:
-            return
-        line["frame"] = key = frame_hash(observation)
-        if self.pixels is not None and key is not None and key not in self.pixels:
-            self.pixels[key] = np.asarray(observation["pixels"], np.uint8)
-
-    def reset(self, episode: Episode, observation: Any, info: dict[str, Any]) -> None:
-        if not self.lines and self.env is not None:
-            self.lines.append(
-                header(
-                    self.env,
-                    self.environment,
-                    seed=episode.seed,
-                    task_kwargs=self.task_kwargs,
-                    code=self.code,
-                )
-            )
-        line = {
-            "type": "reset",
-            "seed": episode.seed,
-            "t": info.get("t", 0.0),
-            "observation": to_wire(_strip_pixels(observation)),
-            "epoch": info.get("epoch"),
-            "tick": info.get("tick"),
-            "fingerprint": info.get("fingerprint"),
-            "reset": to_wire(info.get("reset", {})),
-            "connection": getattr(
-                getattr(getattr(self.env, "unwrapped", None), "adapter", None), "connections", None
-            ),
-        }
-        self._frame(line, observation)
-        self.lines.append(line)
-
-    def step(
-        self,
-        episode: Episode,
-        action: Any,
-        observation: Any,
-        reward: float,
-        info: dict[str, Any],
-    ) -> None:
-        line = {
-            "type": "step",
-            "t": info.get("t"),
-            "action": to_wire(action),
-            "observation": to_wire(_strip_pixels(observation)),
-            "events": info.get("events", []),
-            "epoch": info.get("epoch"),
-            "action_seq": info.get("action_seq"),
-            "tick": info.get("tick"),
-            "reward": reward,
-            "reward_terms": info.get("reward_terms", {}),
-            "terminated": episode.terminated,
-            "truncated": episode.truncated,
-            "reason": info.get("terminal_reason") or info.get("truncation_reason"),
-            "error": info.get("error"),
-            "timing": info.get("timing"),
-            "info": to_wire({k: v for k, v in info.items() if k not in ENV_INFO}),
-        }
-        self._frame(line, observation)
-        self.lines.append(line)
-
-    def write(self, path: str | Path) -> Path:
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            "\n".join(json.dumps(line) for line in self.lines) + "\n", encoding="utf-8"
-        )
-        self.write_pixels(path)
-        return path
-
-    def write_pixels(self, trace: Path) -> Path | None:
-        """Save the frames for `vidyagym trace render`, if recorded with `pixels=True`."""
-
-        if not self.pixels:
-            return None
-        np.savez_compressed(frames_path(trace), **self.pixels)
-        return frames_path(trace)
-
-
 def frames_path(trace: str | Path) -> Path:
     """Where a trace's frames are kept: `run.json` -> `run.frames.npz`."""
 
@@ -247,16 +143,17 @@ def record(
 
     import vidyagym
 
-    env = vidyagym.make(env_id, **options)
-    trace = TraceRecorder(
-        env,
-        env_id,
-        task_kwargs=options.get("task_kwargs"),
+    from vidyagym.wrappers import Record
+
+    env = Record(
+        vidyagym.make(env_id, record=False, **options),
+        environment=env_id,
         code=_code(env_id),
+        task_kwargs=options.get("task_kwargs"),
         frames=frames,
         pixels=pixels,
     )
-    rollout = Rollout(env, [trace])
+    rollout = Rollout(env)
     try:
         for n in range(episodes):
             rollout.run(seed=seed + n, cap=steps)
@@ -264,7 +161,7 @@ def record(
                 env.unwrapped.wait()
     finally:
         env.close()
-    return trace.write(path)
+    return env.write(path)
 
 
 def _code(env_id: str) -> str | None:

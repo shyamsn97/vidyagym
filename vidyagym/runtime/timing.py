@@ -45,7 +45,7 @@ class Limits:
     min_fps: float | None = None
     """Default: 3 x step_hz, so every observation has a new frame (needs frame times)."""
     max_frame_age_ms: float | None = None
-    """Default: one period (needs frame ages from the bridge)."""
+    """Default: one period (frame ages come from the window capture)."""
     max_latency_ms: float | None = None
     """Action-to-effect time from the latency probe; unchecked by default."""
 

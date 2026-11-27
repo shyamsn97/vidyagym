@@ -601,7 +601,6 @@ classDiagram
     class Rollout {
         <<new>>
         env: gymnasium.Env
-        recorders
         reset(seed) Episode
         step(action) float
         run(policy, seed, cap) Episode
@@ -615,16 +614,18 @@ classDiagram
         reason
         error
     }
-    class Recorder {
+    class Record {
         <<new>>
-        reset(episode, observation, info)
-        step(episode, action, observation, reward, info)
+        gymnasium.Wrapper
+        lines
+        saved
+        save() Path
+        write(path) Path
     }
-    class FrameRecorder
-    class TraceRecorder
+    class SaveFrames
     class Session {
         <<changed>>
-        env: VidyaEnv
+        env: Record
         rollout: Rollout
         handle(request) dict
         play(segments) Path
@@ -633,23 +634,23 @@ classDiagram
     Checklist --> Report
     Report --> CheckResult
     Rollout ..> Episode : produces
-    Rollout --> Recorder : calls hooks
-    Recorder <|-- FrameRecorder
-    Recorder <|-- TraceRecorder
+    Session --> Record
     Session --> Rollout
 ```
 
 Who uses them:
 
-| User | Checklist | Rollout | Recorder |
+| User | Checklist | Rollout | Wrapper |
 |---|---|---|---|
 | `qualify()` and task validity | yes | random play, do-nothing, replays, frame checks | |
 | `check_bridge()` | yes | | |
 | `Package.check()`, `doctor` | yes | | |
 | `LocalHost.runtime_check()` | yes | | |
-| `Session`, `cli play` | | yes | |
-| `cli run`, `cli frames` | | yes | `FrameRecorder` |
-| `record` (offline traces) | | yes | `TraceRecorder` |
+| `make()` (default) | | | `Record` to `~/.vidyagym/runs/` |
+| `Session`, `cli play` | | yes | `Record` to `evidence/runs/` |
+| `cli run` | | yes | `Record` (from `make()`) |
+| `cli frames` | | yes | `SaveFrames` |
+| `record` (offline traces) | | yes | `Record`, one JSONL trace |
 
 ### `Host`: one interface, local or remote
 
@@ -879,21 +880,26 @@ class Episode:
     # ret, steps, done, complete, steps_per_s
 
 class Rollout:
-    def __init__(self, env, recorders=()): ...
+    def __init__(self, env): ...
     def reset(self, seed=None, *, policy="random") -> Episode: ...
     def step(self, action) -> float: ...
     def run(self, policy=None, *, seed, cap, label="random") -> Episode: ...
 
-class Recorder:                      # hooks called by Rollout
-    def reset(self, episode, observation, info): ...
-    def step(self, episode, action, observation, reward, info): ...
+class Record(gymnasium.Wrapper):     # vidyagym.wrappers: the one recorder
+    def __init__(self, env, directory=None, *, environment=None, code=None, options=None,
+                 task_kwargs=None, frames=False, pixels=False, recorded_by=None): ...
+    lines: list[dict]                # header, then reset and step lines
+    saved: list[Path]                # per-episode recordings, with `directory`
+    def save(self) -> Path | None: ...
+    def write(self, path) -> Path: ...   # every episode as one JSONL trace
 ```
 
-`cli run`, `cli frames` (`FrameRecorder`), `traces.record` (`TraceRecorder`), task validity
-(random play, do-nothing, replays), the runner's fingerprint and frame checks, and the stepping
-in `Session` and `play` all use `Rollout`. `write_png` lives in `rollout.py`. The session's
-recording file (`evidence/runs/*.json`) is still written by `Session`, since its format (code
-hash, options, run log) is specific to qualification evidence.
+`cli run`, `cli frames`, `traces.record`, task validity (random play, do-nothing, replays), the
+runner's fingerprint and frame checks, and the stepping in `Session` and `play` all use
+`Rollout`, which only drives the environment. Recording is a wrapper: `Record` writes the trace
+lines, the per-episode recordings with code hash and options, and the `index.jsonl` run log
+that `qualify` reads, for `make()`, sessions, `play`, and `trace record` alike. `SaveFrames`
+saves PNGs for `cli frames`. `write_png` lives in `rollout.py`.
 
 ### Scaffolding without string templates
 
@@ -925,7 +931,8 @@ vidyagym/
 │                              format_report. Used by qualify, bridge check, package check, doctor,
 │                              runtime check
 ├── rollout.py      [new]      Rollout (reset/step/run any gymnasium.Env -> Episode), Episode,
-│                              Recorder hooks, FrameRecorder, write_png
+│                              write_png
+├── wrappers.py     [new]      Record (every trajectory: traces, recordings, run log), SaveFrames
 ├── session.py      [changed]  Play sessions: keep one env open and answer step/reset/end over a local
 │                              socket; start() spawns it, Session.play() runs a fixed plan. Steps
 │                              through Rollout
@@ -958,8 +965,8 @@ vidyagym/
 │   ├── PROTOCOL.md          Protocol spec (also copied into new packages)
 │   ├── __init__.py
 │   ├── codec.py             to_wire / from_wire between Gymnasium values and JSON
-│   ├── client.py   [changed]  BridgeClient: socket, JSON lines, pixel frames, hello() handshake,
-│   │                          bridge_host(), frame_option()
+│   ├── client.py   [changed]  BridgeClient: socket, JSON lines, hello() handshake,
+│   │                          bridge_host()
 │   ├── connection.py [new]    BridgeConnection: attach to a running bridge or launch the game through
 │   │                          host(), wait, log tail on failure, hello. The one copy of this logic.
 │   │                          detach() keeps the game, disconnect() drops only the socket, close()

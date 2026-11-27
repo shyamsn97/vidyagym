@@ -99,8 +99,8 @@ layer.
    build what `reset` sends.
 3. **Observations:** under random play, `frames_change` (frames are not all identical),
    `frames_follow_state` (the frame changes when the state changes), and `text_follows_state`
-   (`describe` changes when the state changes). A frame failure means the bridge sends a
-   placeholder or a stale frame; a text failure means `describe` doesn't use the state.
+   (`describe` changes when the state changes). A frame failure means the window capture shows
+   the wrong window or a game that stopped drawing (covered, minimized, a menu over the view); a text failure means `describe` doesn't use the state.
 4. **Rollouts:** each step's reward terms sum to the reward.
 5. **Timing** (the game runs live; see `docs/REAL_TIME_STEPPING.md`):
    - `schedule`: periods hold their length and few steps are late.

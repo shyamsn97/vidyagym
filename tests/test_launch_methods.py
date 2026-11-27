@@ -12,7 +12,6 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from vidyagym.bridge.client import frame_option
 from vidyagym.cli import app
 from vidyagym.host import HostServer, LocalHost, RemoteHost, auto_approve
 from vidyagym.launch import game as game_module
@@ -124,7 +123,7 @@ def test_windows_game_on_linux_can_use_steams_own_proton(steam_here, monkeypatch
 # --------------------------------------------------------------------------- launching
 
 
-def test_steam_env_method_sets_app_id_and_passes_args(tmp_path, steam_here):
+def test_steam_env_method_sets_app_id_and_plain_does_not(tmp_path, steam_here):
     package = load_manifest(env_package(tmp_path))
     handle = Game(package, via="native-steam").launch(args=["--fast"])
     try:
@@ -137,15 +136,13 @@ def test_steam_env_method_sets_app_id_and_passes_args(tmp_path, steam_here):
     state = json.loads((games_dir() / "envgame-47124.json").read_text())
     assert state["method"] == "native-steam" and state["command"][-1] == "--fast"
 
-
-def test_plain_method_sets_no_steam_env(tmp_path, steam_here):
-    package = load_manifest(env_package(tmp_path))
+    (tmp_path / "env.json").unlink()
     handle = Game(package, via="native").launch()
     try:
         assert read_env(tmp_path)["env"]["SteamAppId"] is None
     finally:
         handle.stop()
-    assert steam_here == []
+    assert steam_here == [True]
 
 
 def test_steam_client_method_adopts_and_stops_the_game(tmp_path, steam_here, monkeypatch):
@@ -183,8 +180,8 @@ def test_local_host_start_status_logs_stop(tmp_path, steam_here):
     assert not local.status("envgame-47124")["alive"]
 
 
-def test_host_service_methods_launch_via_args_and_scan_limits(tmp_path, steam_here):
-    package_dir = env_package(tmp_path)
+def test_host_service_methods_launch_via_args_window_and_scan_limits(tmp_path, steam_here):
+    package_dir = env_package(tmp_path, argv=', "{width}x{height}"')
     server = HostServer(package_dir.parent, approve=auto_approve, log=lambda m: None).start()
     try:
         client = RemoteHost(server.url, server.token)
@@ -192,7 +189,11 @@ def test_host_service_methods_launch_via_args_and_scan_limits(tmp_path, steam_he
         assert listed["recommended"] == "native-steam"
         reply = client.start("envgame", via="native", args=["--windowed"])
         assert reply["method"] == "native" and reply["command"][-1] == "--windowed"
-        assert read_env(tmp_path)["argv"] == ["--windowed"]
+        assert read_env(tmp_path)["argv"] == ["1280x720", "--windowed"]
+        client.stop(reply["instance"])
+        (tmp_path / "env.json").unlink()
+        reply = client.start("envgame", via="native", window="1024x576")
+        assert read_env(tmp_path)["argv"] == ["1024x576"]
         client.stop(reply["instance"])
         elsewhere = tmp_path / "elsewhere"
         elsewhere.mkdir()
@@ -206,7 +207,7 @@ def test_host_service_methods_launch_via_args_and_scan_limits(tmp_path, steam_he
 # --------------------------------------------------------------------------- resolution
 
 
-def test_parse_resolution():
+def test_resolution_parses_and_fills_the_launch_command(tmp_path):
     assert parse_resolution("1920x1080") == (1920, 1080)
     assert parse_resolution((640, 360)) == (640, 360)
     for bad in ("1920", "0x10", "10 x 10", (0, 5)):
@@ -214,27 +215,11 @@ def test_parse_resolution():
             parse_resolution(bad)
     with pytest.raises(ValueError):
         manifest(window="big")
-
-
-def test_window_fills_width_and_height_in_launch(tmp_path):
     m = load_manifest(env_package(tmp_path, argv=', "-w", "{width}", "-h", "{height}"'))
     assert Game(m, via="native").command(1)[-4:] == ["-w", "1280", "-h", "720"]
     assert Game(m, via="native", window="800x600").command(1)[-4:] == ["-w", "800", "-h", "600"]
     with pytest.raises(LaunchError, match="window"):
         Game(m, via="native", window="huge")
-
-
-def test_host_service_passes_the_window_through(tmp_path, steam_here):
-    package_dir = env_package(tmp_path, argv=', "{width}x{height}"')
-    server = HostServer(package_dir.parent, approve=auto_approve, log=lambda m: None).start()
-    try:
-        client = RemoteHost(server.url, server.token)
-        reply = client.start("envgame", via="native", window="1024x576")
-        assert reply["command"][-1] == "1024x576"
-        assert read_env(tmp_path)["argv"] == ["1024x576"]
-        client.stop(reply["instance"])
-    finally:
-        server.stop()
 
 
 def test_frame_from_manifest_and_per_environment(tmp_path):
@@ -254,7 +239,6 @@ def test_frame_from_manifest_and_per_environment(tmp_path):
     config = AdapterConfig(game="envgame", task="main")
     adapter = plugin.create_adapter(config)
     assert adapter.observation_space["pixels"].shape == (180, 320, 3)
-    assert frame_option(adapter.observation_space) == {"frame": [180, 320]}
     assert "state" in adapter.observation_space.spaces
     wide = plugin.create_adapter(config.model_copy(update={"options": {"frame": "640x360"}}))
     assert wide.observation_space["pixels"].shape == (360, 640, 3)

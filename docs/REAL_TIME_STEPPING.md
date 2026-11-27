@@ -249,17 +249,17 @@ Sleeping uses `time.sleep` until about 2 ms before the deadline, then spins on
 `time.perf_counter`. rtgym notes that Windows `sleep` granularity limits precision; spinning
 removes that on every platform.
 
-## Bridge protocol v2
+## Bridge protocol v3
 
 The bridge never controls time. It applies inputs and reports what it sees.
 
 ```json
-→ {"cmd": "hello", "protocol": 2}
-← {"protocol": 2, "game": "...", "capabilities": {"reset": "construct", "pixels": "bridge",
+→ {"cmd": "hello", "protocol": 3}
+← {"protocol": 3, "game": "...", "capabilities": {"reset": "construct",
      "events_lossless": true, "ready": false, "snapshot": false, "frame_times": true}}
 
 → {"cmd": "reset", "seed": 42, "options": {...}}
-← {"epoch": 3, "fingerprint": "...", "state": {...}, "info": {...}}   + pixels
+← {"epoch": 3, "fingerprint": "...", "state": {...}, "info": {...}}
    (reply once the start state is reached and stable; the game keeps running)
 
 → {"cmd": "act", "seq": 17, "action": {...}}
@@ -267,17 +267,18 @@ The bridge never controls time. It applies inputs and reports what it sees.
    (apply immediately; hold until the next act)
 
 → {"cmd": "observe"}
-← {"epoch": 3, "state": {...}, "frame_age_ms": 6.1, "frame_interval_ms": 16.7,
+← {"epoch": 3, "state": {...}, "frame_interval_ms": 16.7,
    "events": [{"seq": 40, "age_ms": 31.0, "kind": "landed", "payload": {...}}],
-   "ready": true, "tick": 1234}   + pixels
+   "ready": true, "tick": 1234}
 ```
 
 The rules:
-- `observe` returns the *newest* state and frame and must not wait for a new one. If capture is
-  slow, the bridge keeps the latest frame from a capture thread, as rtgym requires.
+- `observe` returns the *newest* state and must not wait for a new one. The bridge sends no
+  frames: VidyaGym captures the game window right after each reply, and the capture's time is
+  the frame's time.
 - `events` are all events since the previous `observe`, in order.
-- **Times are relative, never absolute.** The bridge reports `age_ms` (for events) and
-  `frame_age_ms`, measured on its own clock at reply time. VidyaGym converts them to host time as
+- **Times are relative, never absolute.** The bridge reports `age_ms` for events,
+  measured on its own clock at reply time. VidyaGym converts them to host time as
   receive time − age − half the round trip. This works even when the bridge's clock is a different
   clock, as under Wine or in another process.
 - `tick` is optional: the game's own counter, if the bridge can read it. It's reported in `info` and

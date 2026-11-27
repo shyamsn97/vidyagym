@@ -1,7 +1,7 @@
 """Playing episodes: reset with a seed, step until the episode ends, and keep what happened.
 
 `Rollout` drives one environment. Each episode is an `Episode` (actions, rewards, how it
-ended); `Recorder`s watch the steps to save frames or traces as the episode goes.
+ended); wrap the environment in `vidyagym.wrappers.Record` to keep its trace.
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 import struct
 import time
 import zlib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -60,29 +60,11 @@ class Episode:
         return self.steps / max(seconds, 1e-6)
 
 
-class Recorder:
-    """Watches a rollout. Override the hooks you need."""
-
-    def reset(self, episode: Episode, observation: Any, info: dict[str, Any]) -> None:
-        pass
-
-    def step(
-        self,
-        episode: Episode,
-        action: Any,
-        observation: Any,
-        reward: float,
-        info: dict[str, Any],
-    ) -> None:
-        pass
-
-
 class Rollout:
     """Plays episodes of `env`, one step at a time or a whole episode with a policy."""
 
-    def __init__(self, env: gym.Env, recorders: Iterable[Recorder] = ()):
+    def __init__(self, env: gym.Env):
         self.env = env
-        self.recorders = list(recorders)
         self.observation: Any = None
         self._episode: Episode | None = None
 
@@ -97,8 +79,6 @@ class Rollout:
             self.env.action_space.seed(seed)
         self.observation, info = self.env.reset(seed=seed)
         self._episode = Episode(seed, policy, fingerprint=info.get("fingerprint"))
-        for recorder in self.recorders:
-            recorder.reset(self._episode, self.observation, info)
         return self._episode
 
     def step(self, action: Any) -> float:
@@ -119,8 +99,6 @@ class Rollout:
             if truncated and info.get("truncation_reason") != "time_limit":
                 episode.error = str(info.get("error", episode.reason))
             episode.ended = time.monotonic()
-        for recorder in self.recorders:
-            recorder.step(episode, action, self.observation, reward, info)
         return reward
 
     def run(
@@ -139,34 +117,6 @@ class Rollout:
             self.step(policy())
         episode.ended = episode.ended or time.monotonic()
         return episode
-
-
-class FrameRecorder(Recorder):
-    """Save the observation frame at reset, every `every` steps, and at the end as PNGs."""
-
-    def __init__(self, directory: Path, *, every: int = 1, scale: int = 4):
-        self.directory = directory
-        self.every = every
-        self.scale = scale
-        self.saved: list[Path] = []
-
-    def reset(self, episode: Episode, observation: Any, info: dict[str, Any]) -> None:
-        self._save(0, observation)
-
-    def step(
-        self,
-        episode: Episode,
-        action: Any,
-        observation: Any,
-        reward: float,
-        info: dict[str, Any],
-    ) -> None:
-        if episode.steps % self.every == 0 or episode.done:
-            self._save(episode.steps, observation)
-
-    def _save(self, step: int, observation: Any) -> None:
-        path = self.directory / f"step{step:03d}.png"
-        self.saved.append(write_png(path, observation["pixels"], self.scale))
 
 
 def write_png(path: Path, frame: Any, scale: int = 4) -> Path:
@@ -191,4 +141,4 @@ def write_png(path: Path, frame: Any, scale: int = 4) -> Path:
     return path
 
 
-__all__ = ["Episode", "FrameRecorder", "Recorder", "Rollout", "write_png"]
+__all__ = ["Episode", "Rollout", "write_png"]

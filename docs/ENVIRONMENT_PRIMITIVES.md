@@ -67,7 +67,8 @@ flowchart LR
     User --> Make --> Env
     Env --> BA
     Env --> Tasks
-    BA -- "JSON lines + raw frames over TCP" --> Game
+    BA -- "JSON lines over TCP" --> Game
+    BA -- "window capture" --> Game
     BA --> Launch -- "runs manifest launch" --> Game
     Manifest --> BA
     Spaces --> BA
@@ -92,7 +93,7 @@ usually a `Dict` of `Discrete`, `MultiBinary`, and bounded `Box` entries.
 Every game-side bridge speaks the same protocol, specified in
 [BRIDGE_PROTOCOL.md](BRIDGE_PROTOCOL.md) (`vidyagym bridge spec`): newline-delimited JSON over
 TCP on loopback, with commands `hello`, `reset`, `act`, `observe`, `close` (and optionally
-`snapshot`/`restore`), and an optional raw frame after a reply's `pixels` header.
+`snapshot`/`restore`). Frames never cross it: VidyaGym captures the game window after each reply.
 
 ```mermaid
 sequenceDiagram
@@ -100,10 +101,10 @@ sequenceDiagram
     participant A as BridgeAdapter
     participant B as Bridge (in game)
     E->>A: reset(seed, task.reset_options(seed))
-    A->>B: {"cmd":"hello","protocol":2}
+    A->>B: {"cmd":"hello","protocol":3}
     B-->>A: capabilities
     A->>B: {"cmd":"reset","seed":0,"options":{...}}
-    B-->>A: epoch, fingerprint, state + frame
+    B-->>A: epoch, fingerprint, state
     loop every period (1 / step_hz), the game running throughout
         E->>A: act(action)
         A->>B: {"cmd":"act","seq":n,"action":{...}}
@@ -111,7 +112,8 @@ sequenceDiagram
         Note over E: agent thinks; game keeps running
         E->>A: observe() at t_capture
         A->>B: {"cmd":"observe"}
-        B-->>A: epoch, seq, state, events with age_ms, frame_age_ms + frame
+        B-->>A: epoch, seq, state, events with age_ms
+        A->>A: capture the game window
         A-->>E: Observed
         E->>E: validate, task.evaluate → reward, terminated; timing limits
     end

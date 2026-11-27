@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import json
 import string
-from pathlib import Path
 from types import SimpleNamespace
 
 import gymnasium as gym
 import numpy as np
 import pytest
+
+from vidyagym.wrappers import Record
 from typer.testing import CliRunner
 
 from tests.test_validity import counter_env, win
@@ -20,7 +21,6 @@ from vidyagym.cli import app
 from vidyagym.package import tracetools
 from vidyagym.package.docs import space_text
 from vidyagym.package.traces import (
-    TraceRecorder,
     frames_path,
     read_trace,
     replay,
@@ -63,11 +63,7 @@ def test_axes_become_discrete_with_an_exact_zero():
     assert np.all(np.diff(yaw) > 0)
     steps = np.diff(yaw)
     assert steps[5] < steps[0], "mu-law bins are finer near zero"
-
-
-def test_even_bins_and_uniform_spacing_still_have_zero():
-    config = ActionConfig.from_dict({"bins": 4, "spacing": "uniform"})
-    table = config.table("yaw", LOOK["yaw"])
+    table = ActionConfig.from_dict({"bins": 4, "spacing": "uniform"}).table("yaw", LOOK["yaw"])
     assert len(table) == 4 and 0.0 in table
 
 
@@ -93,21 +89,15 @@ def test_axis_overrides_and_precedence():
     assert ActionMap(LOOK, resolve_actions(declared, False)).space is LOOK
 
 
-@pytest.mark.parametrize(
-    ("data", "match"),
-    [
+def test_bad_action_configs_are_rejected():
+    for data, match in (
         ({"bins": 1}, "bins"),
         ({"spacing": "log"}, "spacing"),
         ({"axes": {"yaw": {"low": 3, "high": 1}}}, "low"),
         ({"colour": 1}, "unknown"),
-    ],
-)
-def test_bad_action_config_is_rejected(data, match):
-    with pytest.raises(ActionConfigError, match=match):
-        ActionConfig.from_dict(data)
-
-
-def test_vector_and_unbounded_boxes_are_rejected():
+    ):
+        with pytest.raises(ActionConfigError, match=match):
+            ActionConfig.from_dict(data)
     with pytest.raises(ActionConfigError, match="scalar"):
         ActionMap(gym.spaces.Dict({"look": gym.spaces.Box(-1, 1, (2,))}))
     with pytest.raises(ActionConfigError, match="unbounded"):
@@ -151,52 +141,28 @@ class Looker(DummyAdapter):
         return super().act(1 if yaw > 0 else 2 if yaw < 0 else 0)
 
 
-def test_env_exposes_bins_and_sends_values():
+def test_env_exposes_bins_sends_values_and_records_the_tables():
     config = AdapterConfig(game="dummy", task="counter", timing=TIMING)
     adapter = Looker(config)
     env = VidyaEnv(adapter, CounterTask(), config, capabilities=CAPABILITIES)
+    env = trace = Record(env, environment="dummy/counter")
+    rollout = Rollout(env)
     try:
         assert env.action_space["yaw"] == gym.spaces.Discrete(11)
         noop = env.noop_action
         assert env.action_space.contains(noop)
         assert env.action_map.decode(noop)["yaw"] == 0.0
-        env.reset(seed=0)
-        env.step({**noop, "yaw": 10})
-        env.step(noop)
+        rollout.reset(0)
+        rollout.step({**noop, "yaw": 10})
+        rollout.step(noop)
         assert any(float(sent["yaw"]) == 10.0 for sent in adapter.sent)
         assert all(LOOK.contains(sent) for sent in adapter.sent)
-    finally:
-        env.close()
-
-
-def test_trace_header_records_the_tables():
-    config = AdapterConfig(game="dummy", task="counter", timing=TIMING)
-    env = VidyaEnv(Looker(config), CounterTask(), config, capabilities=CAPABILITIES)
-    trace = TraceRecorder(env, "dummy/counter")
-    rollout = Rollout(env, [trace])
-    try:
-        rollout.reset(0)
-        rollout.step(env.noop_action)
     finally:
         env.close()
     head = trace.lines[0]
     assert head["actions"]["bins"] == 11
     assert len(head["actions"]["tables"]["yaw"]) == 11
     assert isinstance(trace.lines[-1]["action"]["yaw"], int)
-
-
-def test_manifest_rejects_bad_actions(tmp_path):
-    from vidyagym.package.manifest import ManifestError, load_manifest
-    from vidyagym.package.scaffold import scaffold
-
-    root = tmp_path / "vidyagym-look"
-    scaffold("look", root)
-    manifest = root / "vidyagym.yaml"
-    manifest.write_text(manifest.read_text() + "actions: {bins: 1}\n")
-    with pytest.raises(ManifestError, match="bins"):
-        load_manifest(root)
-    manifest.write_text(manifest.read_text().replace("actions: {bins: 1}", "actions: {bins: 7}"))
-    assert load_manifest(root).descriptor().actions == {"bins": 7}
 
 
 # --------------------------------------------------------------------------- traces
@@ -216,8 +182,8 @@ class Crashes(DummyAdapter):
 def crashed_trace():
     config = AdapterConfig(game="dummy", task="counter", timing=TIMING)
     env = VidyaEnv(Crashes(config), CounterTask(), config, capabilities=CAPABILITIES)
-    trace = TraceRecorder(env, "dummy/counter", frames=True)
-    rollout = Rollout(env, [trace])
+    env = trace = Record(env, environment="dummy/counter", frames=True)
+    rollout = Rollout(env)
     try:
         rollout.run(lambda: 1, seed=0, cap=10)
     finally:
@@ -289,10 +255,7 @@ def test_trace_record_pixels_and_render(tmp_path):
         app, ["trace", "render", str(tmp_path / "none.jsonl"), "--out", "x.png"]
     )
     assert missing.exit_code != 0
-
-
-def test_render_without_frames_says_how_to_record_them(tmp_path):
-    trace = tmp_path / "t.jsonl"
+    trace = tmp_path / "unframed.jsonl"
     trace.write_text(json.dumps({"type": "header"}) + "\n")
     with pytest.raises(tracetools.RenderError, match="--pixels"):
         tracetools.render(trace, tmp_path / "x.png")
@@ -412,13 +375,6 @@ def test_text_spaces_are_described_without_control_characters():
     assert "letters" in text and "digits" in text
 
 
-def test_package_root_and_runs_dir_follow_the_package(tmp_path, monkeypatch):
-    from vidyagym.session import package_root, runs_dir
-
-    monkeypatch.chdir(tmp_path)
-    assert runs_dir("dummy/counter") == package_root("dummy/counter") / "evidence" / "runs"
-
-
 def test_multi_file_install_places_every_file(tmp_path):
     from vidyagym.package.install import place
     from vidyagym.package.manifest import load_manifest
@@ -439,18 +395,6 @@ def test_multi_file_install_places_every_file(tmp_path):
     game.mkdir()
     place(load_manifest(root), game)
     assert (game / "mods" / "a" / "a.dll").is_file() and (game / "mods" / "a" / "a.json").is_file()
-
-
-def test_docs_check_reports_stale_docs(tmp_path):
-    from vidyagym.package.scaffold import scaffold
-
-    root = tmp_path / "vidyagym-docs"
-    scaffold("docs", root)
-    assert runner.invoke(app, ["docs", str(root)]).exit_code == 0
-    assert runner.invoke(app, ["docs", str(root), "--check"]).exit_code == 0
-    (root / "README.md").write_text("edited\n")
-    stale = runner.invoke(app, ["docs", str(root), "--check"])
-    assert stale.exit_code == 1 and "README.md" in stale.output
 
 
 def test_qualify_show_prints_a_saved_report(tmp_path):
@@ -474,18 +418,22 @@ def test_qualify_show_prints_a_saved_report(tmp_path):
 # --------------------------------------------------------------------------- bridge send
 
 
-def test_bridge_send_and_watch(tmp_path):
+def test_bridge_send_and_watch(tmp_path, monkeypatch):
+    from tests.test_bridge import write_package
+    from vidyagym.package import load_manifest
+
     with FakeBridgeServer() as server:
         port = str(server.port)
-        hello = runner.invoke(app, ["bridge", "send", '{"cmd": "hello", "protocol": 2}', "--port", port])
+        hello = runner.invoke(app, ["bridge", "send", '{"cmd": "hello", "protocol": 3}', "--port", port])
         assert hello.exit_code == 0, hello.output
         assert json.loads(hello.output)["game"] == "fake-jump"
     with FakeBridgeServer() as server:
-        port = str(server.port)
+        manifest = load_manifest(write_package(tmp_path, port=server.port))
+        monkeypatch.setattr("vidyagym.bridge.tools.package_manifest", lambda adapter: manifest)
         frame = tmp_path / "f.png"
-        observed = runner.invoke(app, ["bridge", "send", "--port", port, "--frame", str(frame)])
+        observed = runner.invoke(app, ["bridge", "send", "fakejump", "--frame", str(frame)])
         assert observed.exit_code == 0, observed.output
-        assert '"hash"' in observed.output and frame.is_file()
+        assert '"state"' in observed.output and frame.is_file()
     with FakeBridgeServer() as server:
         watched = runner.invoke(
             app,
@@ -497,29 +445,24 @@ def test_bridge_send_and_watch(tmp_path):
     assert refused.exit_code == 1 and "nothing accepts connections" in refused.output
 
 
-def test_watch_flags_a_frame_that_stops_following_the_game():
+def test_watch_flags_a_window_that_stops_following_the_game():
     from vidyagym.bridge.tools import watch
 
     frame = np.zeros((2, 2, 3), np.uint8)
-    replies = iter([({"frames": n}, frame) for n in range(1, 10)])
-    client = SimpleNamespace(request=lambda message: next(replies))
-    rows = list(watch(client, 0.0, 0.0, sleep=lambda s: None))
-    assert len(rows) == 1
-    client = SimpleNamespace(request=lambda message: next(replies))
-    rows = []
-    for row in watch(client, 10.0, 0.0, sleep=lambda s: None):
-        rows.append(row)
-        if len(rows) == 4:
-            break
-    assert [row["frozen"] for row in rows] == [False, False, True, True]
-    paused = iter([({"frames": 5}, frame)] * 4)
-    client = SimpleNamespace(request=lambda message: next(paused))
-    rows = []
-    for row in watch(client, 10.0, 0.0, sleep=lambda s: None):
-        rows.append(row)
-        if len(rows) == 4:
-            break
-    assert not any(row["frozen"] for row in rows)
+
+    def rows(replies, seconds=10.0):
+        client = SimpleNamespace(request=lambda message: next(replies))
+        found = []
+        for row in watch(client, seconds, 0.0, capture=lambda: frame, sleep=lambda s: None):
+            found.append(row)
+            if len(found) == 4:
+                break
+        return found
+
+    replies = iter([{"frames": n} for n in range(1, 10)])
+    assert len(rows(replies, seconds=0.0)) == 1
+    assert [row["frozen"] for row in rows(replies)] == [False, False, True, True]
+    assert not any(row["frozen"] for row in rows(iter([{"frames": 5}] * 4)))
 
 
 def test_um_passthrough_reaches_the_knowledge_base():
