@@ -1,15 +1,5 @@
-.PHONY: clean clean-build clean-pyc clean-test coverage dist docs help install lint lint/flake8
-	{%- if cookiecutter.use_black == 'y' %} lint/black{% endif %}
+.PHONY: clean clean-build clean-pyc clean-test help install lint test test-slow test-all
 .DEFAULT_GOAL := help
-
-define BROWSER_PYSCRIPT
-import os, webbrowser, sys
-
-from urllib.request import pathname2url
-
-webbrowser.open("file://" + pathname2url(os.path.abspath(sys.argv[1])))
-endef
-export BROWSER_PYSCRIPT
 
 define PRINT_HELP_PYSCRIPT
 import re, sys
@@ -22,15 +12,13 @@ for line in sys.stdin:
 endef
 export PRINT_HELP_PYSCRIPT
 
-BROWSER := python -c "$$BROWSER_PYSCRIPT"
-
+help: ## show available targets
+	@python3 -c "$$PRINT_HELP_PYSCRIPT" < $(MAKEFILE_LIST)
 
 clean: clean-build clean-pyc clean-test ## remove all build, test, coverage and Python artifacts
 
 clean-build: ## remove build artifacts
-	rm -fr build/
-	rm -fr dist/
-	rm -fr .eggs/
+	rm -fr build/ dist/ .eggs/
 	find . -name '*.egg-info' -exec rm -fr {} +
 	find . -name '*.egg' -exec rm -f {} +
 
@@ -41,35 +29,20 @@ clean-pyc: ## remove Python file artifacts
 	find . -name '__pycache__' -exec rm -fr {} +
 
 clean-test: ## remove test and coverage artifacts
-	rm -fr .tox/
-	rm -f .coverage
-	rm -fr coverage/
-	rm -fr .pytest_cache
+	rm -fr .tox/ .coverage coverage/ .pytest_cache
 
-lint: ## check style with flake8
-	isort --profile black vidyagym
-	black vidyagym
-	flake8 vidyagym
+lint: ## check style and import boundaries
+	ruff check vidyagym tests
+	lint-imports
 
-install: clean lint
-	python -m pip install . --upgrade
+install: clean lint ## install package locally
+	python3 -m pip install . --upgrade
 
-doc:
-	rm -r docs/reference/
-	pdocs as_markdown vidyagym -o docs/reference
-	rm docs/reference/vidyagym/index.md
-	cp examples/*.ipynb docs/examples/
-	cp README.md docs/index.md
+test: ## run fast default unit suite
+	python3 -m pytest -q
 
-serve-docs:
-	mkdocs serve
+test-slow: ## run slow timing, qualification, and bridge integration tests
+	python3 -m pytest -m slow -q
 
-commit: install test doc
-	git add .
-	git commit -a
-
-test:
-	python -m pytest --cov=vidyagym/ --cov-report html:tests/cov-report tests/
-
-test-html: test
-	$(BROWSER) tests/cov-report/index.html
+test-all: ## run all non-Docker, non-live-game tests
+	python3 -m pytest -m "not docker and not live_game" -q

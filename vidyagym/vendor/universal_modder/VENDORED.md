@@ -1,7 +1,7 @@
 # Vendored: universal-modder
 
 - **Upstream:** https://github.com/rehan-remade/universal-modder
-- **Revision:** `15d6f9d5fbd32de9b1884f29ddec3be9133bd912` (version 0.2.0, committed 2026-09-30)
+- **Revision:** `a34eae75732d7fd5e7810abde188063e72829525` (version 0.2.0, committed 2026-11-18)
 - **License:** MIT, see `LICENSE` in this directory. Copyright remains with the upstream authors.
 
 universal-modder is not published on PyPI, and PyPI rejects direct git dependencies, so the parts VidyaGym

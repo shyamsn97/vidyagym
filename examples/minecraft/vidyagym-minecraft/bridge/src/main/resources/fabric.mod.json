@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "vidyagym_bridge",
+  "version": "${version}",
+  "name": "VidyaGym bridge",
+  "description": "Speaks the VidyaGym bridge protocol (v3) for the parkour environment.",
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.vidyagym.minecraft.BridgeMod"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "fabric-api": "*",
+    "minecraft": "1.21.1",
+    "java": ">=21"
+  }
+}

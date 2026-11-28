@@ -1,0 +1,70 @@
+# vidyagym.yaml: read by `vidyagym install`, the launcher, and make(). Schema: `vidyagym schema`.
+id: minecraft
+display_name: Minecraft Java Edition
+# What the game binary is (windows | macos | linux | any); picks native or Proton.
+platform: any
+# Host tools checked by install, e.g. ["java>=21"].
+requires: ["java>=21"]
+# Candidate game install dirs, first existing wins; ~ and $VARS expand.
+game_dir: ["~/Library/Application Support/minecraft", "~/.minecraft", "$APPDATA/.minecraft"]
+# Builds the bridge, run in this directory, e.g. ["./gradlew", "build"].
+build: ["bridge/gradlew", "-p", "bridge", "build", "--no-daemon", "-q"]
+# Copies built files into game_dir: one {from: bridge/build/libs/*.jar, to: mods/}, or a list.
+# install: {}
+# Starts game + bridge, run in this directory. Expands {port}, {game_dir}, {python}, {steam},
+# and {width} {height} from window. `vidyagym new --game` fills in the game's executable.
+launch: ["bash", "bridge/launch.sh", "{port}", "{width}", "{height}"]
+# Game window size (WIDTHxHEIGHT) for {width} and {height}; make(..., window="1920x1080") overrides.
+window: 640x360
+# Size of the pixels observation (WIDTHxHEIGHT); VidyaGym scales its capture of the game window to
+# it. make(..., frame="640x360") overrides.
+frame: 128x128
+# How launch is started: a method from `vidyagym host methods <id>` (native, native-steam,
+# steam, proton, proton-steam), or auto for the recommended one.
+launch_via: native
+port: 7777
+# Steam games: the app id (`vidyagym new --game` fills it in). Enables the *-steam methods,
+# which start Steam first and set SteamAppId, and steam, where the Steam client starts the game.
+# steam_app: 730
+# Fingerprints proven compatible with this adapter. Leave unverified until qualification establishes
+# exact game/source/artifact identities.
+compatibility:
+  status: unverified
+# The game install, its Steam userdata, and settings_dirs are snapshotted before each launch and
+# restored after it. List here only paths under game_dir the game may keep changing, e.g. logs/*.
+# game_writes: []
+# The dev client keeps its settings and world in the package's .vidyagym/run, never in game_dir.
+settings_dirs: []
+# Seconds: game boot to bridge listening; longest reset; longest step (a slower step ends the
+# episode as step_timeout).
+ready_timeout_s: 420
+reset_timeout_s: 120
+step_timeout_s: 30
+# The decision clock (docs/REAL_TIME_STEPPING.md). The game always runs live. Real-time games:
+# step_hz decisions per second (the game's tick rate or less). Turn-based or animated games:
+# `until: ready`, so a step returns once the game accepts input again (one step, one decision).
+timing:
+  step_hz: 5
+  until: period
+# Continuous (Box) actions become Discrete choices of values; make(..., actions=...) overrides.
+# actions:
+#   bins: 11            # values per axis
+#   spacing: mu_law     # or uniform
+#   axes: {yaw: {bins: 15}, pitch: {bins: 7, low: -5, high: 5}}
+tasks:
+  parkour: Sprint and jump across floating platforms from the lime start pad to the gold goal pad without falling; layout, blocks, effects, world, camera, reward and limits are all task_kwargs.
+# Known limitations, shown in README.md and INSTALLATION.md.
+notes:
+  - "Runs Minecraft Java 1.21.1 as a Fabric development client (Loom `runClient`, Fabric Loader 0.16.14, Fabric API 0.116.18): an offline dev player in this package's .vidyagym/run, so your .minecraft worlds, options and mods are never loaded or changed. The first build downloads Minecraft 1.21.1 and the Fabric toolchain from Mojang and maven.fabricmc.net into the Gradle cache."
+  - "Every episode setting is a task_kwargs argument of the parkour task (see src/vidyagym_minecraft/tasks.py, class Parkour): course size, gaps, height changes, sideways drift, platform sizes, block palette, start/goal blocks, origin, max jump, fixed or seeded layout or a fully custom course; player gamemode, health, food and potion effects; time of day, weather, fall damage; spawn yaw/pitch, FOV, HUD, render distance; max_steps, fall depth and every reward term."
+  - "A 640x360 game window opens while the environment runs (larger windows make macOS window capture slower than the 5 Hz decision period); keep it on screen and unminimised."
+  - "Real time at 5 decisions per second (4 game ticks per step): actions are held keys (forward, back, left, right, jump, sprint, sneak) plus a camera turn in degrees per step. The game is never paused, so runs are not bit-reproducible (deterministic is not claimed); same-seed resets do rebuild the same course (seeded_reset)."
+  - "Verified on macOS 13.5 arm64 with Homebrew OpenJDK 21. The launch script is bash; Linux should work but is untested, Windows needs WSL or Git Bash."
+  - "Falling below the course (lowest platform minus fall_depth) ends the episode; with the defaults fall damage, mobs, weather changes and the day cycle are off."
+# Extra "symptom": "fix" entries for INSTALLATION.md.
+troubleshooting:
+  "bridge never listens / ready timeout on the first run": "The first launch builds the mod and downloads Minecraft 1.21.1 with its assets into the Gradle cache, which can take several minutes on a slow connection; read `vidyagym host logs <instance>` for '[vidyagym] bridge listening'."
+  "Gradle fails with an unsupported Java version": "Install a JDK 21 (e.g. `brew install openjdk@21`) or set JAVA_HOME to one; bridge/launch.sh prefers Java 21 when /usr/libexec/java_home or Homebrew has it."
+  "ContractViolation ... stale observation": "Window capture is slower than the decision period on this machine. Run `vidyagym timing calibrate minecraft/parkour` and lower `timing.step_hz`, or keep the window small (`window: 640x360`)."
+  "frames are black or show another window": "Grant your terminal Screen Recording permission (System Settings > Privacy & Security) and keep the Minecraft window visible."
+  "Port 7777 already in use": "Another instance is still running; stop it with `vidyagym host stop --all` or change `port` in vidyagym.yaml."

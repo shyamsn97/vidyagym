@@ -7,6 +7,7 @@ The template (`package/template/`) is a real, working package with id `template`
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import re
@@ -17,7 +18,7 @@ from typing import Any
 
 import yaml
 
-from vidyagym import __version__
+from vidyagym._version import __version__
 from vidyagym.package.manifest import MANIFEST_NAME, Manifest, load_manifest
 from vidyagym.package.package import module_name
 
@@ -131,9 +132,9 @@ def _copy_as(
 
 
 def _detect_platform(adapter_id: str, game_dir: str, log: Callable[[str], None]) -> str:
-    from vidyagym.host import in_sandbox
-    from vidyagym.launch.detect import detect_game
+    from vidyagym.runtime.launch.detect import detect_game
 
+    in_sandbox = importlib.import_module("vidyagym.runtime.host").in_sandbox
     if in_sandbox():
         log(
             f"note: the game is on the host; run `vidyagym platform --game {adapter_id}` "
@@ -150,12 +151,12 @@ def _detect_platform(adapter_id: str, game_dir: str, log: Callable[[str], None])
     return platform
 
 
-def scan_game(query: str, log: Callable[[str], None] = print) -> dict[str, Any] | None:
+def scan_via_host(query: str, log: Callable[[str], None] = print) -> dict[str, Any] | None:
     """`vidyagym games scan` of the game (on the host in the sandbox), or None if it fails."""
 
-    from vidyagym.host import host
-    from vidyagym.launch.game import LaunchError
+    from vidyagym.runtime.launch.game import LaunchError
 
+    host = importlib.import_module("vidyagym.runtime.host").host
     try:
         return host().scan(query)
     except LaunchError as exc:
@@ -166,8 +167,7 @@ def scan_game(query: str, log: Callable[[str], None] = print) -> dict[str, Any] 
 def scanned_fields(report: dict[str, Any]) -> dict[str, Any]:
     """The vidyagym.yaml fields a `games scan` report determines."""
 
-    from vidyagym.games import draft_manifest
-
+    draft_manifest = importlib.import_module("vidyagym.builder.discovery").draft_manifest
     draft = draft_manifest(report)
     fields: dict[str, Any] = {}
     if draft.steam_app is not None:
@@ -201,9 +201,13 @@ def scaffold(
     root = Path(directory).expanduser().resolve()
     if (root / MANIFEST_NAME).exists() and not force:
         raise FileExistsError(f"{root / MANIFEST_NAME} already exists")
-    report = scan_game(game or game_dir, log) if (game or game_dir) else None
+    report = scan_via_host(game or game_dir, log) if (game or game_dir) else None
     if game and report is None:
         raise FileNotFoundError(f"no installed game matches {game!r}; try `vidyagym games list`")
+    if report is not None and report.get("host_supported") is False:
+        from vidyagym.runtime.launch.launchers import UnsupportedPlatform
+
+        raise UnsupportedPlatform(report["host_support_error"])
     fields: dict[str, Any] = {}
     if report is not None:
         game_dir = game_dir or report["path"]
@@ -218,7 +222,7 @@ def scaffold(
             log(f"  {key}: {value}")
     if platform is None:
         platform = _detect_platform(adapter_id, game_dir, log) if game_dir else "any"
-    from vidyagym.bridge import __file__ as bridge_init
+    from vidyagym.runtime.bridge import __file__ as bridge_init
     from vidyagym.package.docs import write_docs
 
     _copy_as(load_manifest(TEMPLATE), adapter_id, root, exist_ok=True)
@@ -242,6 +246,14 @@ def scaffold(
         Path(bridge_init).parent / "PROTOCOL.md", root / "bridge" / "PROTOCOL.md"
     )
     load_manifest(root)
+    from vidyagym.package.bundle import record_creation_step
+
+    record_creation_step(
+        root,
+        adapter_id,
+        "scaffold",
+        f"scaffolded {adapter_id} (platform={platform}, task={task})",
+    )
     written = sorted(
         path
         for path in root.rglob("*")
@@ -298,4 +310,53 @@ def copy_package(
                 line.replace(f"vidyagym-{adapter_id}", "").replace(new_module, "")
             )
         ]
+    from vidyagym.package.bundle import record_creation_step
+
+    record_creation_step(
+        target,
+        adapter_id,
+        "scaffold",
+        f"copied from {old.id}",
+    )
     return target, remaining
+
+
+def create_package(
+    adapter_id: str,
+    *,
+    directory: Path | None = None,
+    platform: str | None = None,
+    game: str | None = None,
+    game_dir: str | None = None,
+    port: int | None = None,
+    task: str = "main",
+    display_name: str | None = None,
+    source: Path | None = None,
+    force: bool = False,
+    log: Callable[[str], None] = lambda _line: None,
+) -> list[str]:
+    """Scaffold a new package or copy from an existing one; return output lines."""
+    if source is not None:
+        root, remaining = copy_package(
+            source, adapter_id, directory, port=port, display_name=display_name
+        )
+        lines = [str(root)]
+        if remaining:
+            lines.append("still named after the source:\n  " + "\n  ".join(remaining))
+        return lines
+    try:
+        written = scaffold(
+            adapter_id,
+            directory or Path(f"vidyagym-{adapter_id}"),
+            platform=platform,
+            port=port or 7777,
+            task=task,
+            display_name=display_name,
+            game_dir=game_dir,
+            game=game,
+            force=force,
+            log=log,
+        )
+    except FileExistsError as exc:
+        raise FileExistsError(f"{exc} (use --force)") from exc
+    return [str(path) for path in written]

@@ -175,9 +175,15 @@ verified run in the real game, but not one the building agent played.
 
 ### 7. Jev policy and `legal_actions`
 
-Jev is the fast model from the RealtimeBench results in [REAL_TIME_RESEARCH.md](REAL_TIME_RESEARCH.md).
-`~/Code/jevgym` (DecisionWorld) already drives Gymnasium environments with it through
-`decisionworld.Policy` and `JevActionClient`, so VidyaGym only needs a thin factory.
+Jev is the fast model discussed in the archived
+[real-time research](archive/REAL_TIME_RESEARCH.md).
+VidyaGym's built-in factory is `vidyagym.gym.policies.jev:jev`. It uses DecisionWorld's
+`JevActionClient` and the TypeSafe SDK:
+
+```bash
+pip install "jevgym[jev]"
+vidyagym play sts2/combat --policy jev --seed 3 --episodes 3 --max-steps 500
+```
 
 It's cheaper because each hand-played step is a full Claude Code turn that re-reads the agent's whole
 context (well over 100K tokens late in a build). A Jev decision is one small request with the observation
@@ -185,7 +191,7 @@ text and the move list. Turn-based games wait for the policy, so Jev's latency d
 real-time game each call has to fit inside one period, or steps are flagged late.
 
 Jev chooses among named actions, and a `Dict` action space mostly holds illegal combinations at any
-moment. Neither VidyaGym nor DecisionWorld has a legal-moves hook, so add an optional one to `Task`:
+moment. A task used with `--policy jev` must implement:
 
 ```python
 class Task(Protocol):
@@ -195,44 +201,56 @@ class Task(Protocol):
                          "Play Bash (2 energy) at Leaf Slime (13/13 HP)")}."""
 ```
 
-With it, one generic factory serves every game:
+The built-in factory reads `observation["text"]`, calls `legal_actions`, and asks Jev to choose exactly
+one listed move. A single move bypasses the model call. Missing or empty legal actions fail explicitly.
+
+The current CLI configures the run, but not Jev itself:
+
+```text
+--seed          episode seed
+--episodes      number of attempts
+--max-steps     per-episode limit
+--record        explicit recording path
+--option        environment/task options
+```
+
+Programmatic callers can provide a DecisionWorld-compatible client and custom instructions:
 
 ```python
-# vidyagym/policies/jev.py
-import asyncio
+from vidyagym.gym.policies.jev import jev
 
-from decisionworld import JevActionClient, Policy
-from typesafe_sdk import AsyncTypeSafeClient
+policy = jev(
+    env,
+    client=my_client,
+    instructions="Prioritize survival, then maximize damage to the boss.",
+)
+```
 
+Until first-class JEV CLI flags are implemented, wrap it in a policy factory:
 
-def jev(env):
-    client = JevActionClient(AsyncTypeSafeClient())
-    task = env.unwrapped.task
+```python
+# policies/boss.py
+from vidyagym.gym.policies.jev import jev
 
-    def act(observation):
-        moves = task.legal_actions(observation)
-        policy = Policy(
-            env.observation_space,
-            env.action_space,
-            client=client,
-            instructions=f"{task.describe()}\nPick the move most likely to win.",
-            criteria={move: text for move, (_, text) in moves.items()},
-            decode=lambda move: moves[move][0],
-            state_encoder=lambda obs, info: obs["text"],
-        )
-        return asyncio.run(policy.act(observation)).action
-
-    return act
+def factory(env):
+    return jev(
+        env,
+        instructions="Prioritize survival, then maximize damage to the boss.",
+    )
 ```
 
 ```bash
-vidyagym play sts2/combat --policy vidyagym.policies.jev:jev --seed 3
+vidyagym play sts2/combat --policy policies/boss.py:factory --seed 3
 ```
 
-The hook also helps `qualify`. Its random play samples the whole action space; the STS2 agent measured that
-random play dies in 28–58 steps, mostly on illegal moves. Sampling legal actions makes a fairer baseline.
-And "Jev beats random" is a cheap learnability check: if a fast model reading the observation text can't
-beat random, the observation or reward is probably missing something.
+The desired first-class CLI surface is `--policy-instructions`, repeatable `--policy-option KEY=VALUE`,
+and `--policy-config PATH`. Recordings and qualification evidence must include the resolved policy
+configuration, backend/client identity, and instructions digest so policy changes cannot reuse stale
+evidence.
+
+`legal` is the random legal-action baseline. "Jev beats legal" is a cheap learnability check: if a fast
+model reading the observation text cannot beat that baseline, the observation, action descriptions, or
+reward likely omit important information.
 
 ### 8. Categorical actions by default
 

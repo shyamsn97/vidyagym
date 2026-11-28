@@ -1,15 +1,14 @@
-"""Runtime contracts and the shared Gymnasium environment."""
+"""Real-game runtime specifications, operations, and catalog interfaces."""
 
-from .contracts import AdapterPlugin, GameAdapter, SimplePlugin, Task
-from .env import ContractViolation, StepValidator, VidyaEnv, require_observations
+from .catalog import PackageCatalog
+from .operations import GameOperations
+from .specs import BridgeSpec, CaptureOptions, LaunchOptions, LaunchSpec
 
 __all__ = [
-    "AdapterPlugin",
-    "ContractViolation",
-    "GameAdapter",
-    "SimplePlugin",
-    "StepValidator",
-    "Task",
-    "VidyaEnv",
-    "require_observations",
+    "BridgeSpec",
+    "CaptureOptions",
+    "GameOperations",
+    "LaunchOptions",
+    "LaunchSpec",
+    "PackageCatalog",
 ]

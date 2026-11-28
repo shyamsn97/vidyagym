@@ -1,7 +1,7 @@
 # vidyagym.yaml: read by `vidyagym install`, the launcher, and make(). Schema: `vidyagym schema`.
 id: template
 display_name: Template
-# What the game binary is (windows | macos | linux | any); picks native, CrossOver, or Proton.
+# What the game binary is (windows | macos | linux | any); picks native or Proton.
 platform: any
 # Host tools checked by install, e.g. ["java>=21"].
 requires: []
@@ -20,12 +20,16 @@ window: 1280x720
 # it. make(..., frame="640x360") overrides.
 frame: 128x128
 # How launch is started: a method from `vidyagym host methods <id>` (native, native-steam,
-# steam, crossover, crossover-steam, proton, proton-steam), or auto for the recommended one.
+# steam, proton, proton-steam), or auto for the recommended one.
 launch_via: auto
 port: 7777
 # Steam games: the app id (`vidyagym new --game` fills it in). Enables the *-steam methods,
 # which start Steam first and set SteamAppId, and steam, where the Steam client starts the game.
 # steam_app: 730
+# Fingerprints proven compatible with this adapter. Leave unverified until qualification establishes
+# exact game/source/artifact identities.
+compatibility:
+  status: unverified
 # The game install, its Steam userdata, and settings_dirs are snapshotted before each launch and
 # restored after it. List here only paths under game_dir the game may keep changing, e.g. logs/*.
 # game_writes: []

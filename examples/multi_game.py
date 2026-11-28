@@ -1,9 +1,8 @@
 """Every game environment on this machine: how each one runs here, then play them all.
 
 For each installed environment this finds the game, reads the platform its binaries are built for,
-and picks how to launch it on this host: native, CrossOver (Windows games on macOS), or Proton
-(Windows games on Linux), with or without Steam. Then it plays each one with random legal actions,
-one after another or all at once.
+and picks how to launch it on this host: native, or Proton for Windows games on Linux, with or
+without Steam. Then it plays each one with random legal actions, one after another or all at once.
 
     python examples/multi_game.py                     # every environment this host can run
     python examples/multi_game.py sts2 cs2            # just these
@@ -20,16 +19,16 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 import vidyagym
-from vidyagym.launch.detect import detect_game, host_info
-from vidyagym.launch.game import LaunchError
-from vidyagym.launch.launchers import UnsupportedPlatform
-from vidyagym.launch.methods import resolve
+from vidyagym.gym.policies import legal_policy
+from vidyagym.gym.registry import descriptors
+from vidyagym.gym.rollout import Rollout
 from vidyagym.package.install import read_receipt
 from vidyagym.package.package import Package
 from vidyagym.paths import installs_dir
-from vidyagym.policies import legal_policy
-from vidyagym.registry import descriptors
-from vidyagym.rollout import Rollout
+from vidyagym.runtime.launch.detect import detect_game, host_info
+from vidyagym.runtime.launch.game import LaunchError
+from vidyagym.runtime.launch.launchers import UnsupportedPlatform
+from vidyagym.runtime.launch.methods import resolve
 
 
 @dataclass

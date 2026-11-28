@@ -132,7 +132,7 @@ implements `GameAdapter` for all of them. The Python environment does not need t
 The game runs live at its own speed. VidyaGym never pauses, slows, advances, or reads the game's
 clock; it owns a decision clock on the host instead (an elastic schedule from
 [rtgym](https://github.com/yannbouteiller/rtgym), MIT), and the bridge only applies inputs and
-reports what the game shows, with ages ([REAL_TIME_STEPPING.md](REAL_TIME_STEPPING.md)):
+reports what the game shows, with ages:
 
 ```text
 step(A_k):

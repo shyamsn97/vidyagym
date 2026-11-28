@@ -5,7 +5,7 @@ from pathlib import Path
 import gymnasium as gym
 import numpy as np
 
-from vidyagym import SimplePlugin
+from vidyagym.package.plugin import plugin_from_manifest
 
 from .tasks import TASKS
 
@@ -35,7 +35,7 @@ ACTION_SPACE = gym.spaces.Dict({"move": gym.spaces.Discrete(3)})
 # The action that does nothing; qualification checks that doing nothing earns nothing.
 NOOP_ACTION = {"move": 0}
 
-plugin = SimplePlugin.from_manifest(
+plugin = plugin_from_manifest(
     MANIFEST,
     observation_space=OBSERVATION_SPACE,
     action_space=ACTION_SPACE,

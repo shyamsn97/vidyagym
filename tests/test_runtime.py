@@ -1,194 +1,108 @@
-"""`vidyagym runtime check/setup` against a fake CrossOver whose tools create the same files."""
+"""Native and Proton runtime readiness checks."""
 
 from __future__ import annotations
 
-import os
-import stat
-from pathlib import Path
-
 import pytest
 
-from vidyagym.host import HostError, HostServer
-from vidyagym.launch import runtime
-from vidyagym.launch.game import expand_command
-from vidyagym.launch.launchers import CrossOverLauncher
+from vidyagym.runtime.launch import runtime
 from vidyagym.package.manifest import load_manifest
 
-CXBOTTLE = """#!/bin/sh
-echo "cxbottle $*" >> "$FAKE_CX_LOG"
-mkdir -p "$VIDYAGYM_CROSSOVER_BOTTLES/$2/drive_c"
-"""
-
-WINE = r"""#!/bin/sh
-echo "wine $*" >> "$FAKE_CX_LOG"
-steam="$VIDYAGYM_CROSSOVER_BOTTLES/$2/drive_c/Program Files (x86)/Steam"
-case "$3" in
-  *SteamSetup.exe) mkdir -p "$steam" && touch "$steam/steam.exe" ;;
-  *steam.exe)
-    mkdir -p "$steam/config"
-    printf '"users"\n{\n\t"7656"\n\t{\n\t\t"AccountName"\t\t"me"\n\t}\n}\n' \
-      > "$steam/config/loginusers.vdf" ;;
-esac
-"""
-
 MANIFEST = """\
-id: cs2-aim
-platform: windows
+id: native-game
+platform: any
 port: 7790
 steam_app: 730
-launch: ["{game_dir}/game/bin/win64/cs2.exe", "-insecure"]
+launch: ["game"]
 tasks:
-  duel: beat the bot
+  main: play
 """
-
-
-def tool(path: Path, text: str) -> None:
-    path.write_text(text)
-    path.chmod(path.stat().st_mode | stat.S_IEXEC)
 
 
 @pytest.fixture
-def fake_cx(tmp_path, monkeypatch):
-    bin_dir = tmp_path / "CrossOver.app/Contents/SharedSupport/CrossOver/bin"
-    bin_dir.mkdir(parents=True)
-    tool(bin_dir / "cxbottle", CXBOTTLE)
-    tool(bin_dir / "wine", WINE)
-    log = tmp_path / "cx.log"
-    monkeypatch.setenv("FAKE_CX_LOG", str(log))
-    monkeypatch.setenv("VIDYAGYM_CROSSOVER_APP", str(tmp_path / "CrossOver.app"))
-    monkeypatch.setenv("VIDYAGYM_CROSSOVER_BOTTLES", str(tmp_path / "Bottles"))
-    monkeypatch.setenv("VIDYAGYM_LAUNCHER", "crossover")
-    installer = tmp_path / "SteamSetup.exe"
-    installer.write_bytes(b"MZ")
-    monkeypatch.setattr(runtime, "STEAM_SETUP_URL", installer.as_uri())
-    library = tmp_path / "MacSteam"
-    (library / "steamapps/common/CS2").mkdir(parents=True)
-    monkeypatch.setattr(
-        runtime,
-        "_steam_games",
-        lambda: [
-            {
-                "store": "steam",
-                "appid": "730",
-                "name": "Counter-Strike 2",
-                "path": str(library / "steamapps/common/CS2"),
-            }
-        ],
-    )
-    cx = CrossOverLauncher()
-    login = cx.to_host_path(cx.steam_dir) / "config" / "loginusers.vdf"
-    monkeypatch.setattr(runtime, "steam_running", lambda cx: login.is_file())
-    monkeypatch.setattr(runtime, "ensure_session", lambda cx: None)
-    package = tmp_path / "workspace" / "vidyagym-cs2-aim"
+def native_package(tmp_path):
+    package = tmp_path / "workspace" / "vidyagym-native-game"
     package.mkdir(parents=True)
     (package / "vidyagym.yaml").write_text(MANIFEST)
-    return {"log": log, "library": library, "package": package, "cx": cx}
+    return package
 
 
 def missing(report) -> list[str]:
     return [check.name for check in report.failed()]
 
 
-def test_check_lists_missing_steps_and_setup_does_each_once(fake_cx):
-    steps = runtime.check(load_manifest(fake_cx["package"]))
-    assert missing(steps) == ["bottle", "steam", "login", "library"]
-    assert all("vidyagym runtime setup" in check.fix for check in steps.failed())
-
-    manifest = load_manifest(fake_cx["package"])
-    lines: list[str] = []
-    steps = runtime.setup(manifest, log=lines.append, login_timeout=10)
-    assert missing(steps) == [], lines
-    assert any(line.startswith("ACTION NEEDED: log into Steam") for line in lines)
-    calls = fake_cx["log"].read_text().splitlines()
-    assert calls[0].startswith(
-        "cxbottle --bottle VidyaGym --create --template win10_64"
-    )
-    assert any("SteamSetup.exe /S" in c for c in calls)
-    cx = fake_cx["cx"]
-    folders = (
-        cx.to_host_path(cx.steam_dir) / "steamapps/libraryfolders.vdf"
-    ).read_text()
-    assert cx.windows_path(fake_cx["library"]).replace("\\", "\\\\") in folders
-
-    before = fake_cx["log"].read_text()
-    assert missing(runtime.setup(manifest, log=lines.append)) == []
-    assert fake_cx["log"].read_text() == before
-
-
-def test_steam_placeholder_runs_the_bottles_steam(fake_cx):
-    cx = fake_cx["cx"]
-    command = cx.wrap(
-        expand_command(
-            ["{steam}", "-applaunch", "730"], game_dir=None, port=1, steam=cx.steam_exe
-        )
-    )
-    assert command[1:4] == [
-        "--bottle",
-        "VidyaGym",
-        r"C:\Program Files (x86)\Steam\steam.exe",
-    ]
-    assert os.path.basename(command[0]) == "wine"
-
-
-def test_bottle_session_tells_live_processes_from_orphans(tmp_path, monkeypatch):
-    cx = CrossOverLauncher(bottles_dir=tmp_path)
-    cx.bottle_path().mkdir()
-    root = tmp_path / "server"
-    root.mkdir()
-    monkeypatch.setattr(runtime, "server_dir", lambda cx: root)
-    replies = {
-        ("-t", "+d", str(root)): ["10", "20", "30"],
-        ("-t", str(root / "lock")): ["10"],
-        ("-U", "-a", "-p", "10,20,30", "-F", "pdn"): [
-            "p10", "f8", "d0xserver", "f9", "d0xserver2",
-            "p20", "f12", "d0xa", "n->0xserver2",
-            "p30", "f12", "d0xb", "n->(none)",
-        ],
-    }
-    monkeypatch.setattr(runtime, "_lsof", lambda *args: replies.get(args, []))
-    assert runtime.bottle_session(cx) == runtime.Session(10, [20], [30])
-    replies[("-t", str(root / "lock"))] = []
-    assert runtime.bottle_session(cx) == runtime.Session(None, [], [10, 20, 30])
-
-
-def test_ensure_session_clears_orphans_and_detaches_the_server(tmp_path, monkeypatch):
-    cx = CrossOverLauncher(app=tmp_path / "CrossOver.app", bottles_dir=tmp_path)
-    states = iter([runtime.Session(None, [], [30, 31]), runtime.Session(40, [], [])])
-    current = {"s": next(states)}
-    monkeypatch.setattr(runtime, "bottle_session", lambda cx: current["s"])
-    killed: list[int] = []
-    monkeypatch.setattr(runtime.os, "kill", lambda pid, sig: killed.append(pid))
-    started: list[tuple[list[str], dict]] = []
-
-    def popen(command, **kwargs):
-        started.append((command, kwargs))
-        current["s"] = next(states)
-
-    monkeypatch.setattr(runtime.subprocess, "Popen", popen)
-    assert runtime.ensure_session(cx).server == 40
-    assert killed == [30, 31]
-    [(command, kwargs)] = started
-    assert command == [str(cx.wineserver), "-p"]
-    assert kwargs["start_new_session"] is True
-    assert kwargs["env"]["WINEPREFIX"] == str(cx.bottle_path())
-
-
-def test_ensure_steam_does_not_start_a_second_steam(tmp_path, monkeypatch):
-    cx = CrossOverLauncher(bottles_dir=tmp_path)
-    monkeypatch.setattr(runtime, "ensure_session", lambda cx: None)
-    monkeypatch.setattr(runtime, "steam_running", lambda cx: True)
+def test_check_reports_native_steam_and_installed_app(native_package, monkeypatch):
+    steam = native_package / "steam"
+    steam.write_text("")
+    monkeypatch.setattr(runtime, "native_steam_exe", lambda: str(steam))
     monkeypatch.setattr(
-        runtime.subprocess, "Popen", lambda *a, **k: pytest.fail("started Steam again")
+        runtime,
+        "steam_games",
+        lambda: [{"store": "steam", "appid": "730", "name": "Game", "path": "/game"}],
     )
-    runtime.ensure_steam(cx)
+
+    report = runtime.check(load_manifest(native_package))
+
+    assert missing(report) == []
 
 
-def test_host_runtime_setup_needs_approval(fake_cx):
-    workspace = fake_cx["package"].parent
-    refused = HostServer(workspace, approve=lambda *_: False, log=lambda _: None)
-    with pytest.raises(HostError, match="not approved"):
-        refused.runtime_setup("cs2-aim")
-    assert not fake_cx["log"].exists()
-    approved = HostServer(workspace, approve=lambda *_: True, log=lambda _: None)
-    assert approved.runtime_check("cs2-aim")["ok"] is False
-    assert approved.runtime_setup("cs2-aim")["ok"] is True
+def test_check_reports_missing_steam_and_app(native_package, monkeypatch):
+    monkeypatch.setattr(runtime, "native_steam_exe", lambda: None)
+    monkeypatch.setattr(runtime, "steam_games", lambda: [])
+
+    report = runtime.check(load_manifest(native_package))
+
+    assert missing(report) == ["steam", "app"]
+
+
+def test_setup_starts_native_steam(native_package, monkeypatch):
+    started = []
+    monkeypatch.setattr(runtime, "ensure_native_steam", lambda: started.append(True))
+    monkeypatch.setattr(runtime, "native_steam_exe", lambda: "/steam")
+    monkeypatch.setattr(
+        runtime,
+        "steam_games",
+        lambda: [{"store": "steam", "appid": "730", "name": "Game", "path": "/game"}],
+    )
+
+    report = runtime.setup(load_manifest(native_package))
+
+    assert started == [True]
+    assert report.passed
+
+
+def test_vidyaenv_reward_equals_sum_of_reward_terms():
+    import numpy as np
+
+    from vidyagym.gym.api import make
+
+    env = make("dummy/counter", record=False)
+    try:
+        env.action_space.seed(7)
+        env.reset(seed=7)
+        for _ in range(10):
+            _, reward, terminated, truncated, info = env.step(env.action_space.sample())
+            replayed = float(sum(info.get("reward_terms", {}).values()))
+            assert np.isclose(reward, replayed)
+            if terminated or truncated:
+                break
+    finally:
+        env.close()
+
+
+def test_distinct_buffer_check_catches_reused_obs_and_numpy_arrays():
+    import numpy as np
+    import pytest
+
+    from vidyagym.gym.qualification.runner import _check_distinct_buffers
+
+    shared = np.zeros((4, 4), dtype=np.uint8)
+    obs1 = {"pixels": shared, "text": "a"}
+    obs2 = {"pixels": shared, "text": "b"}
+    with pytest.raises(AssertionError, match="mutable numpy buffer"):
+        _check_distinct_buffers(obs1, obs2, {"step": 0}, {"step": 1})
+
+    info = {"step": 0}
+    with pytest.raises(AssertionError, match="reused the previous info dict"):
+        _check_distinct_buffers({"pixels": shared.copy()}, {"pixels": shared.copy()}, info, info)
+
+    _check_distinct_buffers({"pixels": shared.copy()}, {"pixels": shared.copy()}, {"a": 1}, {"a": 2})

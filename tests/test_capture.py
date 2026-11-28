@@ -3,13 +3,15 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-import vidyagym.capture as capture
-from vidyagym.bridge import BridgeAdapter
-from vidyagym.bridge.fake import ACTION_SPACE, OBSERVATION_SPACE, FakeBridgeServer
-from vidyagym.capture import CaptureError, Frame, WindowCapture, crop_to_aspect, resize
-from vidyagym.host import HostServer, RemoteHost, auto_approve
-from vidyagym.host.local import LocalHost
+import vidyagym.runtime.capture.core as capture_core
+from vidyagym.gym.env import with_frame
 from vidyagym.package import load_manifest
+from vidyagym.package.plugin import BoundGameOperations
+from vidyagym.runtime.bridge import BridgeAdapter
+from vidyagym.runtime.bridge.fake import ACTION_SPACE, OBSERVATION_SPACE, FakeBridgeServer
+from vidyagym.runtime.capture import CaptureError, Frame, WindowCapture, crop_to_aspect, resize
+from vidyagym.runtime.host import HostServer, RemoteHost, auto_approve
+from vidyagym.runtime.host.local import LocalHost
 from vidyagym.schemas import AdapterConfig
 
 from tests.test_bridge import COURSE, write_package
@@ -58,18 +60,18 @@ def test_game_window_is_the_largest_visible_one_in_the_process_tree(monkeypatch)
         window(3, 11, 300, 40),
         window(4, 99, 1920, 1080),
     ]
-    monkeypatch.setattr(capture, "_backend", lambda: Backend(listed, {}))
-    monkeypatch.setattr(capture, "descendants", lambda roots: {10, 11})
-    assert capture.game_window([10])["id"] == 2
-    monkeypatch.setattr(capture, "descendants", lambda roots: set())
-    assert capture.game_window([10]) is None
+    monkeypatch.setattr(capture_core, "_backend", lambda: Backend(listed, {}))
+    monkeypatch.setattr(capture_core, "descendants", lambda roots: {10, 11})
+    assert capture_core.game_window([10])["id"] == 2
+    monkeypatch.setattr(capture_core, "descendants", lambda roots: set())
+    assert capture_core.game_window([10]) is None
 
 
 def test_capture_refinds_a_recreated_window_and_scales(monkeypatch):
     rgba = np.full((40, 64, 4), 7, np.uint8)
     backend = Backend([window(5, 1)], {5: rgba})
-    monkeypatch.setattr(capture, "_backend", lambda: backend)
-    monkeypatch.setattr(capture, "descendants", lambda roots: set(roots))
+    monkeypatch.setattr(capture_core, "_backend", lambda: backend)
+    monkeypatch.setattr(capture_core, "descendants", lambda roots: set(roots))
     grabber = WindowCapture(lambda: [1], aspect=64 / 36)
     frame = grabber.grab((18, 32))
     assert frame.pixels.shape == (18, 32, 3) and frame.pixels.max() == 7
@@ -94,8 +96,9 @@ def test_bridge_adapter_pixels_come_from_the_window(tmp_path, monkeypatch):
         manifest = load_manifest(write_package(tmp_path, port=server.port))
         config = AdapterConfig(game=manifest.id, task="cross", options={"attach": True})
         adapter = BridgeAdapter(
-            manifest,
-            observation_space=OBSERVATION_SPACE,
+            manifest.bridge_spec(),
+            BoundGameOperations(manifest),
+            observation_space=with_frame(OBSERVATION_SPACE, manifest.frame),
             action_space=ACTION_SPACE,
             config=config,
         )

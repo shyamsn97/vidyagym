@@ -1,0 +1,197 @@
+{
+  "schema_version": 1,
+  "adapter_id": "dota2",
+  "build_run_id": "a0582cb0376c4a35950c6e9ae81a8e20",
+  "prompt": "make a Dota 2 1v1 Shadow Fiend environment vs a hard bot with only one lane in the middle",
+  "harness": "claude",
+  "created_at": "2026-11-27T23:35:52-0800",
+  "updated_at": "2026-11-27T23:53:44-0800",
+  "vidyagym_version": "0.1.0a0",
+  "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525",
+  "source_fingerprint": {
+    "schema_version": 1,
+    "sha256": "42ac151a16411656d889a533f75e9f052241d70dcebccb48690e4aa6341abc49",
+    "files": [
+      {
+        "path": "bridge/addon/addoninfo.txt",
+        "sha256": "811cbf968273a03ed2344137e73408391287aa59f6ce6fcb60bcfcf95a82787e",
+        "size": 50
+      },
+      {
+        "path": "bridge/addon/scripts/vscripts/addon_game_mode.lua",
+        "sha256": "b5e4da86f5d092c80701218f5173c7906077b897537e54a4ab97efb7a010a206",
+        "size": 16936
+      },
+      {
+        "path": "bridge/launch.sh",
+        "sha256": "4a5e6c1f80d9a7fc350369bc5bbd4fbca99f6516e67ebc79de5e00f9897ca4f6",
+        "size": 722
+      },
+      {
+        "path": "bridge/server.py",
+        "sha256": "4a1d69770c0254285a709db4b5233ade1da4fe252e6cf9be2cef80a044991f3d",
+        "size": 17135
+      },
+      {
+        "path": "pyproject.toml",
+        "sha256": "63735231fe6aa6f99ff2a6359f2273346610dd1fe619e77798073881a0dc73d5",
+        "size": 520
+      },
+      {
+        "path": "src/vidyagym_dota2/__init__.py",
+        "sha256": "d2f844fa65cc88742af53eaad0944922d01b9b5598d1071b226e1410324ff7d6",
+        "size": 36
+      },
+      {
+        "path": "src/vidyagym_dota2/plugin.py",
+        "sha256": "56b4b2bd419517fceefb71494f3ac4f0457da666036d0e5225204a12a5bdada0",
+        "size": 1596
+      },
+      {
+        "path": "src/vidyagym_dota2/tasks.py",
+        "sha256": "14bb03e00cb5c5645ead31320e9c5cb2a85c51ffc60a921ba1e89b268dc51636",
+        "size": 3008
+      },
+      {
+        "path": "tests/test_live.py",
+        "sha256": "4cda6f0c8fd692f99a805e1c3795d10744bdfc60ba995d8db30c37465dd8bb8a",
+        "size": 871
+      },
+      {
+        "path": "tests/test_tasks.py",
+        "sha256": "720ea086af380dc23b5ba5ddfeaceeab6266506034b9bb7eaad907d900d32b4b",
+        "size": 895
+      },
+      {
+        "path": "vidyagym.yaml",
+        "sha256": "5187894a888949d5caa2dd2915f655e3b75916cb120a118fa0dd397483e55b2f",
+        "size": 3159
+      }
+    ],
+    "vidyagym_version": "0.1.0a0",
+    "vendor_version": "0.2.0",
+    "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525"
+  },
+  "game_fingerprint": {
+    "schema_version": 1,
+    "sha256": "220cdcacfa976cccf7bf71ab47ae71fff91fb5cefb2c0e3f3f30cbd6b879aa71",
+    "platform": "macos",
+    "steam_app": 570,
+    "steam_build_id": "26936712",
+    "executable": {
+      "path": "game/bin/osx64/dota2.app/Contents/MacOS/dota2",
+      "sha256": "3bbe274fe62d86a7e23f91cd2e6332b5e8e211d5b357649ede3d2c92636f403e",
+      "size": 50640
+    },
+    "managed_assemblies": []
+  },
+  "steps": [
+    {
+      "stage": "scaffold",
+      "timestamp": "2026-11-27T23:35:52-0800",
+      "ok": true,
+      "summary": "scaffolded dota2 (platform=macos, task=sf_mid_1v1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-11-27T23:36:41-0800",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{game_dir}/game/bin/osx64/dota2.app/Contents/MacOS/dota2"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-27T23:36:45-0800",
+      "ok": true,
+      "summary": "attached 2 mod file(s) (provisional, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/addon/addoninfo.txt",
+          "sha256": "811cbf968273a03ed2344137e73408391287aa59f6ce6fcb60bcfcf95a82787e",
+          "size": 50
+        },
+        {
+          "path": "bridge/addon/scripts/vscripts/addon_game_mode.lua",
+          "sha256": "da65909512517e3e8d2f561000e0b68e0846623cdf07ea98f3e9f9402ec61d84",
+          "size": 695
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-27T23:43:12-0800",
+      "ok": true,
+      "summary": "attached 2 mod file(s) (provisional, gen 2)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/addon/addoninfo.txt",
+          "sha256": "811cbf968273a03ed2344137e73408391287aa59f6ce6fcb60bcfcf95a82787e",
+          "size": 50
+        },
+        {
+          "path": "bridge/addon/scripts/vscripts/addon_game_mode.lua",
+          "sha256": "5e739fad191e9adf1e1feb8b681786a638598a40fbfd59049a59a267fcac3cc7",
+          "size": 15389
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-27T23:49:25-0800",
+      "ok": true,
+      "summary": "attached 2 mod file(s) (provisional, gen 3)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/addon/addoninfo.txt",
+          "sha256": "811cbf968273a03ed2344137e73408391287aa59f6ce6fcb60bcfcf95a82787e",
+          "size": 50
+        },
+        {
+          "path": "bridge/addon/scripts/vscripts/addon_game_mode.lua",
+          "sha256": "b7e66fa673d10fa056f24c2a860d61307e4fd0da78c255919d76f910511d809b",
+          "size": 16619
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-27T23:53:44-0800",
+      "ok": true,
+      "summary": "attached 2 mod file(s) (provisional, gen 4)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/addon/addoninfo.txt",
+          "sha256": "811cbf968273a03ed2344137e73408391287aa59f6ce6fcb60bcfcf95a82787e",
+          "size": 50
+        },
+        {
+          "path": "bridge/addon/scripts/vscripts/addon_game_mode.lua",
+          "sha256": "b5e4da86f5d092c80701218f5173c7906077b897537e54a4ab97efb7a010a206",
+          "size": 16936
+        }
+      ],
+      "error": null
+    }
+  ],
+  "qualification_reports": {}
+}

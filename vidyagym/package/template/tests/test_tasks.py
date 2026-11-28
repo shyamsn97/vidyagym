@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from vidyagym.package.traces import replay
+from vidyagym.gym.traces import replay
 from vidyagym_template.plugin import OBSERVATION_SPACE
 from vidyagym_template.tasks import TASKS
 

@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 
 import vidyagym
-from vidyagym.package.traces import episodes, frames_path, read_trace
-from vidyagym.runtime import VidyaEnv
-from vidyagym.session import load_runs
-from vidyagym.wrappers import Record, history_dir
+from vidyagym.gym.env import VidyaEnv
+from vidyagym.gym.session import load_runs
+from vidyagym.gym.traces import episodes, frames_path, read_trace
+from vidyagym.gym.wrappers import Record, history_dir
 
 
 def play(env, seeds, steps=200):
@@ -43,4 +43,8 @@ def test_record_options(tmp_path):
     env.close()
     assert len(env.saved) == 1 and frames_path(env.saved[0]).is_file()
     assert json.loads(env.saved[0].read_text())["seed"] == 3
-    assert isinstance(vidyagym.make("dummy/counter", record=False), VidyaEnv)
+    bare = vidyagym.make("dummy/counter", record=False)
+    try:
+        assert isinstance(bare.unwrapped, VidyaEnv)
+    finally:
+        bare.close()

@@ -153,7 +153,7 @@ class PackageChecks(CheckSuite):
 
     @check("package", name="plugin")
     def plugin_matches(self) -> str:
-        from vidyagym.runtime import require_observations
+        from vidyagym.gym.env import require_observations
         from vidyagym.schemas import AdapterConfig
 
         plugin = self.package.plugin()
@@ -223,7 +223,33 @@ class PackageChecks(CheckSuite):
 
     @check("package")
     def qualification(self) -> str:
+        from vidyagym._version import __version__
+        from vidyagym.package.fingerprints import (
+            artifact_fingerprints,
+            manifest_game_fingerprint,
+            source_fingerprint,
+        )
+        from vidyagym.package.install import read_typed_receipt
+        from vidyagym.schemas import CORE_PROTOCOL_VERSION, QualificationIdentity
+
         problems, passed = [], []
+        receipt = read_typed_receipt(self.manifest.id)
+        current_source = source_fingerprint(self.root)
+        current_artifacts = {
+            item.path: item.sha256 for item in artifact_fingerprints(self.manifest)
+        }
+        receipt_artifacts = (
+            {item.source: item.installed_sha256 for item in receipt.artifacts}
+            if receipt is not None
+            else {}
+        )
+        game_dir = self.package.game_dir()
+        live_game_fp = (
+            manifest_game_fingerprint(self.manifest, game_dir=game_dir)
+            if game_dir is not None and game_dir.is_dir()
+            else None
+        )
+
         for task in self.manifest.tasks:
             relative = qualification_path(task)
             path = self.root / relative
@@ -245,8 +271,73 @@ class PackageChecks(CheckSuite):
             ]
             if failed:
                 problems.append(f"{task}: qualification failed: {failed}")
+                continue
+
+            identity_raw = report.get("identity")
+            if identity_raw is None:
+                if receipt is not None or report.get("qualification_schema_version", 1) >= 2:
+                    problems.append(
+                        f"{task}: qualification report lacks v2 identity binding; "
+                        f"rerun `vidyagym qualify {self.manifest.id}/{task} --output {relative}`"
+                    )
+                    continue
             else:
-                passed.append(task)
+                try:
+                    identity = QualificationIdentity.model_validate(identity_raw)
+                except ValueError as exc:
+                    problems.append(f"{task}: invalid qualification identity: {exc}")
+                    continue
+                stale_reasons: list[str] = []
+                if identity.protocol_version != CORE_PROTOCOL_VERSION:
+                    stale_reasons.append(
+                        f"protocol_version {identity.protocol_version} != {CORE_PROTOCOL_VERSION}"
+                    )
+                if identity.vidyagym_version != __version__:
+                    stale_reasons.append(
+                        f"vidyagym_version {identity.vidyagym_version!r} != {__version__!r}"
+                    )
+                if (
+                    identity.source_fingerprint is not None
+                    and identity.source_fingerprint.sha256 != current_source.sha256
+                ):
+                    stale_reasons.append(
+                        "source_fingerprint changed since qualification"
+                    )
+                qualified_artifacts = {
+                    item.path: item.sha256 for item in identity.artifacts
+                }
+                if qualified_artifacts and current_artifacts and qualified_artifacts != current_artifacts:
+                    stale_reasons.append(
+                        "built artifact digests changed since qualification"
+                    )
+                if receipt is not None and receipt_artifacts and qualified_artifacts != receipt_artifacts:
+                    stale_reasons.append(
+                        "attached mod receipt digests differ from qualification"
+                    )
+                if identity.game_fingerprint is not None:
+                    if (
+                        receipt is not None
+                        and receipt.game_identity.fingerprint is not None
+                        and receipt.game_identity.fingerprint.sha256
+                        != identity.game_fingerprint.sha256
+                    ):
+                        stale_reasons.append(
+                            "attached game_fingerprint differs from qualification"
+                        )
+                    elif (
+                        live_game_fp is not None
+                        and live_game_fp.sha256 != identity.game_fingerprint.sha256
+                    ):
+                        stale_reasons.append(
+                            "installed game_fingerprint changed since qualification"
+                        )
+                if stale_reasons:
+                    problems.append(
+                        f"{task}: stale qualification ({', '.join(stale_reasons)}); "
+                        f"rerun `vidyagym qualify {self.manifest.id}/{task} --output {relative}`"
+                    )
+                    continue
+            passed.append(task)
         if problems:
             raise Fail("; ".join(problems))
         return (

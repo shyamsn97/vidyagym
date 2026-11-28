@@ -3,22 +3,31 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from vidyagym.adapters.dummy.plugin import CounterTask
 from vidyagym.cli import app
+from vidyagym.gym.adapters.plugin import CounterTask
+from vidyagym.gym.traces import record, replay
+from vidyagym.integrity import sha256_file
 from vidyagym.package import ManifestError, load_manifest
 from vidyagym.package.check import check_package
 from vidyagym.package.docs import write_docs
-from vidyagym.package.install import InstallError, install, read_receipt, uninstall
+from vidyagym.package.install import (
+    InstallError,
+    install,
+    read_receipt,
+    receipt_path,
+    uninstall,
+)
 from vidyagym.package.manifest import json_schema
 from vidyagym.package.package import Package
 from vidyagym.package.scaffold import scaffold
-from vidyagym.package.traces import record, replay
+from vidyagym.runtime.launch import UnsupportedPlatform
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -90,7 +99,7 @@ def test_scaffold_passes_check_and_docs_are_generated(tmp_path):
     assert "qualification" in failing(check_package(root))
 
     installation = (root / "INSTALLATION.md").read_text()
-    assert "CrossOver" in installation and "### E_GAME_NOT_FOUND" in installation
+    assert "cannot run on a macOS host" in installation and "### E_GAME_NOT_FOUND" in installation
     assert "`scaffoldtest/cross`" in (root / "README.md").read_text()
 
     with pytest.raises(FileExistsError):
@@ -219,10 +228,126 @@ def test_install_and_uninstall_with_receipt(tmp_path):
     assert again.value.code == "E_NOT_INSTALLED"
 
 
+def _artifact_package(tmp_path: Path, names: tuple[str, ...] = ("a.jar",)) -> Path:
+    root = tmp_path / "vidyagym-transaction"
+    scaffold("transaction", root)
+    game = tmp_path / "game"
+    game.mkdir(exist_ok=True)
+    output = root / "bridge" / "out"
+    output.mkdir(parents=True)
+    for name in names:
+        (output / name).write_bytes(f"new-{name}".encode())
+    steps = [{"from": f"bridge/out/{name}", "to": "mods/"} for name in names]
+    manifest = root / "vidyagym.yaml"
+    manifest.write_text(
+        manifest.read_text()
+        .replace("game_dir: []", f"game_dir: [{game}]")
+        .replace("# install: {}", f"install: {json.dumps(steps)}")
+    )
+    return root
+
+
+def test_v1_receipt_migrates_and_moves_backup_outside_game(tmp_path):
+    game = tmp_path / "game"
+    game.mkdir()
+    installed = game / "bridge.jar"
+    installed.write_bytes(b"managed")
+    backup = game / "bridge.jar.vidyagym-backup"
+    backup.write_bytes(b"original")
+    receipt_path("legacy").write_text(
+        json.dumps(
+            {
+                "id": "legacy",
+                "source": str(tmp_path / "deleted"),
+                "manifest": str(tmp_path / "deleted" / "vidyagym.yaml"),
+                "game_dir": str(game),
+                "launcher": "test",
+                "files": [
+                    {
+                        "path": str(installed),
+                        "sha256": sha256_file(installed),
+                        "backup": str(backup),
+                    }
+                ],
+                "installed_at": "2026-01-01T00:00:00+0000",
+            }
+        )
+    )
+
+    receipt = read_receipt("legacy")
+    assert receipt["schema"] == 2 and receipt["generation"] == 1
+    assert receipt["state"] == "committed" and receipt["id"] == "legacy"
+    migrated_backup = Path(receipt["files"][0]["backup"])
+    assert not backup.exists() and migrated_backup.read_bytes() == b"original"
+    assert game not in migrated_backup.parents
+
+
+def test_uninstall_is_source_independent_and_preserves_changed_file(tmp_path):
+    root = _artifact_package(tmp_path)
+    install(root, pip=False, build=False)
+    installed = tmp_path / "game" / "mods" / "a.jar"
+    shutil.rmtree(root)
+    installed.write_bytes(b"user changed this")
+
+    result = uninstall("transaction", pip=False)
+
+    assert str(installed) in result["preserved"]
+    assert installed.read_bytes() == b"user changed this"
+
+
+def test_interrupted_multifile_install_rolls_back(tmp_path, monkeypatch):
+    import vidyagym.package.install as install_module
+
+    root = _artifact_package(tmp_path, ("a.jar", "b.jar"))
+    mods = tmp_path / "game" / "mods"
+    mods.mkdir()
+    for name in ("a.jar", "b.jar"):
+        (mods / name).write_bytes(f"old-{name}".encode())
+    replace = install_module.os.replace
+
+    def interrupt(source, destination):
+        if Path(destination) == mods / "b.jar":
+            raise OSError("simulated interruption")
+        return replace(source, destination)
+
+    monkeypatch.setattr(install_module.os, "replace", interrupt)
+    with pytest.raises(InstallError, match="simulated interruption"):
+        install(root, pip=False, build=False)
+
+    assert (mods / "a.jar").read_bytes() == b"old-a.jar"
+    assert (mods / "b.jar").read_bytes() == b"old-b.jar"
+    assert read_receipt("transaction")["state"] == "failed"
+
+
+def test_external_backup_is_restored_on_uninstall(tmp_path):
+    root = _artifact_package(tmp_path)
+    destination = tmp_path / "game" / "mods" / "a.jar"
+    destination.parent.mkdir()
+    destination.write_bytes(b"original")
+    receipt = install(root, pip=False, build=False)
+    backup = Path(receipt["files"][0]["backup"])
+
+    assert (tmp_path / "game") not in backup.parents
+    uninstall("transaction", pip=False)
+    assert destination.read_bytes() == b"original"
+
+
+def test_install_rejects_destination_escape(tmp_path):
+    root = _artifact_package(tmp_path)
+    manifest = root / "vidyagym.yaml"
+    manifest.write_text(manifest.read_text().replace('"to": "mods/"', '"to": "../"'))
+
+    with pytest.raises(InstallError) as escaped:
+        install(root, pip=False, build=False)
+
+    assert escaped.value.code == "E_MANIFEST_INVALID"
+    assert not (tmp_path / "a.jar").exists()
+
+
 def test_install_inside_sandbox_places_files_through_host_service(
     tmp_path, monkeypatch
 ):
-    from vidyagym.host import HostServer, auto_approve
+    from vidyagym.runtime.host import HostServer, auto_approve
 
     root = _mod_package(tmp_path)
     (tmp_path / "game" / "mods").mkdir(parents=True)
@@ -245,7 +370,7 @@ def test_install_verify_launches_game_and_reads_hello(tmp_path, monkeypatch):
         port = sock.getsockname()[1]
     (tmp_path / "vidyagym.yaml").write_text(
         "id: verifyme\nplatform: any\n"
-        'launch: ["{python}", "-m", "vidyagym.bridge.fake", "--port", "{port}"]\n'
+        'launch: ["{python}", "-m", "vidyagym.runtime.bridge.fake", "--port", "{port}"]\n'
         f"port: {port}\nready_timeout_s: 20\ntasks: {{a: b}}\n"
     )
     monkeypatch.setenv("VIDYAGYM_BRIDGE_HOST", "127.0.0.1")
@@ -253,9 +378,7 @@ def test_install_verify_launches_game_and_reads_hello(tmp_path, monkeypatch):
     assert result["verified"]["game"] == "fake-jump"
 
 
-def test_new_with_game_dir_detects_platform_and_writes_portable_path(
-    tmp_path, monkeypatch
-):
+def test_new_rejects_game_platform_unsupported_on_host(tmp_path, monkeypatch):
     fake_home = tmp_path / "home-dir"
     game = fake_home / "Games" / "Thing"
     game.mkdir(parents=True)
@@ -265,10 +388,10 @@ def test_new_with_game_dir_detects_platform_and_writes_portable_path(
     result = CliRunner().invoke(
         app, ["new", "detected", "--dir", str(root), "--game-dir", str(game)]
     )
-    assert result.exit_code == 0, result.stdout
-    assert "detected platform windows" in result.stdout
-    assert load_manifest(root).platform.value == "windows"
-    assert load_manifest(root).game_dir == ["~/Games/Thing"]
+    assert result.exit_code == 1
+    assert isinstance(result.exception, UnsupportedPlatform)
+    assert "Windows or Linux host" in str(result.exception)
+    assert not root.exists()
 
 
 def test_install_errors_have_stable_codes_and_json(tmp_path):
@@ -321,3 +444,26 @@ def test_cli_new_docs_check(tmp_path):
     (root / "README.md").write_text("edited\n")
     stale = runner.invoke(app, ["docs", str(root), "--check"])
     assert stale.exit_code == 1 and "README.md" in stale.output
+
+
+def test_source_fingerprint_ignores_bridge_docs_logs_and_gitignore(tmp_path):
+    from vidyagym.package.fingerprints import source_fingerprint
+
+    root = tmp_path / "pkg"
+    (root / "bridge" / "src").mkdir(parents=True)
+    (root / "vidyagym.yaml").write_text("id: demo\ntasks:\n  t: desc\n")
+    (root / "bridge" / "src" / "Mod.java").write_text("class Mod {}\n")
+    (root / ".gitignore").write_text("bridge/generated/\n")
+    before = source_fingerprint(root).sha256
+
+    (root / "bridge" / "README.md").write_text("# Notes\n")
+    (root / "bridge" / "logs").mkdir()
+    (root / "bridge" / "logs" / "latest.log").write_text("started\n")
+    (root / "bridge" / ".gradle").mkdir()
+    (root / "bridge" / ".gradle" / "cache.bin").write_bytes(b"123")
+    (root / "bridge" / "generated").mkdir()
+    (root / "bridge" / "generated" / "out.txt").write_text("temp\n")
+    assert source_fingerprint(root).sha256 == before
+
+    (root / "bridge" / "src" / "Mod.java").write_text("class Mod { int x; }\n")
+    assert source_fingerprint(root).sha256 != before

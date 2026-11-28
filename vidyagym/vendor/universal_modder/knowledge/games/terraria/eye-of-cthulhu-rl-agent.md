@@ -7,7 +7,7 @@ game_version: "Terraria 1.4.5.8 (decompiled), tModLoader 1.4.4.9 base for the in
 platform: windows
 engine: xna-fna
 route: loader-api
-tools: ["ilspycmd", "numpy", "numba", "PufferLib 3", "PyTorch", "tModLoader"]
+tools: ["ilspycmd", "numpy", "numba", "PufferLib 3", "PyTorch", "fal serverless (training)", "tModLoader"]
 anti_cheat: "none (single player)"
 status: working
 agents: ["Claude Code (Opus 5.5)"]
@@ -28,7 +28,7 @@ tags: [reinforcement-learning, simulator, sim-to-real, decompile, trace-replay, 
 - **Decompiles:** Terraria 1.4.5.8 with `ilspycmd` into a folder outside the repo. tModLoader's 1.4.4.9
   base decompiled too. The two were diffed: the Eye's AI is identical, apart from refactors like
   `ClearTarget()` vs `target = 255`.
-- **Training:** Python 3.12 with PufferLib 3.0.0, locally on an RTX 4090 and on cloud H100s.
+- **Training:** Python 3.12 with PufferLib 3.0.0, locally on an RTX 4090 and on fal serverless H100s.
 - **In game:** a tModLoader mod builds an arena identical to the sim, runs fights back to back, and logs
   results plus per-frame traces.
 
@@ -73,14 +73,17 @@ steps/s.
    - **Cause:** its bundled demo C environments fail to compile.
    - **Fix:** build a wheel with `NO_OCEAN=1` and a one-line `setup.py` fix. It pins numpy<2 and its torch
      ABI.
-5. **Recording from inside the mod leaked memory.** Capture the window from outside instead (see
-   `techniques/recording-game-footage.md`).
+5. **Serverless training failed to start.**
+   - **Cause:** the key in use was a model-API key without serverless permissions.
+   - **Fix:** `fal auth login` (device flow, approved by the human).
+6. **Recording from inside the mod leaked memory.** See the Fal Arsenal note: capture the window from
+   outside instead.
 
 ## Assets
-None.
+A fal-generated reskin of the Eye and servants (flux/dev → `um sprite`) for the video.
 
 ## Cost and time
-Roughly two days of sessions (approximate), plus cloud GPU time for the large runs.
+Roughly two days of sessions (approximate), plus fal GPU time for the large runs.
 
 ## Open questions
 - Expert mode, and other bosses (the port pattern generalizes).

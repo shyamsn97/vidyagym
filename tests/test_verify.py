@@ -8,14 +8,14 @@ import json
 
 import pytest
 
-from vidyagym.wrappers import Record
 from typer.testing import CliRunner
 
 from tests.test_validity import counter_env
-from vidyagym.adapters.dummy.plugin import CounterTask
 from vidyagym.cli import app
-from vidyagym.package.verify import verify_trace
-from vidyagym.rollout import Rollout
+from vidyagym.gym.adapters.plugin import CounterTask
+from vidyagym.gym.rollout import Rollout
+from vidyagym.gym.traces.verify import verify_trace
+from vidyagym.gym.wrappers import Record
 
 
 @pytest.fixture(scope="module")

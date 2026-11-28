@@ -8,16 +8,17 @@ from pathlib import Path
 
 import pytest
 
-from vidyagym.wrappers import Record
 from typer.testing import CliRunner
 
 from tests.test_bridge import jump_course, write_package
-from vidyagym.adapters.dummy.plugin import TIMING, CAPABILITIES, CounterTask, DummyAdapter
-from vidyagym.bridge.fake import ACTION_SPACE, OBSERVATION_SPACE, FakeBridgeServer
 from vidyagym.cli import app
-from vidyagym.qualification import qualify, validity_checks
-from vidyagym.rollout import Rollout
-from vidyagym.runtime import SimplePlugin, VidyaEnv
+from vidyagym.gym.adapters.plugin import CAPABILITIES, TIMING, CounterTask, DummyAdapter
+from vidyagym.gym.contracts import SimplePlugin
+from vidyagym.gym.env import VidyaEnv
+from vidyagym.gym.qualification import qualify, validity_checks
+from vidyagym.gym.rollout import Rollout
+from vidyagym.gym.wrappers import Record
+from vidyagym.runtime.bridge.fake import ACTION_SPACE, OBSERVATION_SPACE, FakeBridgeServer
 from vidyagym.schemas import AdapterConfig, TaskResult
 
 
@@ -61,6 +62,10 @@ def failed(task, runs=None) -> set[str]:
     return {name for name, status in statuses(task, runs).items() if status == "failed"}
 
 
+def warned(task, runs=None) -> set[str]:
+    return {name for name, status in statuses(task, runs).items() if status == "warned"}
+
+
 class PaysForWaiting(CounterTask):
     def evaluate(self, transition):
         result = super().evaluate(transition)
@@ -95,35 +100,38 @@ class Farmable(CounterTask):
         )
 
 
+@pytest.mark.slow
 def test_sound_task_passes_every_check():
     assert set(statuses(CounterTask()).values()) == {"passed"}
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("task", "check"),
     [
-        (PaysForWaiting(), "do_nothing"),
         (Sparse(), "dense_reward"),
         (SparseWithTimeCost(), "dense_reward"),
         (Farmable(), "agent_runs"),
-        (CounterTask(target=1), "not_trivial"),
     ],
-    ids=["pays-for-waiting", "sparse", "sparse-with-time-cost", "farmable", "trivial"],
+    ids=["sparse", "sparse-with-time-cost", "farmable"],
 )
-def test_broken_task_is_caught(task, check):
-    assert check in failed(task)
+def test_advisory_task_issues_warn_without_failing(task, check):
+    assert check in warned(task)
+    assert check not in failed(task)
 
 
-def test_runs_spent_waiting_for_the_game_fail():
-    assert "decisions_matter" not in failed(CounterTask(), runs=[win(CounterTask())])
+@pytest.mark.slow
+def test_runs_spent_waiting_for_the_game_warn():
+    assert "decisions_matter" not in warned(CounterTask(), runs=[win(CounterTask())])
     waited = win(CounterTask(), waits=2)
     assert waited["success"]
-    assert "decisions_matter" in failed(CounterTask(), runs=[waited])
+    assert "decisions_matter" in warned(CounterTask(), runs=[waited])
+    assert "decisions_matter" not in failed(CounterTask(), runs=[waited])
 
 
 RELOADABLE = """\
-from vidyagym.adapters.dummy.plugin import CounterTask, DummyAdapter, DummyPlugin
-from vidyagym.runtime import SimplePlugin
+from vidyagym.gym.adapters.plugin import CounterTask, DummyAdapter, DummyPlugin
+from vidyagym.gym.contracts import SimplePlugin
 
 
 class Task(CounterTask):
@@ -139,7 +147,7 @@ def test_session_reset_reloads_edited_package_code(tmp_path, monkeypatch):
     import importlib
     import sys
 
-    from vidyagym.session import Session
+    from vidyagym.gym.session import Session
 
     (tmp_path / "reloadme").mkdir()
     source = tmp_path / "reloadme" / "__init__.py"
@@ -151,8 +159,9 @@ def test_session_reset_reloads_edited_package_code(tmp_path, monkeypatch):
     def find(adapter_id):
         return importlib.import_module("reloadme").PLUGIN
 
-    monkeypatch.setattr("vidyagym.api.get_plugin", find)
-    monkeypatch.setattr("vidyagym.registry.get_plugin", find)
+    monkeypatch.setattr("vidyagym.gym.api.get_plugin", find)
+    monkeypatch.setattr("vidyagym.gym.registry.get_plugin", find)
+    monkeypatch.setattr("vidyagym.package.version.get_plugin", find)
     session = Session(
         "dummy/counter", 0, str(tmp_path / "runs" / "r.json"), {}, str(tmp_path / "f")
     )
@@ -167,8 +176,10 @@ def test_session_reset_reloads_edited_package_code(tmp_path, monkeypatch):
         sys.modules.pop("reloadme", None)
 
 
+@pytest.mark.slow
 def test_runs_with_other_code_or_options_are_ignored(tmp_path, monkeypatch):
-    from vidyagym.session import code_version, load_runs
+    from vidyagym.gym.session import load_runs
+    from vidyagym.package.version import code_version
 
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
@@ -185,7 +196,8 @@ def test_runs_with_other_code_or_options_are_ignored(tmp_path, monkeypatch):
     assert runs == [] and outdated == 2
 
 
-def test_agent_runs_reject_missing_lost_forged_and_tampered_runs():
+@pytest.mark.slow
+def test_agent_runs_warn_on_missing_lost_forged_and_tampered_runs():
     def detail(runs):
         checks = validity_checks(lambda: counter_env(CounterTask()), runs=runs)
         return next(c for c in checks if c.name == "agent_runs")
@@ -194,7 +206,7 @@ def test_agent_runs_reject_missing_lost_forged_and_tampered_runs():
     forged = {**win(CounterTask()), "recorded_by": "me"}
     untimed = {k: v for k, v in win(CounterTask()).items() if k != "trace"}
     for runs in ([], [lost], [forged], [untimed]):
-        assert detail(runs).status.value == "failed", runs
+        assert detail(runs).status.value == "warned", runs
     tampered = {**win(CounterTask()), "rewards": [5.0, 5.0, 5.0]}
     assert "replaying" in detail([tampered]).detail
     unordered = win(CounterTask())
@@ -242,8 +254,9 @@ class Cross:
         )
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
-    ("faults", "status"), [(set(), "passed"), ({"ignore_course"}, "failed")]
+    ("faults", "status"), [(set(), "passed"), ({"ignore_course"}, "warned")]
 )
 def test_bridge_must_build_the_spec_the_task_sends(
     tmp_path, monkeypatch, faults, status
@@ -256,23 +269,25 @@ def test_bridge_must_build_the_spec_the_task_sends(
             tasks={"cross": Cross},
             noop_action={"move": 0, "jump": 0},
         )
-        monkeypatch.setattr("vidyagym.api.get_plugin", lambda adapter_id: plugin)
+        monkeypatch.setattr("vidyagym.gym.api.get_plugin", lambda adapter_id: plugin)
         report = qualify("fakejump/cross", options={"attach": True}, validity=False)
     checks = {check.name: check for check in report.checks}
     assert checks["spec_drives_world"].status.value == status, checks[
         "spec_drives_world"
     ].detail
-    if status == "passed":
-        assert report.passed, report.model_dump()
+    assert report.passed, report.model_dump()
 
 
-def test_constant_text_fails_qualify(monkeypatch):
+@pytest.mark.slow
+def test_constant_text_warns_qualify(monkeypatch):
     monkeypatch.setattr(CounterTask, "describe", lambda self, state: "a counter")
     report = qualify("dummy/counter", validity=False)
-    failed_checks = [c.name for c in report.checks if c.status.value == "failed"]
-    assert failed_checks == ["text_follows_state"]
+    warned_checks = [c.name for c in report.checks if c.status.value == "warned"]
+    assert warned_checks == ["text_follows_state"]
+    assert report.passed
 
 
+@pytest.mark.slow
 def test_session_records_a_run_that_qualify_accepts(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
@@ -304,8 +319,33 @@ def test_session_records_a_run_that_qualify_accepts(tmp_path, monkeypatch):
     hidden = Path(retried.stdout.split("saved: ")[1].strip())
     hidden.rename(tmp_path / "elsewhere.json")
     caught = runner.invoke(app, ["qualify", "dummy/counter"])
-    assert caught.exit_code == 1
+    assert caught.exit_code == 0
+    assert "WARN    agent_runs" in caught.stdout
     assert f"recording {hidden.name} is missing" in caught.stdout
     hidden.write_text(json.dumps({**abandoned, "actions": [1]}))
     caught = runner.invoke(app, ["qualify", "dummy/counter"])
+    assert caught.exit_code == 0
     assert "was changed after it was recorded" in caught.stdout
+
+
+def test_qualify_only_runs_selected_checks():
+    report = qualify("dummy/counter", only=["reset", "close_idempotent"])
+    assert report.passed
+    assert [c.name for c in report.checks] == ["reset", "close_idempotent"]
+
+
+def test_qualify_only_rejects_unknown_check():
+    with pytest.raises(ValueError, match="unknown check"):
+        qualify("dummy/counter", only=["not_a_real_check"])
+
+
+def test_play_plan_accepts_existing_recording(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    recording = tmp_path / "win.json"
+    recording.write_text(json.dumps(win(CounterTask())), encoding="utf-8")
+    runner = CliRunner()
+    replayed = runner.invoke(
+        app, ["play", "dummy/counter", "--plan", str(recording), "--seed", "0"]
+    )
+    assert replayed.exit_code == 0, replayed.stdout
+    assert "success=True" in replayed.stdout

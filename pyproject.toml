@@ -22,13 +22,19 @@ dependencies = [
 vidyagym = "vidyagym.cli:main"
 
 [project.optional-dependencies]
+jev = [
+    "pillow>=10",
+    "typesafe-sdk>=0.7.6",
+]
 windows = [
     "pillow>=10",
 ]
 dev = [
     "build",
+    "import-linter",
     "pytest",
     "pytest-cov",
+    "ruff",
 ]
 
 [build-system]
@@ -37,6 +43,12 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["vidyagym"]
+
+[tool.ruff]
+exclude = ["vidyagym/vendor"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
 
 [tool.black]
 extend-exclude = "vidyagym/vendor/"
@@ -47,3 +59,9 @@ skip_glob = ["vidyagym/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not slow and not docker and not live_game'"
+markers = [
+    "slow: real-time timing loops, qualification suites, and subprocess/bridge integration tests",
+    "docker: tests that invoke Docker builds or containers (opt-in)",
+    "live_game: tests that launch real installed games (opt-in)",
+]

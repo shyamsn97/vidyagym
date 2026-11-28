@@ -1,4 +1,4 @@
-// REFERENCE ONLY - not part of any mod build. It sits outside the mod folder on purpose
+// REFERENCE ONLY - not part of the FalArsenal build. It sits outside the mod folder on purpose
 // (tModLoader compiles every .cs file under a mod's folder) and doesn't need to compile as-is.
 //
 // The agent bridge from the project this example came from: a JSON-lines socket that let an outside
@@ -96,6 +96,8 @@ namespace YourMod
 				string line;
 				while ((line = r.ReadLine()) != null)
 				{
+					// a web page can POST to this port, but its request opens with an HTTP line: hang up before the body runs
+					if (!line.StartsWith('{')) return;
 					var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 					inbox.Enqueue((line, tcs));
 					w.WriteLine(tcs.Task.Result); // answered on the main thread, after the next update

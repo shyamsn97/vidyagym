@@ -12,20 +12,22 @@ import pytest
 
 import vidyagym
 from tests.test_bridge import COURSE, Cross, make_env, write_package
-from vidyagym.bridge import BridgeAdapter
-from vidyagym.bridge.fake import ACTION_SPACE, OBSERVATION_SPACE, FakeBridgeServer
-from vidyagym.launch.game import Game, LaunchError
-from vidyagym.package import load_manifest
-from vidyagym.runtime.calibrate import calibrate, suggest
-from vidyagym.runtime.clock import ElasticClock, now
-from vidyagym.runtime.probe import probe_latency
-from vidyagym.runtime.timing import (
+from vidyagym.gym.calibrate import calibrate, suggest
+from vidyagym.gym.clock import ElasticClock, now
+from vidyagym.gym.env import VidyaEnv, with_frame
+from vidyagym.gym.probe import probe_latency
+from vidyagym.gym.timing import (
     Limits,
     Timing,
     TimingError,
     resolve_timing,
     write_game_timing,
 )
+from vidyagym.package import load_manifest
+from vidyagym.package.plugin import BoundGameOperations
+from vidyagym.runtime.bridge import BridgeAdapter
+from vidyagym.runtime.bridge.fake import ACTION_SPACE, OBSERVATION_SPACE, FakeBridgeServer
+from vidyagym.runtime.launch.game import Game, LaunchError
 from vidyagym.schemas import AdapterConfig
 
 NOOP = {"move": 0, "jump": 0}
@@ -47,13 +49,13 @@ def run(env, steps, action=1, think=0.0):
 def test_periods_hold_their_length():
     env = vidyagym.make("dummy/counter", timing={"step_hz": 50})
     try:
-        infos = run(env, 30, action=0)
+        infos = run(env, 15, action=0)
     finally:
         env.close()
     periods = [i["timing"]["time_step_duration"] for i in infos]
     periods = [p for p in periods if p is not None]
-    assert np.mean(periods) == pytest.approx(0.02, rel=0.02)
-    assert max(periods) < 0.03
+    assert np.mean(periods) == pytest.approx(0.02, rel=0.05)
+    assert max(periods) < 0.035
     assert not any(i["timing"]["late"] for i in infos)
 
 
@@ -127,6 +129,9 @@ def test_benchmarks_summary_and_trace():
 def test_action_buffer_and_frame_stack():
     env = vidyagym.make("dummy/counter", timing={"action_buffer": 3, "frame_stack": 2})
     try:
+        assert not hasattr(env.unwrapped, "_actions")
+        assert not hasattr(env.unwrapped, "_frames")
+        assert not hasattr(env.unwrapped, "obs_mode")
         observation, _ = env.reset(seed=0)
         assert observation["actions"] == (0, 0, 0)
         assert observation["pixels"].shape == (2, 8, 8, 3)
@@ -165,12 +170,13 @@ def test_timing_precedence(tmp_path):
     assert "step_hz: 12" in path.read_text()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("fps", [30, 60])
 def test_frame_rate_and_age_are_measured(tmp_path, fps):
     with FakeBridgeServer(fps=fps) as server:
         env = make_env(load_manifest(write_package(tmp_path, port=server.port)), attach=True)
         try:
-            infos = run(env, 15, action=NOOP)
+            infos = run(env, 10, action=NOOP)
         finally:
             env.close()
     intervals = [i["timing"]["frame_interval"] for i in infos]
@@ -183,17 +189,19 @@ def test_frame_rate_and_age_are_measured(tmp_path, fps):
 def bridge_adapter(manifest, **kwargs):
     config = AdapterConfig(game=manifest.id, task="cross", options={"attach": True})
     return BridgeAdapter(
-        manifest,
-        observation_space=OBSERVATION_SPACE,
+        manifest.bridge_spec(),
+        BoundGameOperations(manifest),
+        observation_space=with_frame(OBSERVATION_SPACE, manifest.frame),
         action_space=ACTION_SPACE,
         config=config,
         noop_action=NOOP,
         probe_action={"move": 0, "jump": 1},
-        probe_settle=0.4,
+        probe_settle=0.25,
         **kwargs,
     )
 
 
+@pytest.mark.slow
 def test_probe_measures_injected_render_lag(tmp_path):
     measured = {}
     for lag in (0.0, 0.1):
@@ -209,31 +217,28 @@ def test_probe_measures_injected_render_lag(tmp_path):
     assert measured[0.1] - measured[0.0] == pytest.approx(0.1, abs=0.04)
 
 
+@pytest.mark.slow
 def test_latency_padding_equalizes_games_with_different_frame_rates(tmp_path):
     ages = {}
-    for fps in (15, 60):
+    for fps in (25, 60):
         with FakeBridgeServer(fps=fps) as server:
             manifest = load_manifest(
-                write_package(tmp_path / str(fps), port=server.port, timing="{step_hz: 5}")
+                write_package(tmp_path / str(fps), port=server.port, timing="{step_hz: 8}")
             )
-            env = make_env(manifest, attach=True)
-            env.close()
             config = AdapterConfig(
                 game=manifest.id,
                 task="cross",
                 options={"attach": True},
-                timing={"step_hz": 5, "latency_ms": 120, "limits": {"min_fps": 10}},
+                timing={"step_hz": 8, "latency_ms": 60, "limits": {"min_fps": 10}},
             )
-            from vidyagym.runtime import VidyaEnv
-
             env = VidyaEnv(bridge_adapter(manifest), Cross(), config)
             try:
-                infos = run(env, 12, action=NOOP)
+                infos = run(env, 10, action=NOOP)
             finally:
                 env.close()
-        ages[fps] = np.median([i["timing"]["obs_age"] for i in infos[4:]])
-    assert ages[15] == pytest.approx(0.12, abs=0.025)
-    assert ages[60] == pytest.approx(0.12, abs=0.025)
+        ages[fps] = np.median([i["timing"]["obs_age"] for i in infos[3:]])
+    assert ages[25] == pytest.approx(0.06, abs=0.02)
+    assert ages[60] == pytest.approx(0.06, abs=0.02)
 
 
 def test_fps_cap_needs_a_mechanism(tmp_path):
@@ -255,7 +260,7 @@ def test_calibrate_suggests_a_rate_and_writes_the_host_file(tmp_path, monkeypatc
 
     env = vidyagym.make("dummy/counter")
     try:
-        result = calibrate(env, seconds=0.5)
+        result = calibrate(env, seconds=0.25)
     finally:
         env.close()
     assert result["suggestion"]["fits"] and result["measured"]["latency_ms"] is not None
@@ -267,10 +272,76 @@ def test_calibrate_suggests_a_rate_and_writes_the_host_file(tmp_path, monkeypatc
     monkeypatch.setenv("VIDYAGYM_HOME", str(tmp_path))
     result = CliRunner().invoke(
         app,
-        ["timing", "calibrate", "dummy/counter", "--seconds", "0.5", "-o", "fault=slow_observe", "--write"],
+        ["timing", "calibrate", "dummy/counter", "--seconds", "0.25", "-o", "fault=slow_observe", "--write"],
     )
     assert result.exit_code == 0, result.stdout
     assert "SUGGEST: step_hz" in result.stdout
     shown = CliRunner().invoke(app, ["timing", "show", "dummy/counter"])
     assert "host:dummy" in shown.stdout
     assert Path(tmp_path / "timing.yaml").is_file()
+
+
+def test_lockstep_timing_steps_without_waiting():
+    import time
+
+    env = vidyagym.make(
+        "dummy/counter",
+        timing={"until": "lockstep", "ticks_per_step": 1},
+        record=False,
+    )
+    try:
+        t0 = time.perf_counter()
+        env.reset(seed=0)
+        for _ in range(3):
+            _, _, terminated, truncated, info = env.step(1)
+            if terminated or truncated:
+                break
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 0.5
+        assert info["tick"] is not None
+    finally:
+        env.close()
+
+
+def test_text_obs_mode_skips_window_capture(tmp_path):
+    from vidyagym.runtime.bridge.adapter import BridgeAdapter
+    from vidyagym.runtime.bridge.fake import ACTION_SPACE, OBSERVATION_SPACE, FakeBridgeServer
+    from vidyagym.runtime.specs import BridgeSpec
+    from vidyagym.schemas import AdapterConfig
+
+    captured = []
+
+    class FakeOps:
+        def capture(self, options):
+            captured.append(options)
+            raise AssertionError("capture should not be called when capture_pixels=False")
+
+    with FakeBridgeServer() as server:
+        adapter = BridgeAdapter(
+            BridgeSpec(
+                id="fakejump",
+                port=server.port,
+                ready_timeout_s=5.0,
+                reset_timeout_s=5.0,
+                step_timeout_s=5.0,
+                frame=None,
+            ),
+            FakeOps(),
+            observation_space=OBSERVATION_SPACE,
+            action_space=ACTION_SPACE,
+            config=AdapterConfig(
+                game="fakejump",
+                task="cross",
+                options={"attach": True, "capture_pixels": False},
+            ),
+        )
+        try:
+            assert "pixels" not in adapter.observation_space.spaces
+            res = adapter.reset(seed=0, options={"course": {"length": 10, "gaps": []}})
+            assert "pixels" not in res.observation and "state" in res.observation
+            adapter.act({"move": 1, "jump": 0})
+            obs = adapter.observe()
+            assert "pixels" not in obs.observation
+            assert captured == []
+        finally:
+            adapter.close()

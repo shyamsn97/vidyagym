@@ -10,11 +10,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
-from vidyagym.schemas import CheckResult, CheckStatus, Report
+from vidyagym.schemas import CheckResult, CheckStatus, CheckTier, Report
 
 
 class Skip(Exception):
     """The check does not apply (e.g. to a capability the adapter does not claim)."""
+
+
+class Warn(Exception):
+    """Advisory warning; reported as WARN and never blocks qualification."""
 
 
 class Fail(Exception):
@@ -26,14 +30,16 @@ Check = Callable[[], "str | dict[str, float] | None"]
 
 class Checklist:
     """Checks run in order. A check returns a detail string, a metrics dict, or None; it
-    raises `Skip` to skip, and `Fail` or any other exception to fail.
+    raises `Skip` to skip, `Warn` to warn, and `Fail` or any other exception to fail (or warn
+    when the check's tier is `ADVISORY`).
 
     Checks inside a `stage()` are skipped once an earlier stage has a failure.
     """
 
-    def __init__(self, log: logging.Logger | None = None):
+    def __init__(self, log: logging.Logger | None = None, *, only: set[str] | None = None):
         self.checks: list[CheckResult] = []
         self.log = log
+        self.only = set(only) if only is not None else None
         self.blocked_by: str | None = None
 
     @contextmanager
@@ -45,26 +51,47 @@ class Checklist:
             self.blocked_by = name
 
     def run(
-        self, name: str, check: Check, *, code: str | None = None, fix: str | None = None
+        self,
+        name: str,
+        check: Check,
+        *,
+        code: str | None = None,
+        fix: str | None = None,
+        tier: CheckTier | None = None,
     ) -> bool:
         """Run one check; True unless it failed."""
 
+        if self.only is not None and name not in self.only:
+            return True
         if self.blocked_by is not None:
-            self.skip(name, f"{self.blocked_by} stage failed")
+            self.skip(name, f"{self.blocked_by} stage failed", tier=tier)
             return True
         began = time.monotonic()
         try:
             value = check()
         except Skip as exc:
-            result = CheckResult(name=name, status=CheckStatus.SKIPPED, detail=str(exc))
+            result = CheckResult(name=name, status=CheckStatus.SKIPPED, tier=tier, detail=str(exc))
+        except Warn as exc:
+            result = CheckResult(name=name, status=CheckStatus.WARNED, tier=tier, detail=str(exc))
         except Fail as exc:
-            result = _failed(name, str(exc), code, fix)
+            if tier == CheckTier.ADVISORY:
+                result = CheckResult(
+                    name=name, status=CheckStatus.WARNED, tier=tier, detail=str(exc)
+                )
+            else:
+                result = _failed(name, str(exc), code, fix, tier=tier)
         except Exception as exc:
-            result = _failed(name, f"{type(exc).__name__}: {exc}", code, fix)
+            if tier == CheckTier.ADVISORY and isinstance(exc, AssertionError):
+                result = CheckResult(
+                    name=name, status=CheckStatus.WARNED, tier=tier, detail=str(exc)
+                )
+            else:
+                result = _failed(name, f"{type(exc).__name__}: {exc}", code, fix, tier=tier)
         else:
             result = CheckResult(
                 name=name,
                 status=CheckStatus.PASSED,
+                tier=tier,
                 detail=value if isinstance(value, str) else None,
                 metrics=value if isinstance(value, dict) else {},
             )
@@ -79,18 +106,19 @@ class Checklist:
         *,
         code: str | None = None,
         fix: str | None = None,
+        tier: CheckTier | None = None,
     ) -> bool:
         """Add the outcome of a check computed elsewhere."""
 
         self.add(
-            CheckResult(name=name, status=CheckStatus.PASSED, detail=detail)
+            CheckResult(name=name, status=CheckStatus.PASSED, tier=tier, detail=detail)
             if ok
-            else _failed(name, detail, code, fix)
+            else _failed(name, detail, code, fix, tier=tier)
         )
         return ok
 
-    def skip(self, name: str, why: str) -> None:
-        self.add(CheckResult(name=name, status=CheckStatus.SKIPPED, detail=why))
+    def skip(self, name: str, why: str, *, tier: CheckTier | None = None) -> None:
+        self.add(CheckResult(name=name, status=CheckStatus.SKIPPED, tier=tier, detail=why))
 
     def add(self, result: CheckResult, seconds: float | None = None) -> None:
         self.checks.append(result)
@@ -113,18 +141,27 @@ class CheckSpec:
     attribute: str
     code: str | None = None
     fix: str | None = None
+    tier: CheckTier | None = None
 
 
 def check(
-    stage: str, *, name: str | None = None, code: str | None = None, fix: str | None = None
+    stage: str,
+    *,
+    name: str | None = None,
+    code: str | None = None,
+    fix: str | None = None,
+    tier: CheckTier | None = None,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Mark a `CheckSuite` method as a check in `stage` (named after the method by default).
 
-    `code` and `fix` are reported when the check fails.
+    `code` and `fix` are reported when the check fails. `tier` classifies qualification checks
+    into REQUIRED, CLAIMED, or ADVISORY (advisory checks warn instead of failing).
     """
 
     def mark(method: Callable[..., Any]) -> Callable[..., Any]:
-        method.__check__ = CheckSpec(stage, name or method.__name__, method.__name__, code, fix)  # type: ignore[attr-defined]
+        method.__check__ = CheckSpec(
+            stage, name or method.__name__, method.__name__, code, fix, tier
+        )  # type: ignore[attr-defined]
         return method
 
     return mark
@@ -168,10 +205,17 @@ class CheckSuite:
     def report_fields(self) -> dict[str, Any]:
         return {}
 
-    def run(self) -> Report:
-        checklist = Checklist(self.log)
+    def run(self, *, only: set[str] | None = None) -> Report:
+        checklist = Checklist(self.log, only=only)
         self.run_on(checklist)
         return checklist.report(self.report_kind, **self.report_fields())
+
+    def all_check_names(self) -> set[str]:
+        names = {spec.name for spec in self.specs()}
+        names.update(name for _, name, _ in self.extra_checks())
+        for suite in self.followed_by():
+            names.update(suite.all_check_names())
+        return names
 
     def run_on(self, checklist: Checklist) -> None:
         """Run the checks into an existing checklist (after its earlier stages)."""
@@ -180,22 +224,33 @@ class CheckSuite:
         for spec in self.specs():
             stages.setdefault(spec.stage, []).append((spec, getattr(self, spec.attribute)))
         for stage, name, extra in self.extra_checks():
-            stages.setdefault(stage, []).append((CheckSpec(stage, name, name), extra))
+            stages.setdefault(stage, []).append(
+                (CheckSpec(stage, name, name, tier=CheckTier.CLAIMED), extra)
+            )
         self.setup()
         try:
             for stage, items in stages.items():
                 with checklist.stage(stage):
                     for spec, run in items:
-                        checklist.run(spec.name, run, code=spec.code, fix=spec.fix)
+                        checklist.run(
+                            spec.name, run, code=spec.code, fix=spec.fix, tier=spec.tier
+                        )
             for suite in self.followed_by():
                 suite.run_on(checklist)
         finally:
             self.teardown(checklist)
 
 
-def _failed(name: str, detail: str | None, code: str | None, fix: str | None) -> CheckResult:
+def _failed(
+    name: str,
+    detail: str | None,
+    code: str | None,
+    fix: str | None,
+    *,
+    tier: CheckTier | None = None,
+) -> CheckResult:
     return CheckResult(
-        name=name, status=CheckStatus.FAILED, detail=detail, code=code, fix=fix or None
+        name=name, status=CheckStatus.FAILED, tier=tier, detail=detail, code=code, fix=fix or None
     )
 
 
@@ -214,17 +269,73 @@ def report_json(report: Report) -> dict[str, Any]:
     return {"ok": report.passed, **report.model_dump(mode="json")}
 
 
-def format_report(report: Report) -> list[str]:
-    """One line per check (status, name, metrics, detail), with the fix under a failure."""
+_STATUS_LABEL = {
+    CheckStatus.PASSED: "PASSED",
+    CheckStatus.FAILED: "FAILED",
+    CheckStatus.SKIPPED: "SKIPPED",
+    CheckStatus.WARNED: "WARN",
+}
 
-    lines = []
-    for check in report.checks:
-        metrics = ", ".join(f"{k}={v:.3g}" for k, v in check.metrics.items())
-        code = f" {check.code}" if check.code else ""
-        line = f"{check.status.value.upper():7} {check.name}{code}"
-        line += f" ({metrics})" if metrics else ""
-        line += f": {check.detail}" if check.detail else ""
-        lines.append(line)
-        if check.status == CheckStatus.FAILED and check.fix:
-            lines.append(f"        fix: {check.fix}")
+
+def _format_check_lines(check: CheckResult) -> list[str]:
+    metrics = ", ".join(f"{k}={v:.3g}" for k, v in check.metrics.items())
+    code = f" {check.code}" if check.code else ""
+    label = _STATUS_LABEL.get(check.status, check.status.value.upper())
+    line = f"{label:7} {check.name}{code}"
+    line += f" ({metrics})" if metrics else ""
+    line += f": {check.detail}" if check.detail else ""
+    lines = [line]
+    if check.status == CheckStatus.FAILED and check.fix:
+        lines.append(f"        fix: {check.fix}")
+    return lines
+
+
+def _format_measurements(measurements: dict[str, Any]) -> str:
+    parts: list[str] = []
+    for key, value in measurements.items():
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            parts.append(f"{key} {'yes' if value else 'no'}")
+        elif isinstance(value, float):
+            parts.append(f"{key} {value:.3g}")
+        else:
+            parts.append(f"{key} {value}")
+    return " | ".join(parts)
+
+
+def format_report(report: Report) -> list[str]:
+    """One line per check (status, name, metrics, detail), with the fix under a failure.
+
+    When checks carry a tier (qualification), groups them under REQUIRED / CLAIMED / ADVISORY
+    followed by MEASURED if the report carries measurements.
+    """
+
+    tiered = any(c.tier is not None for c in report.checks)
+    lines: list[str] = []
+    if tiered:
+        for tier in (CheckTier.REQUIRED, CheckTier.CLAIMED, CheckTier.ADVISORY):
+            group = [
+                c
+                for c in report.checks
+                if c.tier == tier
+                and not (tier == CheckTier.CLAIMED and c.status == CheckStatus.SKIPPED)
+            ]
+            if not group:
+                continue
+            lines.append(tier.value.upper())
+            for item in group:
+                lines.extend(_format_check_lines(item))
+        untyped = [c for c in report.checks if c.tier is None]
+        for item in untyped:
+            lines.extend(_format_check_lines(item))
+    else:
+        for item in report.checks:
+            lines.extend(_format_check_lines(item))
+    measurements = getattr(report, "measurements", None)
+    if isinstance(measurements, dict) and measurements:
+        summary = _format_measurements(measurements)
+        if summary:
+            lines.append("MEASURED")
+            lines.append(f"        {summary}")
     return lines

@@ -1,0 +1,11 @@
+{
+  "id": "vidyagym_sts2",
+  "name": "VidyaGym bridge",
+  "author": "vidyagym",
+  "description": "Learning-environment bridge: lets VidyaGym build fights and play them over a local socket.",
+  "version": "0.1.0",
+  "has_pck": false,
+  "has_dll": true,
+  "affects_gameplay": true,
+  "dependencies": []
+}

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -13,6 +13,53 @@ CORE_PROTOCOL_VERSION = "3"
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class FileFingerprint(StrictModel):
+    """A content identity with a logical, never host-absolute, path."""
+
+    path: str
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    size: int = Field(ge=0)
+
+
+class GameFingerprint(StrictModel):
+    """Deterministic identity signals available from an installed game."""
+
+    schema_version: int = 1
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    platform: str
+    steam_app: int | None = None
+    steam_build_id: str | None = None
+    executable: FileFingerprint | None = None
+    managed_assemblies: tuple[FileFingerprint, ...] = ()
+
+
+class SourceFingerprint(StrictModel):
+    """Path-independent identity of the inputs used to build an adapter."""
+
+    schema_version: int = 1
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    files: tuple[FileFingerprint, ...]
+    vidyagym_version: str
+    vendor_version: str
+    vendor_revision: str
+
+
+class ArtifactFingerprint(FileFingerprint):
+    """Identity of one built bridge/install artifact."""
+
+
+class Compatibility(StrictModel):
+    """Compatibility evidence declared by a package.
+
+    Old manifests omit this field and therefore remain explicitly unverified.
+    """
+
+    status: Literal["unverified", "verified"] = "unverified"
+    games: tuple[GameFingerprint, ...] = ()
+    sources: tuple[SourceFingerprint, ...] = ()
+    artifacts: tuple[ArtifactFingerprint, ...] = ()
 
 
 class CapabilitySet(StrictModel):
@@ -27,6 +74,10 @@ class CapabilitySet(StrictModel):
     """Observations say whether the game accepts input now (needed by `until: ready`)."""
     frame_times: bool = False
     """Observations carry the game's own frame interval (`frame_interval_ms`)."""
+    seeded_reset: bool = False
+    """Same-seed resets rebuild the same world (checked by `reset_fingerprint`)."""
+    lockstep: bool = False
+    """Bridge freezes the game between steps and advances `ticks_per_step` per `step()`."""
 
 
 class GameEvent(StrictModel):
@@ -138,11 +189,19 @@ class CheckStatus(StrEnum):
     PASSED = "passed"
     FAILED = "failed"
     SKIPPED = "skipped"
+    WARNED = "warned"
+
+
+class CheckTier(StrEnum):
+    REQUIRED = "required"
+    CLAIMED = "claimed"
+    ADVISORY = "advisory"
 
 
 class CheckResult(StrictModel):
     name: str
     status: CheckStatus
+    tier: CheckTier | None = None
     detail: str | None = None
     metrics: dict[str, float] = Field(default_factory=dict)
     code: str | None = None
@@ -163,12 +222,33 @@ class Report(StrictModel):
     def failed(self) -> list[CheckResult]:
         return [check for check in self.checks if check.status == CheckStatus.FAILED]
 
+    def warned(self) -> list[CheckResult]:
+        return [check for check in self.checks if check.status == CheckStatus.WARNED]
+
+
+class QualificationIdentity(StrictModel):
+    """Exact source, artifact, game, and protocol tuple bound to a qualification report."""
+
+    schema_version: int = 2
+    vidyagym_version: str
+    protocol_version: str = CORE_PROTOCOL_VERSION
+    install_id: str | None = None
+    generation: int | None = None
+    source_fingerprint: SourceFingerprint | None = None
+    game_fingerprint: GameFingerprint | None = None
+    artifacts: tuple[ArtifactFingerprint, ...] = ()
+
 
 class QualificationReport(Report):
     adapter_id: str
     task: str | None = None
     vidyagym_version: str | None = None
+    qualification_schema_version: int = 2
+    identity: QualificationIdentity | None = None
     capabilities: CapabilitySet | None = None
     timing_profile: dict[str, Any] | None = None
     """The timing used and its measured p50/p99 per measurement (and per action kind), from
     the timing checks; rendered into EVIDENCE.md."""
+    measurements: dict[str, Any] = Field(default_factory=dict)
+    """Non-gating numbers collected during qualification (do-nothing return, random wins,
+    observe p99, steps/s, seeded resets)."""

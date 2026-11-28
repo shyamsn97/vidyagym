@@ -1,0 +1,23 @@
+[importlinter]
+root_package = vidyagym
+
+[importlinter:contract:gym-boundary]
+name = Gym does not depend on runtime, package, builder, or vendor
+type = forbidden
+source_modules =
+    vidyagym.gym
+forbidden_modules =
+    vidyagym.runtime
+    vidyagym.package
+    vidyagym.builder
+    vidyagym.vendor
+
+[importlinter:contract:runtime-boundary]
+name = Runtime does not depend on package, builder, or vendor
+type = forbidden
+source_modules =
+    vidyagym.runtime
+forbidden_modules =
+    vidyagym.package
+    vidyagym.builder
+    vidyagym.vendor

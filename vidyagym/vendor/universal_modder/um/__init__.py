@@ -1,11 +1,10 @@
-"""universal-modder: tools any AI agent (Claude Code, Codex, Cursor, Gemini CLI, ...) uses to mod games.
+"""universal-modder (vendored subset): recon, Windows capture/input, save backup, publish check, and KB search.
 
-Subcommands (see `um --help`):
-  scan      find installed games and fingerprint one: engine, runtime, anti-cheat, mod loaders, routes
-  win       Windows (and WSL): screenshots, recording with game-only audio, input, processes
-  backup    snapshot and restore save folders before you touch them
-  publish   lint a mod folder before sharing: game files, decompiled code, secrets, credits
-  kb        the knowledge base: search prior field notes, write your own, check it, open a PR
+  scan      find games, detect engine / anti-cheat / loaders / saves, rank routes
+  win       Windows-side capture, input, process control (also works from WSL)
+  backup    snapshot, diff and restore game save folders
+  publish   lint a mod before publishing (no game files, no decomp, no keys)
+  kb        search and inspect universal-modder field notes (read-only vendored copy)
 """
 
 __version__ = "0.2.0"

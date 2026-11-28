@@ -1,0 +1,23 @@
+{
+  "name": "vidyagym",
+  "version": "0.1.0a0",
+  "description": "Turn any game you own into a qualified Gymnasium learning environment with an AI coding agent.",
+  "author": {
+    "name": "Shyam Sudhakaran",
+    "url": "https://github.com/shyamsn97"
+  },
+  "homepage": "https://github.com/shyamsn97/vidyagym",
+  "repository": "https://github.com/shyamsn97/vidyagym",
+  "license": "MIT",
+  "skills": [
+    "./vidyagym/builder/skills",
+    "./vidyagym/vendor/universal_modder/skills"
+  ],
+  "keywords": [
+    "gymnasium",
+    "reinforcement-learning",
+    "game-modding",
+    "agent-skills",
+    "vidyagym"
+  ]
+}

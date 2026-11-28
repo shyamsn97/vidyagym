@@ -7,11 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from vidyagym.host import HostServer, RemoteHost, auto_approve
-from vidyagym.launch import LaunchError
-from vidyagym.launch.detect import classify_file, detect_game, host_info
-from vidyagym.sandbox import SandboxError
-from vidyagym.sandbox.run import (
+from vidyagym.builder.sandbox import SandboxError
+from vidyagym.builder.sandbox.run import (
     BEGIN,
     END,
     HOME_VOLUME,
@@ -22,6 +19,9 @@ from vidyagym.sandbox.run import (
     prepare_workspace,
     run_sandbox,
 )
+from vidyagym.runtime.host import HostServer, RemoteHost, auto_approve
+from vidyagym.runtime.launch import LaunchError
+from vidyagym.runtime.launch.detect import classify_file, detect_game, host_info
 
 
 def test_prepare_workspace_writes_briefing_and_skills(tmp_path):
@@ -113,7 +113,7 @@ def test_prompt_approval_is_rejected_for_interactive_sessions(tmp_path):
 
 def test_headless_run_reports_unfinished_packages(tmp_path, monkeypatch):
     from vidyagym.package.scaffold import scaffold
-    from vidyagym.sandbox import run
+    from vidyagym.builder.sandbox import run
 
     scaffold("demo", tmp_path / "vidyagym-demo")
     monkeypatch.setattr(run, "ensure_image", lambda *a, **k: IMAGE)
@@ -227,6 +227,6 @@ def test_platform_cli(tmp_path):
 
 
 def test_dockerfile_installs_nothing_under_home():
-    dockerfile = (Path(__file__).parents[1] / "vidyagym/sandbox/Dockerfile").read_text()
+    dockerfile = (Path(__file__).parents[1] / "vidyagym/builder/sandbox/Dockerfile").read_text()
     assert "/home/builder/.local" not in dockerfile
     assert "claude.ai/install.sh" not in dockerfile

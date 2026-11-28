@@ -1,0 +1,290 @@
+{
+  "schema_version": 1,
+  "adapter_id": "minecraft",
+  "build_run_id": "49eb8c50712f485faebb63e1703ce75c",
+  "prompt": "make a minecraft parkour environment where everything is configurable through the environment",
+  "harness": "claude",
+  "created_at": "2026-11-27T21:08:29-0800",
+  "updated_at": "2026-11-27T21:35:07-0800",
+  "vidyagym_version": "0.1.0a0",
+  "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525",
+  "source_fingerprint": {
+    "schema_version": 1,
+    "sha256": "3dc1013984c959a6f8b76ad37437df3cfc7ce674ab7e00b2a577bdc8f0265c6f",
+    "files": [
+      {
+        "path": "bridge/build.gradle",
+        "sha256": "4971635ea6c44d1362c71db6490592d75cd0e6d117c6b55e5dd2d413a62bd122",
+        "size": 982
+      },
+      {
+        "path": "bridge/gradle.properties",
+        "sha256": "e0250cd75347fe46a606bf3baed956251866a7d25b6d4f92da6f235febbdba0a",
+        "size": 330
+      },
+      {
+        "path": "bridge/gradle/wrapper/gradle-wrapper.jar",
+        "sha256": "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d",
+        "size": 47505
+      },
+      {
+        "path": "bridge/gradle/wrapper/gradle-wrapper.properties",
+        "sha256": "6151889971788db72b09df78deed780a559123093fd08aef8f680846399eefc2",
+        "size": 282
+      },
+      {
+        "path": "bridge/gradlew",
+        "sha256": "a5a5c199ba02189ae8c46a334223371a20599d9c298ef65e7540ede4a3f72d59",
+        "size": 8656
+      },
+      {
+        "path": "bridge/gradlew.bat",
+        "sha256": "59328c7a17f673b1a63040bfb380a0c749e5d6df3406f7f18641060314cd9aa1",
+        "size": 2766
+      },
+      {
+        "path": "bridge/launch.sh",
+        "sha256": "eaf28ac8f8776cafd3a6955dec89e8f919c5caef5271e642d9cc9b98d0714ecf",
+        "size": 1880
+      },
+      {
+        "path": "bridge/settings.gradle",
+        "sha256": "f7ae874a548db39e45cfc8a0d67205602169edcf45e2ecb2c985b15c016c0510",
+        "size": 192
+      },
+      {
+        "path": "bridge/src/main/java/dev/vidyagym/minecraft/Bridge.java",
+        "sha256": "2b0d4ec65f33a5ba258dcce7f4edc94eebfe27d4b2ac690646680fa776ddcce9",
+        "size": 23865
+      },
+      {
+        "path": "bridge/src/main/java/dev/vidyagym/minecraft/BridgeMod.java",
+        "sha256": "6cd6a7d718856c8de11a7fc2eae9e6cdbd9452442fe794e50e08d48be7785e6b",
+        "size": 4453
+      },
+      {
+        "path": "bridge/src/main/java/dev/vidyagym/minecraft/BridgeServer.java",
+        "sha256": "c5c9068b6b3fde661932dd4bd0dd51649df108258106d10720428209f6792bdb",
+        "size": 2513
+      },
+      {
+        "path": "bridge/src/main/resources/fabric.mod.json",
+        "sha256": "1ab6936a00612a79a1ff7f6004575155c1a6e4f96eee97c1d9eba2f0088f9c62",
+        "size": 441
+      },
+      {
+        "path": "pyproject.toml",
+        "sha256": "d9cd6233a503057600782ffa34deefdbfac73039cc3856a71e08355a21e2fa6e",
+        "size": 536
+      },
+      {
+        "path": "src/vidyagym_minecraft/__init__.py",
+        "sha256": "d2f844fa65cc88742af53eaad0944922d01b9b5598d1071b226e1410324ff7d6",
+        "size": 36
+      },
+      {
+        "path": "src/vidyagym_minecraft/plugin.py",
+        "sha256": "e625efaf724a2e1f8e3de5f5c85535437b2c8ea87688fe09eb897f0dd4aca2c4",
+        "size": 2747
+      },
+      {
+        "path": "src/vidyagym_minecraft/tasks.py",
+        "sha256": "6d5c9b68e883bb99bd04309058edd73786e14d88bfcbfc31e94d91d8e236bc65",
+        "size": 16138
+      },
+      {
+        "path": "tests/test_live.py",
+        "sha256": "f115140e98a36f6c62d297d8bf9eeadd6681f20211aba9bf347bd1204653bcec",
+        "size": 1458
+      },
+      {
+        "path": "tests/test_tasks.py",
+        "sha256": "0cc3e58b912c2ddd048135fe8721da48d2b7b2a86311757a1fa572f2b0358e22",
+        "size": 4706
+      },
+      {
+        "path": "vidyagym.yaml",
+        "sha256": "c2c60fcc3b0614ab7242aa413ca641e437739fd28d5626ee200a00d8220c4dea",
+        "size": 5988
+      }
+    ],
+    "vidyagym_version": "0.1.0a0",
+    "vendor_version": "0.2.0",
+    "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525"
+  },
+  "game_fingerprint": {
+    "schema_version": 1,
+    "sha256": "63fe0e2b000ad1bfc9a1e3e4f6fd131702c8294788bfab9225dc2f312ab9a964",
+    "platform": "any",
+    "steam_app": null,
+    "steam_build_id": null,
+    "executable": {
+      "path": "versions/26.3/26.3.jar",
+      "sha256": "4508d006323f24fa02876310c192d739af56516eb259000ac50f0909a68c9a2d",
+      "size": 41483720
+    },
+    "managed_assemblies": []
+  },
+  "steps": [
+    {
+      "stage": "scaffold",
+      "timestamp": "2026-11-27T21:08:29-0800",
+      "ok": true,
+      "summary": "scaffolded minecraft (platform=any, task=parkour)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-27T21:17:58-0800",
+      "ok": true,
+      "summary": "built 0 bridge artifact(s)",
+      "command": [
+        "bridge/gradlew",
+        "-p",
+        "bridge",
+        "build",
+        "--no-daemon",
+        "-q"
+      ],
+      "duration_s": 5.519,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-11-27T21:18:13-0800",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "bash",
+        "bridge/launch.sh",
+        "{port}",
+        "{width}",
+        "{height}"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-27T21:18:39-0800",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 2)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "qualify",
+      "timestamp": "2026-11-27T21:24:15-0800",
+      "ok": true,
+      "summary": "qualification passed for parkour",
+      "command": [],
+      "duration_s": 87.251,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-27T21:24:43-0800",
+      "ok": true,
+      "summary": "built 0 bridge artifact(s)",
+      "command": [
+        "bridge/gradlew",
+        "-p",
+        "bridge",
+        "build",
+        "--no-daemon",
+        "-q"
+      ],
+      "duration_s": 8.2,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-27T21:25:00-0800",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 3)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "qualify",
+      "timestamp": "2026-11-27T21:26:28-0800",
+      "ok": true,
+      "summary": "qualification passed for parkour",
+      "command": [],
+      "duration_s": 35.32,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "qualify",
+      "timestamp": "2026-11-27T21:29:13-0800",
+      "ok": false,
+      "summary": "qualification failed for parkour",
+      "command": [],
+      "duration_s": 28.724,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-27T21:30:04-0800",
+      "ok": true,
+      "summary": "built 0 bridge artifact(s)",
+      "command": [
+        "bridge/gradlew",
+        "-p",
+        "bridge",
+        "build",
+        "--no-daemon",
+        "-q"
+      ],
+      "duration_s": 8.178,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-27T21:30:21-0800",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 4)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "qualify",
+      "timestamp": "2026-11-27T21:33:01-0800",
+      "ok": true,
+      "summary": "qualification passed for parkour",
+      "command": [],
+      "duration_s": 93.123,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "commit",
+      "timestamp": "2026-11-27T21:35:07-0800",
+      "ok": true,
+      "summary": "committed provisional install generation 4",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    }
+  ],
+  "qualification_reports": {
+    "parkour": "evidence/qualification/parkour.json"
+  }
+}

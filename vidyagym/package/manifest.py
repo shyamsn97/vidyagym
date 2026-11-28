@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import os
-import re
-from collections.abc import Sequence
-from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from vidyagym.schemas import AdapterDescriptor
+from vidyagym.schemas import RESOLUTION, AdapterDescriptor, Compatibility
+from vidyagym.schemas import LaunchVia as LaunchVia
+from vidyagym.schemas import Platform as Platform
+from vidyagym.schemas import parse_resolution as parse_resolution
+from vidyagym.runtime.specs import BridgeSpec, LaunchSpec
 
 MANIFEST_NAME = "vidyagym.yaml"
 
@@ -21,42 +22,6 @@ def qualification_path(task: str) -> str:
     """Where a package keeps `vidyagym qualify --output` for one task, relative to its root."""
 
     return f"evidence/qualification/{task}.json"
-
-
-RESOLUTION = r"^[1-9][0-9]*x[1-9][0-9]*$"
-
-
-def parse_resolution(value: str | Sequence[int]) -> tuple[int, int]:
-    """`'1280x720'` or `(1280, 720)` as `(width, height)`."""
-
-    if isinstance(value, str):
-        if not re.match(RESOLUTION, value.strip()):
-            raise ValueError(f"resolution must look like 1280x720, got {value!r}")
-        width, height = value.strip().split("x")
-        return int(width), int(height)
-    width, height = (int(v) for v in value)
-    if width < 1 or height < 1:
-        raise ValueError(f"resolution must be positive, got {value!r}")
-    return width, height
-
-
-class Platform(StrEnum):
-    ANY = "any"
-    WINDOWS = "windows"
-    MACOS = "macos"
-    LINUX = "linux"
-
-
-LaunchVia = Literal[
-    "auto",
-    "native",
-    "native-steam",
-    "steam",
-    "crossover",
-    "crossover-steam",
-    "proton",
-    "proton-steam",
-]
 
 
 class InstallStep(BaseModel):
@@ -83,7 +48,7 @@ class Manifest(BaseModel):
         default=None, description="Shown in generated docs."
     )
     platform: Platform = Field(
-        description="What the game binary is; decides native, CrossOver, or Proton launch."
+        description="What the game binary is; decides native or Proton launch."
     )
     requires: list[str] = Field(
         default_factory=list,
@@ -111,6 +76,20 @@ class Manifest(BaseModel):
             "{python}, {steam}, and {width} and {height} from window."
         ),
     )
+    launch_headless: list[str] | None = Field(
+        default=None,
+        description=(
+            "Optional command that starts the game without rendering (e.g. dedicated server or "
+            "--headless); used by text/state runs when declared."
+        ),
+    )
+    pixels: bool = Field(
+        default=True,
+        description=(
+            "Whether the environment captures rendered frames. Set to false for headless-only "
+            "environments so frame checks are skipped."
+        ),
+    )
     window: str = Field(
         default="1280x720",
         pattern=RESOLUTION,
@@ -134,7 +113,7 @@ class Manifest(BaseModel):
         default="auto",
         description=(
             "How the launch command is started: a method from `vidyagym host methods <id>` "
-            "(native, native-steam, steam, crossover, crossover-steam, proton, proton-steam), "
+            "(native, native-steam, steam, proton, proton-steam), "
             "or auto for the recommended one."
         ),
     )
@@ -144,9 +123,15 @@ class Manifest(BaseModel):
         description=(
             "Steam app id of a Steam game (`vidyagym new --game` fills it in). It enables the "
             "*-steam launch methods, which start the right Steam client first and set "
-            "SteamAppId, and the steam method, where Steam starts the game. On macOS, "
-            "`vidyagym runtime setup` prepares Windows Steam in a CrossOver bottle. `{steam}` "
-            "in launch is the Steam executable."
+            "SteamAppId, and the steam method, where Steam starts the game. `{steam}` in "
+            "launch is the Steam executable."
+        ),
+    )
+    compatibility: Compatibility = Field(
+        default_factory=Compatibility,
+        description=(
+            "Verified game/source/artifact identities. Omitted in older manifests, which "
+            "remain compatible but explicitly unverified."
         ),
     )
     game_writes: list[str] = Field(
@@ -203,14 +188,14 @@ class Manifest(BaseModel):
         description=(
             "Launch arguments that cap the game's own frame rate, with {fps} for the cap, "
             "e.g. ['+fps_max', '{fps}']; used when timing.fps_cap is set. Without them "
-            "VidyaGym uses DXVK's limiter under CrossOver or Proton, or MangoHud on Linux."
+            "VidyaGym uses DXVK's limiter under Proton, or MangoHud on Linux."
         ),
     )
 
     @field_validator("actions")
     @classmethod
     def _actions(cls, value: dict[str, Any]) -> dict[str, Any]:
-        from vidyagym.runtime.actions import ActionConfig, ActionConfigError
+        from vidyagym.gym.actions import ActionConfig, ActionConfigError
 
         try:
             ActionConfig.from_dict(value)
@@ -226,7 +211,7 @@ class Manifest(BaseModel):
     @field_validator("timing")
     @classmethod
     def _timing(cls, value: dict[str, Any]) -> dict[str, Any]:
-        from vidyagym.runtime.timing import Timing, TimingError
+        from vidyagym.gym.timing import Timing, TimingError
 
         try:
             Timing().replace(value)
@@ -282,6 +267,39 @@ class Manifest(BaseModel):
             if candidate.is_dir():
                 return candidate
         return None
+
+    def bridge_spec(self) -> BridgeSpec:
+        """Project package data into the immutable bridge runtime contract."""
+
+        return BridgeSpec(
+            id=self.id,
+            port=self.port,
+            ready_timeout_s=self.ready_timeout_s,
+            reset_timeout_s=self.reset_timeout_s,
+            step_timeout_s=self.step_timeout_s,
+            frame=parse_resolution(self.frame) if self.frame else None,
+        )
+
+    def launch_spec(self) -> LaunchSpec:
+        """Project package data into the immutable launch runtime contract."""
+
+        return LaunchSpec(
+            id=self.id,
+            root=self.root if self.path is not None else Path.cwd(),
+            platform=self.platform,
+            command=tuple(self.launch) if self.launch else None,
+            window=parse_resolution(self.window),
+            port=self.port,
+            steam_app=self.steam_app,
+            game_dirs=tuple(self.game_dir_candidates()),
+            game_writes=tuple(self.game_writes),
+            settings_dirs=tuple(
+                Path(os.path.expandvars(path)).expanduser() for path in self.settings_dirs
+            ),
+            fps_cap_args=tuple(self.fps_cap_args) if self.fps_cap_args else None,
+            ready_timeout_s=self.ready_timeout_s,
+            launch_via=self.launch_via,
+        )
 
 
 class ManifestError(ValueError):

@@ -1,0 +1,479 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "name": "reset",
+      "status": "passed",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "gymnasium_api",
+      "status": "passed",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "reset_fingerprint",
+      "status": "passed",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "spec_drives_world",
+      "status": "passed",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "deterministic_trace",
+      "status": "skipped",
+      "detail": "adapter does not claim determinism",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "reset_observation",
+      "status": "skipped",
+      "detail": "adapter does not claim determinism; fingerprints are checked",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "close_idempotent",
+      "status": "passed",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "reward_accounting",
+      "status": "passed",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "frames_change",
+      "status": "passed",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "frames_follow_state",
+      "status": "passed",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "text_follows_state",
+      "status": "passed",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "schedule",
+      "status": "passed",
+      "detail": null,
+      "metrics": {
+        "noop_late_fraction": 0.0,
+        "noop_mean_period_ms": 167.0074074915292,
+        "random_late_fraction": 0.0,
+        "random_mean_period_ms": 235.26213085966575
+      },
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "frame_rate",
+      "status": "passed",
+      "detail": null,
+      "metrics": {
+        "fps": 59.82829279966495
+      },
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "frame_age",
+      "status": "passed",
+      "detail": null,
+      "metrics": {
+        "frame_age_p99_ms": -3.9050029907593844
+      },
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "latency",
+      "status": "skipped",
+      "detail": "the plugin declares no probe_action (or the probe never showed)",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "observe_is_latest",
+      "status": "skipped",
+      "detail": "until: ready waits for the game in observe by design",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "fps_dependent_physics",
+      "status": "skipped",
+      "detail": "the plugin declares no physics_probe(env)",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "parallel",
+      "status": "skipped",
+      "detail": "pass parallel=N (N >= 2) to check N environments at once",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "do_nothing",
+      "status": "passed",
+      "detail": null,
+      "metrics": {
+        "noop_return": 0.0
+      },
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "random_signal",
+      "status": "passed",
+      "detail": null,
+      "metrics": {
+        "random_mean_return": -3.843873745301481,
+        "steps_per_s": 2.7760175543591146
+      },
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "dense_reward",
+      "status": "passed",
+      "detail": null,
+      "metrics": {
+        "nonzero_share": 0.5798319327731093
+      },
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "not_trivial",
+      "status": "passed",
+      "detail": null,
+      "metrics": {
+        "random_success_rate": 0.0
+      },
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "agent_runs",
+      "status": "passed",
+      "detail": null,
+      "metrics": {
+        "runs": 1.0,
+        "wins": 1.0,
+        "min_win": 18.72
+      },
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "decisions_matter",
+      "status": "passed",
+      "detail": null,
+      "metrics": {
+        "waiting": 0.0
+      },
+      "code": null,
+      "fix": null
+    }
+  ],
+  "adapter_id": "sts2",
+  "task": "boss_fight",
+  "vidyagym_version": "0.1.0a0",
+  "qualification_schema_version": 2,
+  "identity": {
+    "schema_version": 2,
+    "vidyagym_version": "0.1.0a0",
+    "protocol_version": "3",
+    "install_id": "b505c65e6c31496383b494ae311dc4c9",
+    "generation": 8,
+    "source_fingerprint": {
+      "schema_version": 1,
+      "sha256": "21e700645a846c1fca72662447f50bdc6e257eb156625e206278cd60ab4926fc",
+      "files": [
+        {
+          "path": "bridge/PROTOCOL.md",
+          "sha256": "f85c3708935c52a5cf8869b75be42474834dda1d286c0ddcacb461197e64606d",
+          "size": 7592
+        },
+        {
+          "path": "bridge/README.md",
+          "sha256": "49e0b70b673e245c7253c3e49bc8051a740140340b55cd92549a676782476dbd",
+          "size": 278
+        },
+        {
+          "path": "bridge/build.sh",
+          "sha256": "8ea66d4f24bb278ca32bca8e5a453c6fe6e8c455b3631ca7de1131093cad1037",
+          "size": 1040
+        },
+        {
+          "path": "bridge/launch.sh",
+          "sha256": "c42547c34c2dca168079ef752f735b88c3fbca148d2554aa1fd37383b24244f6",
+          "size": 399
+        },
+        {
+          "path": "bridge/mod/Bridge.cs",
+          "sha256": "f7668a81d12f09a721e154f6717786d3a485f9b7adcb73ca291caf57232c3f8f",
+          "size": 8603
+        },
+        {
+          "path": "bridge/mod/Catalog.cs",
+          "sha256": "99aedd045871e6ad4ea97ffbb71ab4a05a1e0ef6528161fcba025f644111df78",
+          "size": 5854
+        },
+        {
+          "path": "bridge/mod/Game.cs",
+          "sha256": "87a3420d404a33d1ba3bac787bb45513366b0ceaa3fa9cef10d462e57c8bcad0",
+          "size": 28758
+        },
+        {
+          "path": "bridge/mod/Patches.cs",
+          "sha256": "d899723494c3512cdc7c80dec7ac1464f17ffdff02cb0b89509a16f98a7419ce",
+          "size": 2343
+        },
+        {
+          "path": "bridge/mod/Selector.cs",
+          "sha256": "4dda662f0987f46d57ac25e4c099f588831bb967e52479b5dd0dbc673a634dad",
+          "size": 3541
+        },
+        {
+          "path": "bridge/mod/Spec.cs",
+          "sha256": "0ad058d64f71caf35560bde95bb877196e1781bdcd2e81ca0c5ce9c061903993",
+          "size": 5845
+        },
+        {
+          "path": "bridge/mod/Summary.cs",
+          "sha256": "d0a824e1754ccd7a9a68807afad3408dd16247aa7a480e0fd7cac9d032c1b4d0",
+          "size": 6323
+        },
+        {
+          "path": "bridge/mod/VidyagymSts2.csproj",
+          "sha256": "3fc0c6992ef71fecbfa212f7ebfbaa86fda8ebf3953136590f92bc194a1047c7",
+          "size": 1269
+        },
+        {
+          "path": "bridge/mod/vidyagym_sts2.json",
+          "sha256": "c433c172e9af83debf9012e62eb2f462486bea6f6b992596322ba97c8972fdaa",
+          "size": 303
+        },
+        {
+          "path": "bridge/prepare_settings.py",
+          "sha256": "332eaff2c08af6e42626fa111ab14d57c9aceadec45878d83fc554f4035385aa",
+          "size": 1351
+        },
+        {
+          "path": "pyproject.toml",
+          "sha256": "1750902587ef8ca6139bdb17fa0e73b3ad86b085b133756d5b8875b39a1a621b",
+          "size": 516
+        },
+        {
+          "path": "src/vidyagym_sts2/__init__.py",
+          "sha256": "d2f844fa65cc88742af53eaad0944922d01b9b5598d1071b226e1410324ff7d6",
+          "size": 36
+        },
+        {
+          "path": "src/vidyagym_sts2/catalog.py",
+          "sha256": "5059a88b5da3dbb81ce96a7606c634ff3c1293d134e2e2c9f26b40c45d23d1f1",
+          "size": 2070
+        },
+        {
+          "path": "src/vidyagym_sts2/plugin.py",
+          "sha256": "84799e11fbae7de8f2ea8b8d1a263284be6a8a8d56b3b21ab80e6a8efb227b39",
+          "size": 5104
+        },
+        {
+          "path": "src/vidyagym_sts2/tasks.py",
+          "sha256": "c3f6a696636417b10abcf7c62a822474c33d9bdf7c5ec16b9045849ecb7410ca",
+          "size": 17810
+        },
+        {
+          "path": "tests/test_fight.py",
+          "sha256": "7ea27c7bdc73fed92798206364303c0ce67bc79b852d59dba9850f0b2d1420d5",
+          "size": 4559
+        },
+        {
+          "path": "tests/test_live.py",
+          "sha256": "7095f3f4aeb56c407188ef53dc47b0cb19f00e0af614de2b37655a1085b1f4dc",
+          "size": 870
+        },
+        {
+          "path": "tests/test_tasks.py",
+          "sha256": "6e0999222a02b84a0b2b6680f0c96663c3d1f43486edbbc09638e98a5e774242",
+          "size": 893
+        },
+        {
+          "path": "vidyagym.yaml",
+          "sha256": "51e725c026a84fa7880919b50b1848fada3611eb454d93a19398206bef0e03c3",
+          "size": 5709
+        }
+      ],
+      "vidyagym_version": "0.1.0a0",
+      "vendor_version": "0.2.0",
+      "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525"
+    },
+    "game_fingerprint": {
+      "schema_version": 1,
+      "sha256": "5409fd5b8827b7c9df171fcfc44dfe812c438a955ffd89400d4025d722b50160",
+      "platform": "macos",
+      "steam_app": 2868840,
+      "steam_build_id": "26909018",
+      "executable": {
+        "path": "SlayTheSpire2.app/Contents/MacOS/Slay the Spire 2",
+        "sha256": "09850ba734ade2798544920777b619ea92938c888d5a1f5e62500665c85d5f8b",
+        "size": 179706736
+      },
+      "managed_assemblies": []
+    },
+    "artifacts": [
+      {
+        "path": "bridge/build/vidyagym_sts2/vidyagym_sts2.dll",
+        "sha256": "e243dd49f9b826505a8a2aa1e8b192f5d37cd5007d46ac32c68eb805ab91ac71",
+        "size": 68096
+      },
+      {
+        "path": "bridge/build/vidyagym_sts2/vidyagym_sts2.json",
+        "sha256": "c433c172e9af83debf9012e62eb2f462486bea6f6b992596322ba97c8972fdaa",
+        "size": 303
+      }
+    ]
+  },
+  "capabilities": {
+    "reset": "construct",
+    "events_lossless": true,
+    "deterministic": false,
+    "snapshot": false,
+    "headless": false,
+    "ready": true,
+    "frame_times": true
+  },
+  "timing_profile": {
+    "timing": {
+      "step_hz": 10,
+      "capture_at": 1.0,
+      "max_overrun": 1.0,
+      "until": "ready",
+      "action_buffer": 1,
+      "reset_action_buffer": true,
+      "frame_stack": 1,
+      "wait_on_done": true,
+      "fps_cap": null,
+      "latency_ms": null,
+      "benchmark": "summary",
+      "smoothing": 0.2,
+      "limits": {
+        "window": 200,
+        "max_late_fraction": 0.01,
+        "max_inference_ms": null,
+        "min_fps": null,
+        "max_frame_age_ms": null,
+        "max_latency_ms": null
+      },
+      "on_violation": "flag"
+    },
+    "sources": [
+      "defaults",
+      "manifest"
+    ],
+    "measured": {
+      "inference_duration": {
+        "p50": 5.681249967892654e-05,
+        "p99": 0.0003788447299939435,
+        "n": 120.0
+      },
+      "join_duration": {
+        "p50": 0.1666011250003976,
+        "p99": 0.9716852727502382,
+        "n": 120.0
+      },
+      "send_control_duration": {
+        "p50": 0.0002878749996853003,
+        "p99": 0.0005149322702527571,
+        "n": 120.0
+      },
+      "get_obs_duration": {
+        "p50": 0.0649828125001477,
+        "p99": 0.8686442845204246,
+        "n": 120.0
+      },
+      "step_duration": {
+        "p50": 0.16701691649996064,
+        "p99": 0.9720984692903867,
+        "n": 120.0
+      },
+      "time_step_duration": {
+        "p50": 0.1671302914996886,
+        "p99": 0.9707456169000551,
+        "n": 116.0
+      },
+      "frame_age": {
+        "p50": -0.006631510249462735,
+        "p99": -0.0039050029907593846,
+        "n": 120.0
+      },
+      "frame_interval": {
+        "p50": 0.01667,
+        "p99": 0.0176248,
+        "n": 120.0
+      },
+      "distinct_frames": {
+        "p50": 10.0,
+        "p99": 58.699999999999875,
+        "n": 116.0
+      },
+      "obs_age": {
+        "p50": 0.02892809374998251,
+        "p99": 0.03814598999994814,
+        "n": 120.0
+      }
+    },
+    "latency_probe_ms": [],
+    "host": {
+      "os": "macos",
+      "arch": "arm64",
+      "cpu": "Apple M2 Pro",
+      "python": "3.11.5",
+      "vidyagym": "0.1.0a0"
+    }
+  }
+}

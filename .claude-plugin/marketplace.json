@@ -1,0 +1,16 @@
+{
+  "$schema": "https://code.claude.com/schemas/marketplace.json",
+  "name": "vidyagym",
+  "description": "Skills and tools to turn games you own into qualified Gymnasium learning environments.",
+  "owner": {
+    "name": "Shyam Sudhakaran",
+    "url": "https://github.com/shyamsn97"
+  },
+  "plugins": [
+    {
+      "name": "vidyagym",
+      "source": "./",
+      "description": "Turn any game you own into a qualified Gymnasium learning environment with an AI coding agent."
+    }
+  ]
+}

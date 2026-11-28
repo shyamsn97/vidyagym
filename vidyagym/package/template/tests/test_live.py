@@ -3,7 +3,7 @@
 import pytest
 
 import vidyagym
-from vidyagym.qualification import qualify
+from vidyagym.gym.qualification import qualify
 from vidyagym_template.plugin import plugin
 
 pytestmark = pytest.mark.live

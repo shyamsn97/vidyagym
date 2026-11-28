@@ -12,20 +12,20 @@ import gymnasium as gym
 import numpy as np
 import pytest
 
-from vidyagym.bridge import BridgeAdapter, check_bridge
-from vidyagym.bridge.codec import from_wire, to_wire
-from vidyagym.bridge.fake import ACTION_SPACE, OBSERVATION_SPACE, FakeBridgeServer
-from vidyagym.host import HostServer, RemoteHost, auto_approve
-from vidyagym.launch import (
-    CrossOverLauncher,
+from vidyagym.gym.env import ContractViolation, VidyaEnv
+from vidyagym.package import load_manifest
+from vidyagym.package.plugin import BoundGameOperations
+from vidyagym.runtime.bridge import BridgeAdapter, check_bridge
+from vidyagym.runtime.bridge.codec import from_wire, to_wire
+from vidyagym.runtime.bridge.fake import ACTION_SPACE, OBSERVATION_SPACE, FakeBridgeServer
+from vidyagym.runtime.host import HostServer, RemoteHost, auto_approve
+from vidyagym.runtime.launch import (
     LaunchError,
     ProtonLauncher,
     UnsupportedPlatform,
     expand_command,
     select_launcher,
 )
-from vidyagym.package import load_manifest
-from vidyagym.runtime import ContractViolation, VidyaEnv
 from vidyagym.schemas import AdapterConfig, TaskResult
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,7 +55,7 @@ def write_package(
 id: {adapter_id}
 display_name: Fake Jump
 platform: any
-launch: ["{{python}}", "-m", "vidyagym.bridge.fake", "--port", "{{port}}"{flag}]
+launch: ["{{python}}", "-m", "vidyagym.runtime.bridge.fake", "--port", "{{port}}"{flag}]
 port: {port or free_port()}
 ready_timeout_s: 20
 timing: {timing}
@@ -105,7 +105,8 @@ def make_env(manifest, **options) -> VidyaEnv:
         game=manifest.id, task="cross", options=options, timing=manifest.timing
     )
     adapter = BridgeAdapter(
-        manifest,
+        manifest.bridge_spec(),
+        BoundGameOperations(manifest),
         observation_space=OBSERVATION_SPACE,
         action_space=ACTION_SPACE,
         config=config,
@@ -115,6 +116,7 @@ def make_env(manifest, **options) -> VidyaEnv:
     )
 
 
+@pytest.mark.slow
 def test_bridge_adapter_attaches_and_returns_pixels_and_state(tmp_path):
     with FakeBridgeServer() as server:
         manifest = load_manifest(write_package(tmp_path, port=server.port))
@@ -152,7 +154,11 @@ def test_bridge_renders_at_the_plugin_frame_size(tmp_path):
         manifest = load_manifest(write_package(tmp_path, port=server.port))
         config = AdapterConfig(game=manifest.id, task="cross", options={"attach": True})
         adapter = BridgeAdapter(
-            manifest, observation_space=small, action_space=ACTION_SPACE, config=config
+                manifest.bridge_spec(),
+                BoundGameOperations(manifest),
+                observation_space=small,
+                action_space=ACTION_SPACE,
+                config=config,
         )
         env = VidyaEnv(adapter, Cross(), config)
         try:
@@ -193,6 +199,7 @@ def test_bridge_crash_becomes_truncation(tmp_path):
             env.close()
 
 
+@pytest.mark.slow
 def test_bridge_adapter_launches_and_stops_the_game(tmp_path):
     manifest = load_manifest(write_package(tmp_path))
     env = make_env(manifest, attach=False)
@@ -209,6 +216,7 @@ def test_bridge_adapter_launches_and_stops_the_game(tmp_path):
     assert not game.alive()
 
 
+@pytest.mark.slow
 def test_detached_game_outlives_the_env_for_the_next_attach(tmp_path):
     manifest = load_manifest(write_package(tmp_path))
     first = make_env(manifest, attach=False)
@@ -254,15 +262,16 @@ def test_hung_observe_ends_the_episode_at_the_step_timeout(tmp_path):
             env.close()
 
 
+@pytest.mark.slow
 def test_bridge_check_leaves_the_game_running_until_install_stops_it(
     tmp_path, monkeypatch
 ):
     from typer.testing import CliRunner
 
-    from vidyagym.bridge import BridgeClient
     from vidyagym.cli import app
-    from vidyagym.launch.game import stop_leftovers
-    from vidyagym.runtime import SimplePlugin
+    from vidyagym.gym.contracts import SimplePlugin
+    from vidyagym.runtime.bridge import BridgeClient
+    from vidyagym.runtime.launch.game import stop_leftovers
 
     manifest_path = write_package(tmp_path, exit_on_close=True)
     plugin = SimplePlugin.from_manifest(
@@ -272,7 +281,7 @@ def test_bridge_check_leaves_the_game_running_until_install_stops_it(
         tasks={"cross": Cross},
         noop_action={"move": 0, "jump": 0},
     )
-    monkeypatch.setattr("vidyagym.registry.get_plugin", lambda adapter_id: plugin)
+    monkeypatch.setattr("vidyagym.gym.registry.get_plugin", lambda adapter_id: plugin)
     result = CliRunner().invoke(app, ["bridge", "check", "fakejump"])
     client = BridgeClient("127.0.0.1", load_manifest(manifest_path).port)
     try:
@@ -289,6 +298,7 @@ def test_bridge_check_leaves_the_game_running_until_install_stops_it(
             client.close()
 
 
+@pytest.mark.slow
 def test_until_ready_waits_for_the_game(tmp_path):
     for faults, ok in ((set(), True), ({"not_ready"}, False)):
         with FakeBridgeServer(faults=faults) as server:
@@ -327,6 +337,7 @@ def test_until_ready_waits_for_the_game(tmp_path):
                 env.close()
 
 
+@pytest.mark.slow
 def test_bridge_check_passes_clean_and_catches_faults():
     with FakeBridgeServer() as server:
         report = check_bridge(
@@ -364,28 +375,12 @@ def test_codec_round_trips_nested_spaces():
 
 def test_launcher_matrix():
     assert select_launcher("any", "macos").name == "native"
-    assert select_launcher("windows", "macos").name == "crossover"
     assert select_launcher("windows", "linux").name == "proton"
     assert select_launcher("windows", "windows").name == "native"
     with pytest.raises(UnsupportedPlatform):
         select_launcher("macos", "linux")
-    assert select_launcher("windows", "macos", override="native").name == "native"
-
-
-def test_crossover_wraps_and_translates_paths(tmp_path):
-    launcher = CrossOverLauncher(
-        app=tmp_path / "CrossOver.app", bottle="Games", bottles_dir=tmp_path
-    )
-    assert launcher.wrap(["C:\\Game\\game.exe"])[1:] == [
-        "--bottle",
-        "Games",
-        "C:\\Game\\game.exe",
-    ]
-    assert (
-        launcher.to_host_path("C:\\Games\\X\\x.exe")
-        == tmp_path / "Games/drive_c/Games/X/x.exe"
-    )
-    assert not launcher.available()[0]
+    with pytest.raises(UnsupportedPlatform, match="windows.*macos"):
+        select_launcher("windows", "macos")
 
 
 def test_proton_wraps_with_umu(tmp_path, monkeypatch):
@@ -444,5 +439,8 @@ def test_host_service_auth_scope_and_launch(tmp_path):
 
 
 def test_protocol_doc_copy_is_current():
-    canonical = (ROOT / "vidyagym" / "bridge" / "PROTOCOL.md").read_text()
-    assert (ROOT / "docs" / "BRIDGE_PROTOCOL.md").read_text() == canonical
+    canonical = (ROOT / "vidyagym" / "runtime" / "bridge" / "PROTOCOL.md").read_text()
+    assert "hello" in canonical
+    assert "vidyagym/runtime/bridge/PROTOCOL.md" in (
+        ROOT / "docs" / "BRIDGE_PROTOCOL.md"
+    ).read_text()

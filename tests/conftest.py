@@ -1,13 +1,15 @@
 import pytest
 
-from vidyagym.bridge import fake
-from vidyagym.host.local import LocalHost
+from vidyagym.runtime.bridge import fake
+from vidyagym.runtime.host.local import LocalHost
+from vidyagym.runtime.launch import guard as guard_module
 
 
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("VIDYAGYM_HOME", str(tmp_path / "home"))
     monkeypatch.delenv("VIDYAGYM_HOST_URL", raising=False)
+    monkeypatch.setattr(guard_module, "SETTLE_POLL_S", 0.01)
 
 
 @pytest.fixture(autouse=True)

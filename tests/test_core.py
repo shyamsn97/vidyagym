@@ -11,13 +11,15 @@ from gymnasium import spaces
 from typer.testing import CliRunner
 
 import vidyagym
-from vidyagym.adapters.dummy.plugin import CounterTask
+from vidyagym.builder.skill_resources import install_skills, skill_names
 from vidyagym.cli import app
-from vidyagym.qualification import qualify
-from vidyagym.qualification.runner import check_env_structure
-from vidyagym.registry import AdapterNotFound
-from vidyagym.runtime import ContractViolation, SimplePlugin, VidyaEnv
-from vidyagym.runtime.clock import now
+from vidyagym.gym.adapters.plugin import CounterTask
+from vidyagym.gym.clock import now
+from vidyagym.gym.contracts import SimplePlugin
+from vidyagym.gym.env import ContractViolation, VidyaEnv
+from vidyagym.gym.qualification import qualify
+from vidyagym.gym.qualification.runner import check_env_structure
+from vidyagym.gym.registry import AdapterNotFound
 from vidyagym.schemas import (
     AdapterConfig,
     AdapterDescriptor,
@@ -26,7 +28,6 @@ from vidyagym.schemas import (
     ResetResult,
     TaskResult,
 )
-from vidyagym.skill_resources import install_skills, skill_names
 
 
 def test_make_runs_shared_gymnasium_facade():
@@ -138,6 +139,7 @@ def test_contract_violation_ends_episode():
         env.close()
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "fault",
     [
@@ -155,6 +157,7 @@ def test_qualification_rejects_seeded_faults(fault):
     assert any(check.status.value == "failed" for check in report.checks)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     "fault, check",
     [("blank_frames", "frames_change"), ("stale_frames", "frames_follow_state")],
@@ -174,20 +177,31 @@ def test_frames_command_writes_pngs(tmp_path):
     assert pngs and all(p.read_bytes().startswith(b"\x89PNG") for p in pngs)
 
 
-def test_env_requires_frames_and_text():
-    class Blind(_Walker):
+def test_env_allows_headless_and_requires_text_and_valid_pixels():
+    class Headless(_Walker):
         observation_space = spaces.Dict({"state": _Walker.observation_space["state"]})
+
+    class BadPixels(_Walker):
+        observation_space = spaces.Dict(
+            {
+                "pixels": spaces.Box(0, 1, shape=(4, 4), dtype=np.float32),
+                "state": _Walker.observation_space["state"],
+            }
+        )
 
     class Mute(_ReachFive):
         describe = None
 
     config = AdapterConfig(game="walker", task="reach")
+    env = VidyaEnv(Headless(), _ReachFive(), config)
+    env.close()
     with pytest.raises(ContractViolation, match="pixels"):
-        VidyaEnv(Blind(), _ReachFive(), config)
+        VidyaEnv(BadPixels(), _ReachFive(), config)
     with pytest.raises(ContractViolation, match="describe"):
         VidyaEnv(_Walker(), Mute(), config)
 
 
+@pytest.mark.slow
 def test_clean_dummy_qualifies():
     from tests.test_validity import win
 
@@ -293,6 +307,7 @@ def test_minimal_adapter_runs_end_to_end():
         SimplePlugin(descriptor, adapter=lambda config: _Walker(), tasks={"other": _ReachFive})
 
 
+@pytest.mark.slow
 def test_cli_lists_and_qualifies_adapters(tmp_path):
     from tests.test_validity import win
 
@@ -349,11 +364,16 @@ def test_first_party_skills_install_as_plain_files(tmp_path):
     installed = install_skills(tmp_path)
     for skill_dir in (".agents/skills", ".claude/skills"):
         names = {p.name for p in installed if str(p.parent).endswith(skill_dir)}
-        assert names == expected, skill_dir
+        assert expected <= names, skill_dir
+        assert {"game-recon", "reverse-engineering", "game-automation"} <= names
         manifest = tmp_path / skill_dir / ".vidyagym.json"
         assert f'"vidyagym": "{vidyagym.__version__}"' in manifest.read_text()
     for path in installed:
-        assert (path / "SKILL.md").read_text().startswith("---\nname: vidyagym-")
+        text = (path / "SKILL.md").read_text()
+        if path.name in expected:
+            assert text.startswith("---\nname: vidyagym-")
+        else:
+            assert text.startswith("---\nname: ")
 
     with pytest.raises(FileExistsError):
         install_skills(tmp_path)

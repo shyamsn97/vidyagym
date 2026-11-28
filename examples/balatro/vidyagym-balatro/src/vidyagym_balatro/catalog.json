@@ -1,0 +1,3892 @@
+{
+"blinds": [
+{
+"boss": {
+"max": 10,
+"min": 2,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_arm",
+"mult": 2,
+"name": "The Arm"
+},
+{
+"boss": null,
+"dollars": 4,
+"key": "bl_big",
+"mult": 1.5,
+"name": "Big Blind"
+},
+{
+"boss": {
+"max": 10,
+"min": 1,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_club",
+"mult": 2,
+"name": "The Club"
+},
+{
+"boss": {
+"max": 10,
+"min": 3,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_eye",
+"mult": 2,
+"name": "The Eye"
+},
+{
+"boss": {
+"max": 10,
+"min": 10,
+"showdown": true
+},
+"dollars": 8,
+"key": "bl_final_acorn",
+"mult": 2,
+"name": "Amber Acorn"
+},
+{
+"boss": {
+"max": 10,
+"min": 10,
+"showdown": true
+},
+"dollars": 8,
+"key": "bl_final_bell",
+"mult": 2,
+"name": "Cerulean Bell"
+},
+{
+"boss": {
+"max": 10,
+"min": 10,
+"showdown": true
+},
+"dollars": 8,
+"key": "bl_final_heart",
+"mult": 2,
+"name": "Crimson Heart"
+},
+{
+"boss": {
+"max": 10,
+"min": 10,
+"showdown": true
+},
+"dollars": 8,
+"key": "bl_final_leaf",
+"mult": 2,
+"name": "Verdant Leaf"
+},
+{
+"boss": {
+"max": 10,
+"min": 10,
+"showdown": true
+},
+"dollars": 8,
+"key": "bl_final_vessel",
+"mult": 6,
+"name": "Violet Vessel"
+},
+{
+"boss": {
+"max": 10,
+"min": 2,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_fish",
+"mult": 2,
+"name": "The Fish"
+},
+{
+"boss": {
+"max": 10,
+"min": 2,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_flint",
+"mult": 2,
+"name": "The Flint"
+},
+{
+"boss": {
+"max": 10,
+"min": 1,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_goad",
+"mult": 2,
+"name": "The Goad"
+},
+{
+"boss": {
+"max": 10,
+"min": 1,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_head",
+"mult": 2,
+"name": "The Head"
+},
+{
+"boss": {
+"max": 10,
+"min": 1,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_hook",
+"mult": 2,
+"name": "The Hook"
+},
+{
+"boss": {
+"max": 10,
+"min": 2,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_house",
+"mult": 2,
+"name": "The House"
+},
+{
+"boss": {
+"max": 10,
+"min": 1,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_manacle",
+"mult": 2,
+"name": "The Manacle"
+},
+{
+"boss": {
+"max": 10,
+"min": 2,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_mark",
+"mult": 2,
+"name": "The Mark"
+},
+{
+"boss": {
+"max": 10,
+"min": 2,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_mouth",
+"mult": 2,
+"name": "The Mouth"
+},
+{
+"boss": {
+"max": 10,
+"min": 2,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_needle",
+"mult": 1,
+"name": "The Needle"
+},
+{
+"boss": {
+"max": 10,
+"min": 6,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_ox",
+"mult": 2,
+"name": "The Ox"
+},
+{
+"boss": {
+"max": 10,
+"min": 1,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_pillar",
+"mult": 2,
+"name": "The Pillar"
+},
+{
+"boss": {
+"max": 10,
+"min": 4,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_plant",
+"mult": 2,
+"name": "The Plant"
+},
+{
+"boss": {
+"max": 10,
+"min": 1,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_psychic",
+"mult": 2,
+"name": "The Psychic"
+},
+{
+"boss": {
+"max": 10,
+"min": 5,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_serpent",
+"mult": 2,
+"name": "The Serpent"
+},
+{
+"boss": null,
+"dollars": 3,
+"key": "bl_small",
+"mult": 1,
+"name": "Small Blind"
+},
+{
+"boss": {
+"max": 10,
+"min": 3,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_tooth",
+"mult": 2,
+"name": "The Tooth"
+},
+{
+"boss": {
+"max": 10,
+"min": 2,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_wall",
+"mult": 4,
+"name": "The Wall"
+},
+{
+"boss": {
+"max": 10,
+"min": 2,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_water",
+"mult": 2,
+"name": "The Water"
+},
+{
+"boss": {
+"max": 10,
+"min": 2,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_wheel",
+"mult": 2,
+"name": "The Wheel"
+},
+{
+"boss": {
+"max": 10,
+"min": 1,
+"showdown": false
+},
+"dollars": 5,
+"key": "bl_window",
+"mult": 2,
+"name": "The Window"
+}
+],
+"centers": [
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_abandoned",
+"kind": "",
+"name": "Abandoned Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_anaglyph",
+"kind": "",
+"name": "Anaglyph Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_black",
+"kind": "",
+"name": "Black Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_blue",
+"kind": "",
+"name": "Blue Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_challenge",
+"kind": "",
+"name": "Challenge Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_checkered",
+"kind": "",
+"name": "Checkered Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_erratic",
+"kind": "",
+"name": "Erratic Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_ghost",
+"kind": "",
+"name": "Ghost Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_green",
+"kind": "",
+"name": "Green Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_magic",
+"kind": "",
+"name": "Magic Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_nebula",
+"kind": "",
+"name": "Nebula Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_painted",
+"kind": "",
+"name": "Painted Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_plasma",
+"kind": "",
+"name": "Plasma Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_red",
+"kind": "",
+"name": "Red Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_yellow",
+"kind": "",
+"name": "Yellow Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "b_zodiac",
+"kind": "",
+"name": "Zodiac Deck",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Back"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_ankh",
+"kind": "",
+"name": "Ankh",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_aura",
+"kind": "",
+"name": "Aura",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "c_base",
+"kind": "",
+"name": "Default Base",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Default"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_black_hole",
+"kind": "",
+"name": "Black Hole",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_ceres",
+"kind": "",
+"name": "Ceres",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Planet"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_chariot",
+"kind": "",
+"max_highlighted": 1,
+"min_highlighted": 1,
+"name": "The Chariot",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_cryptid",
+"kind": "",
+"max_highlighted": 1,
+"min_highlighted": 1,
+"name": "Cryptid",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_death",
+"kind": "",
+"max_highlighted": 2,
+"min_highlighted": 2,
+"name": "Death",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_deja_vu",
+"kind": "",
+"max_highlighted": 1,
+"min_highlighted": 1,
+"name": "Deja Vu",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_devil",
+"kind": "",
+"max_highlighted": 1,
+"min_highlighted": 1,
+"name": "The Devil",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_earth",
+"kind": "",
+"name": "Earth",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Planet"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_ectoplasm",
+"kind": "",
+"name": "Ectoplasm",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_emperor",
+"kind": "",
+"name": "The Emperor",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_empress",
+"kind": "",
+"max_highlighted": 2,
+"min_highlighted": 1,
+"name": "The Empress",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_eris",
+"kind": "",
+"name": "Eris",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Planet"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_familiar",
+"kind": "",
+"name": "Familiar",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_fool",
+"kind": "",
+"name": "The Fool",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_grim",
+"kind": "",
+"name": "Grim",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_hanged_man",
+"kind": "",
+"max_highlighted": 2,
+"min_highlighted": 1,
+"name": "The Hanged Man",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_heirophant",
+"kind": "",
+"max_highlighted": 2,
+"min_highlighted": 1,
+"name": "The Hierophant",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_hermit",
+"kind": "",
+"name": "The Hermit",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_hex",
+"kind": "",
+"name": "Hex",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_high_priestess",
+"kind": "",
+"name": "The High Priestess",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_immolate",
+"kind": "",
+"name": "Immolate",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_incantation",
+"kind": "",
+"name": "Incantation",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_judgement",
+"kind": "",
+"name": "Judgement",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_jupiter",
+"kind": "",
+"name": "Jupiter",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Planet"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_justice",
+"kind": "",
+"max_highlighted": 1,
+"min_highlighted": 1,
+"name": "Justice",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_lovers",
+"kind": "",
+"max_highlighted": 1,
+"min_highlighted": 1,
+"name": "The Lovers",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_magician",
+"kind": "",
+"max_highlighted": 2,
+"min_highlighted": 1,
+"name": "The Magician",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_mars",
+"kind": "",
+"name": "Mars",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Planet"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_medium",
+"kind": "",
+"max_highlighted": 1,
+"min_highlighted": 1,
+"name": "Medium",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_mercury",
+"kind": "",
+"name": "Mercury",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Planet"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_moon",
+"kind": "",
+"max_highlighted": 3,
+"min_highlighted": 1,
+"name": "The Moon",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_neptune",
+"kind": "",
+"name": "Neptune",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Planet"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_ouija",
+"kind": "",
+"name": "Ouija",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_planet_x",
+"kind": "",
+"name": "Planet X",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Planet"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_pluto",
+"kind": "",
+"name": "Pluto",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Planet"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_saturn",
+"kind": "",
+"name": "Saturn",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Planet"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_sigil",
+"kind": "",
+"name": "Sigil",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_soul",
+"kind": "",
+"name": "The Soul",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_star",
+"kind": "",
+"max_highlighted": 3,
+"min_highlighted": 1,
+"name": "The Star",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_strength",
+"kind": "",
+"max_highlighted": 2,
+"min_highlighted": 1,
+"name": "Strength",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_sun",
+"kind": "",
+"max_highlighted": 3,
+"min_highlighted": 1,
+"name": "The Sun",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_talisman",
+"kind": "",
+"max_highlighted": 1,
+"min_highlighted": 1,
+"name": "Talisman",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_temperance",
+"kind": "",
+"name": "Temperance",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_tower",
+"kind": "",
+"max_highlighted": 1,
+"min_highlighted": 1,
+"name": "The Tower",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_trance",
+"kind": "",
+"max_highlighted": 1,
+"min_highlighted": 1,
+"name": "Trance",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_uranus",
+"kind": "",
+"name": "Uranus",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Planet"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_venus",
+"kind": "",
+"name": "Venus",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Planet"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_wheel_of_fortune",
+"kind": "",
+"name": "The Wheel of Fortune",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 3,
+"eternal_compat": false,
+"key": "c_world",
+"kind": "",
+"max_highlighted": 3,
+"min_highlighted": 1,
+"name": "The World",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Tarot"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "c_wraith",
+"kind": "",
+"name": "Wraith",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Spectral"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "e_base",
+"kind": "",
+"name": "Base",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Edition"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "e_foil",
+"kind": "",
+"name": "Foil",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Edition"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "e_holo",
+"kind": "",
+"name": "Holographic",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Edition"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "e_negative",
+"kind": "",
+"name": "Negative",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Edition"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "e_polychrome",
+"kind": "",
+"name": "Polychrome",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Edition"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_8_ball",
+"kind": "",
+"name": "8 Ball",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_abstract",
+"kind": "",
+"name": "Abstract Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_acrobat",
+"kind": "",
+"name": "Acrobat",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_ancient",
+"kind": "",
+"name": "Ancient Joker",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_arrowhead",
+"kind": "",
+"name": "Arrowhead",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_astronomer",
+"kind": "",
+"name": "Astronomer",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_banner",
+"kind": "",
+"name": "Banner",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_baron",
+"kind": "",
+"name": "Baron",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_baseball",
+"kind": "",
+"name": "Baseball Card",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_blackboard",
+"kind": "",
+"name": "Blackboard",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_bloodstone",
+"kind": "",
+"name": "Bloodstone",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_blue_joker",
+"kind": "",
+"name": "Blue Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 10,
+"eternal_compat": true,
+"key": "j_blueprint",
+"kind": "",
+"name": "Blueprint",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_bootstraps",
+"kind": "",
+"name": "Bootstraps",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 10,
+"eternal_compat": true,
+"key": "j_brainstorm",
+"kind": "",
+"name": "Brainstorm",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_bull",
+"kind": "",
+"name": "Bull",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_burglar",
+"kind": "",
+"name": "Burglar",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_burnt",
+"kind": "",
+"name": "Burnt Joker",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_business",
+"kind": "",
+"name": "Business Card",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 20,
+"eternal_compat": true,
+"key": "j_caino",
+"kind": "",
+"name": "Caino",
+"perishable_compat": true,
+"rarity": 4,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 9,
+"eternal_compat": true,
+"key": "j_campfire",
+"kind": "",
+"name": "Campfire",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_card_sharp",
+"kind": "",
+"name": "Card Sharp",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_cartomancer",
+"kind": "",
+"name": "Cartomancer",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_castle",
+"kind": "",
+"name": "Castle",
+"perishable_compat": false,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "j_cavendish",
+"kind": "",
+"name": "Cavendish",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_ceremonial",
+"kind": "",
+"name": "Ceremonial Dagger",
+"perishable_compat": false,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_certificate",
+"kind": "",
+"name": "Certificate",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_chaos",
+"kind": "",
+"name": "Chaos the Clown",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 20,
+"eternal_compat": true,
+"key": "j_chicot",
+"kind": "",
+"name": "Chicot",
+"perishable_compat": true,
+"rarity": 4,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_clever",
+"kind": "",
+"name": "Clever Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_cloud_9",
+"kind": "",
+"name": "Cloud 9",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_constellation",
+"kind": "",
+"name": "Constellation",
+"perishable_compat": false,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_crafty",
+"kind": "",
+"name": "Crafty Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_crazy",
+"kind": "",
+"name": "Crazy Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 1,
+"eternal_compat": true,
+"key": "j_credit_card",
+"kind": "",
+"name": "Credit Card",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_delayed_grat",
+"kind": "",
+"name": "Delayed Gratification",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_devious",
+"kind": "",
+"name": "Devious Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": false,
+"key": "j_diet_cola",
+"kind": "",
+"name": "Diet Cola",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_dna",
+"kind": "",
+"name": "DNA",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_drivers_license",
+"kind": "",
+"name": "Driver's License",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_droll",
+"kind": "",
+"name": "Droll Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_drunkard",
+"kind": "",
+"name": "Drunkard",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_duo",
+"kind": "",
+"name": "The Duo",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_dusk",
+"kind": "",
+"name": "Dusk",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_egg",
+"kind": "",
+"name": "Egg",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_erosion",
+"kind": "",
+"name": "Erosion",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_even_steven",
+"kind": "",
+"name": "Even Steven",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_faceless",
+"kind": "",
+"name": "Faceless Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_family",
+"kind": "",
+"name": "The Family",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_fibonacci",
+"kind": "",
+"name": "Fibonacci",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_flash",
+"kind": "",
+"name": "Flash Card",
+"perishable_compat": false,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_flower_pot",
+"kind": "",
+"name": "Flower Pot",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_fortune_teller",
+"kind": "",
+"name": "Fortune Teller",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_four_fingers",
+"kind": "",
+"name": "Four Fingers",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_gift",
+"kind": "",
+"name": "Gift Card",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_glass",
+"kind": "",
+"name": "Glass Joker",
+"perishable_compat": false,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_gluttenous_joker",
+"kind": "",
+"name": "Gluttonous Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_golden",
+"kind": "",
+"name": "Golden Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_greedy_joker",
+"kind": "",
+"name": "Greedy Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_green_joker",
+"kind": "",
+"name": "Green Joker",
+"perishable_compat": false,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": false,
+"key": "j_gros_michel",
+"kind": "",
+"name": "Gros Michel",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_hack",
+"kind": "",
+"name": "Hack",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_half",
+"kind": "",
+"name": "Half Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_hallucination",
+"kind": "",
+"name": "Hallucination",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_hanging_chad",
+"kind": "",
+"name": "Hanging Chad",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_hiker",
+"kind": "",
+"name": "Hiker",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_hit_the_road",
+"kind": "",
+"name": "Hit the Road",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_hologram",
+"kind": "",
+"name": "Hologram",
+"perishable_compat": false,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": false,
+"key": "j_ice_cream",
+"kind": "",
+"name": "Ice Cream",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_idol",
+"kind": "",
+"name": "The Idol",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": false,
+"key": "j_invisible",
+"kind": "",
+"name": "Invisible Joker",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 2,
+"eternal_compat": true,
+"key": "j_joker",
+"kind": "",
+"name": "Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 3,
+"eternal_compat": true,
+"key": "j_jolly",
+"kind": "",
+"name": "Jolly Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_juggler",
+"kind": "",
+"name": "Juggler",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_loyalty_card",
+"kind": "",
+"name": "Loyalty Card",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": false,
+"key": "j_luchador",
+"kind": "",
+"name": "Luchador",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_lucky_cat",
+"kind": "",
+"name": "Lucky Cat",
+"perishable_compat": false,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_lusty_joker",
+"kind": "",
+"name": "Lusty Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_mad",
+"kind": "",
+"name": "Mad Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_madness",
+"kind": "",
+"name": "Madness",
+"perishable_compat": false,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_mail",
+"kind": "",
+"name": "Mail-In Rebate",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_marble",
+"kind": "",
+"name": "Marble Joker",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_matador",
+"kind": "",
+"name": "Matador",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_merry_andy",
+"kind": "",
+"name": "Merry Andy",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_midas_mask",
+"kind": "",
+"name": "Midas Mask",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_mime",
+"kind": "",
+"name": "Mime",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_misprint",
+"kind": "",
+"name": "Misprint",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": false,
+"key": "j_mr_bones",
+"kind": "",
+"name": "Mr. Bones",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_mystic_summit",
+"kind": "",
+"name": "Mystic Summit",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_obelisk",
+"kind": "",
+"name": "Obelisk",
+"perishable_compat": false,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_odd_todd",
+"kind": "",
+"name": "Odd Todd",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_onyx_agate",
+"kind": "",
+"name": "Onyx Agate",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_oops",
+"kind": "",
+"name": "Oops! All 6s",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_order",
+"kind": "",
+"name": "The Order",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_pareidolia",
+"kind": "",
+"name": "Pareidolia",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 20,
+"eternal_compat": true,
+"key": "j_perkeo",
+"kind": "",
+"name": "Perkeo",
+"perishable_compat": true,
+"rarity": 4,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_photograph",
+"kind": "",
+"name": "Photograph",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": false,
+"key": "j_popcorn",
+"kind": "",
+"name": "Popcorn",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_raised_fist",
+"kind": "",
+"name": "Raised Fist",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": false,
+"key": "j_ramen",
+"kind": "",
+"name": "Ramen",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_red_card",
+"kind": "",
+"name": "Red Card",
+"perishable_compat": false,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_reserved_parking",
+"kind": "",
+"name": "Reserved Parking",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_ride_the_bus",
+"kind": "",
+"name": "Ride the Bus",
+"perishable_compat": false,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_riff_raff",
+"kind": "",
+"name": "Riff-raff",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_ring_master",
+"kind": "",
+"name": "Showman",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_rocket",
+"kind": "",
+"name": "Rocket",
+"perishable_compat": false,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_rough_gem",
+"kind": "",
+"name": "Rough Gem",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_runner",
+"kind": "",
+"name": "Runner",
+"perishable_compat": false,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_satellite",
+"kind": "",
+"name": "Satellite",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_scary_face",
+"kind": "",
+"name": "Scary Face",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_scholar",
+"kind": "",
+"name": "Scholar",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_seance",
+"kind": "",
+"name": "Seance",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_seeing_double",
+"kind": "",
+"name": "Seeing Double",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": false,
+"key": "j_selzer",
+"kind": "",
+"name": "Seltzer",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_shoot_the_moon",
+"kind": "",
+"name": "Shoot the Moon",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_shortcut",
+"kind": "",
+"name": "Shortcut",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_sixth_sense",
+"kind": "",
+"name": "Sixth Sense",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 3,
+"eternal_compat": true,
+"key": "j_sly",
+"kind": "",
+"name": "Sly Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_smeared",
+"kind": "",
+"name": "Smeared Joker",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_smiley",
+"kind": "",
+"name": "Smiley Face",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_sock_and_buskin",
+"kind": "",
+"name": "Sock and Buskin",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_space",
+"kind": "",
+"name": "Space Joker",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 3,
+"eternal_compat": true,
+"key": "j_splash",
+"kind": "",
+"name": "Splash",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_square",
+"kind": "",
+"name": "Square Joker",
+"perishable_compat": false,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_steel_joker",
+"kind": "",
+"name": "Steel Joker",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_stencil",
+"kind": "",
+"name": "Joker Stencil",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_stone",
+"kind": "",
+"name": "Stone Joker",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_stuntman",
+"kind": "",
+"name": "Stuntman",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_supernova",
+"kind": "",
+"name": "Supernova",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_superposition",
+"kind": "",
+"name": "Superposition",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_swashbuckler",
+"kind": "",
+"name": "Swashbuckler",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_throwback",
+"kind": "",
+"name": "Throwback",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_ticket",
+"kind": "",
+"name": "Golden Ticket",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_to_the_moon",
+"kind": "",
+"name": "To the Moon",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_todo_list",
+"kind": "",
+"name": "To Do List",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_trading",
+"kind": "",
+"name": "Trading Card",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_tribe",
+"kind": "",
+"name": "The Tribe",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 20,
+"eternal_compat": true,
+"key": "j_triboulet",
+"kind": "",
+"name": "Triboulet",
+"perishable_compat": true,
+"rarity": 4,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_trio",
+"kind": "",
+"name": "The Trio",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_troubadour",
+"kind": "",
+"name": "Troubadour",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": true,
+"key": "j_trousers",
+"kind": "",
+"name": "Spare Trousers",
+"perishable_compat": false,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 6,
+"eternal_compat": false,
+"key": "j_turtle_bean",
+"kind": "",
+"name": "Turtle Bean",
+"perishable_compat": true,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_vagabond",
+"kind": "",
+"name": "Vagabond",
+"perishable_compat": true,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 7,
+"eternal_compat": true,
+"key": "j_vampire",
+"kind": "",
+"name": "Vampire",
+"perishable_compat": false,
+"rarity": 2,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_walkie_talkie",
+"kind": "",
+"name": "Walkie Talkie",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 8,
+"eternal_compat": true,
+"key": "j_wee",
+"kind": "",
+"name": "Wee Joker",
+"perishable_compat": false,
+"rarity": 3,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_wily",
+"kind": "",
+"name": "Wily Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 5,
+"eternal_compat": true,
+"key": "j_wrathful_joker",
+"kind": "",
+"name": "Wrathful Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 20,
+"eternal_compat": true,
+"key": "j_yorick",
+"kind": "",
+"name": "Yorick",
+"perishable_compat": true,
+"rarity": 4,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 4,
+"eternal_compat": true,
+"key": "j_zany",
+"kind": "",
+"name": "Zany Joker",
+"perishable_compat": true,
+"rarity": 1,
+"requires": [],
+"set": "Joker"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "m_bonus",
+"kind": "",
+"name": "Bonus",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Enhanced"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "m_glass",
+"kind": "",
+"name": "Glass Card",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Enhanced"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "m_gold",
+"kind": "",
+"name": "Gold Card",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Enhanced"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "m_lucky",
+"kind": "",
+"name": "Lucky Card",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Enhanced"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "m_mult",
+"kind": "",
+"name": "Mult",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Enhanced"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "m_steel",
+"kind": "",
+"name": "Steel Card",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Enhanced"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "m_stone",
+"kind": "",
+"name": "Stone Card",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Enhanced"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "m_wild",
+"kind": "",
+"name": "Wild Card",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Enhanced"
+},
+{
+"cost": 6,
+"eternal_compat": false,
+"key": "p_arcana_jumbo_1",
+"kind": "Arcana",
+"name": "Jumbo Arcana Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 6,
+"eternal_compat": false,
+"key": "p_arcana_jumbo_2",
+"kind": "Arcana",
+"name": "Jumbo Arcana Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 8,
+"eternal_compat": false,
+"key": "p_arcana_mega_1",
+"kind": "Arcana",
+"name": "Mega Arcana Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 8,
+"eternal_compat": false,
+"key": "p_arcana_mega_2",
+"kind": "Arcana",
+"name": "Mega Arcana Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_arcana_normal_1",
+"kind": "Arcana",
+"name": "Arcana Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_arcana_normal_2",
+"kind": "Arcana",
+"name": "Arcana Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_arcana_normal_3",
+"kind": "Arcana",
+"name": "Arcana Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_arcana_normal_4",
+"kind": "Arcana",
+"name": "Arcana Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 6,
+"eternal_compat": false,
+"key": "p_buffoon_jumbo_1",
+"kind": "Buffoon",
+"name": "Jumbo Buffoon Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 8,
+"eternal_compat": false,
+"key": "p_buffoon_mega_1",
+"kind": "Buffoon",
+"name": "Mega Buffoon Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_buffoon_normal_1",
+"kind": "Buffoon",
+"name": "Buffoon Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_buffoon_normal_2",
+"kind": "Buffoon",
+"name": "Buffoon Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 6,
+"eternal_compat": false,
+"key": "p_celestial_jumbo_1",
+"kind": "Celestial",
+"name": "Jumbo Celestial Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 6,
+"eternal_compat": false,
+"key": "p_celestial_jumbo_2",
+"kind": "Celestial",
+"name": "Jumbo Celestial Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 8,
+"eternal_compat": false,
+"key": "p_celestial_mega_1",
+"kind": "Celestial",
+"name": "Mega Celestial Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 8,
+"eternal_compat": false,
+"key": "p_celestial_mega_2",
+"kind": "Celestial",
+"name": "Mega Celestial Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_celestial_normal_1",
+"kind": "Celestial",
+"name": "Celestial Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_celestial_normal_2",
+"kind": "Celestial",
+"name": "Celestial Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_celestial_normal_3",
+"kind": "Celestial",
+"name": "Celestial Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_celestial_normal_4",
+"kind": "Celestial",
+"name": "Celestial Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 6,
+"eternal_compat": false,
+"key": "p_spectral_jumbo_1",
+"kind": "Spectral",
+"name": "Jumbo Spectral Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 8,
+"eternal_compat": false,
+"key": "p_spectral_mega_1",
+"kind": "Spectral",
+"name": "Mega Spectral Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_spectral_normal_1",
+"kind": "Spectral",
+"name": "Spectral Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_spectral_normal_2",
+"kind": "Spectral",
+"name": "Spectral Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 6,
+"eternal_compat": false,
+"key": "p_standard_jumbo_1",
+"kind": "Standard",
+"name": "Jumbo Standard Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 6,
+"eternal_compat": false,
+"key": "p_standard_jumbo_2",
+"kind": "Standard",
+"name": "Jumbo Standard Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 8,
+"eternal_compat": false,
+"key": "p_standard_mega_1",
+"kind": "Standard",
+"name": "Mega Standard Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 8,
+"eternal_compat": false,
+"key": "p_standard_mega_2",
+"kind": "Standard",
+"name": "Mega Standard Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_standard_normal_1",
+"kind": "Standard",
+"name": "Standard Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_standard_normal_2",
+"kind": "Standard",
+"name": "Standard Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_standard_normal_3",
+"kind": "Standard",
+"name": "Standard Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 4,
+"eternal_compat": false,
+"key": "p_standard_normal_4",
+"kind": "Standard",
+"name": "Standard Pack",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Booster"
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "soul",
+"kind": "",
+"name": "soul",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": ""
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "undiscovered_joker",
+"kind": "",
+"name": "undiscovered_joker",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": ""
+},
+{
+"cost": 0,
+"eternal_compat": false,
+"key": "undiscovered_tarot",
+"kind": "",
+"name": "undiscovered_tarot",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": ""
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_antimatter",
+"kind": "",
+"name": "Antimatter",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_blank"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_blank",
+"kind": "",
+"name": "Blank",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_clearance_sale",
+"kind": "",
+"name": "Clearance Sale",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_crystal_ball",
+"kind": "",
+"name": "Crystal Ball",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_directors_cut",
+"kind": "",
+"name": "Director's Cut",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_glow_up",
+"kind": "",
+"name": "Glow Up",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_hone"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_grabber",
+"kind": "",
+"name": "Grabber",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_hieroglyph",
+"kind": "",
+"name": "Hieroglyph",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_hone",
+"kind": "",
+"name": "Hone",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_illusion",
+"kind": "",
+"name": "Illusion",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_magic_trick"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_liquidation",
+"kind": "",
+"name": "Liquidation",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_clearance_sale"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_magic_trick",
+"kind": "",
+"name": "Magic Trick",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_money_tree",
+"kind": "",
+"name": "Money Tree",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_seed_money"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_nacho_tong",
+"kind": "",
+"name": "Nacho Tong",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_grabber"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_observatory",
+"kind": "",
+"name": "Observatory",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_telescope"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_omen_globe",
+"kind": "",
+"name": "Omen Globe",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_crystal_ball"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_overstock_norm",
+"kind": "",
+"name": "Overstock",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_overstock_plus",
+"kind": "",
+"name": "Overstock Plus",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_overstock_norm"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_paint_brush",
+"kind": "",
+"name": "Paint Brush",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_palette",
+"kind": "",
+"name": "Palette",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_paint_brush"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_petroglyph",
+"kind": "",
+"name": "Petroglyph",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_hieroglyph"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_planet_merchant",
+"kind": "",
+"name": "Planet Merchant",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_planet_tycoon",
+"kind": "",
+"name": "Planet Tycoon",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_planet_merchant"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_recyclomancy",
+"kind": "",
+"name": "Recyclomancy",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_wasteful"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_reroll_glut",
+"kind": "",
+"name": "Reroll Glut",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_reroll_surplus"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_reroll_surplus",
+"kind": "",
+"name": "Reroll Surplus",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_retcon",
+"kind": "",
+"name": "Retcon",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_directors_cut"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_seed_money",
+"kind": "",
+"name": "Seed Money",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_tarot_merchant",
+"kind": "",
+"name": "Tarot Merchant",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_tarot_tycoon",
+"kind": "",
+"name": "Tarot Tycoon",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [
+"v_tarot_merchant"
+],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_telescope",
+"kind": "",
+"name": "Telescope",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+},
+{
+"cost": 10,
+"eternal_compat": false,
+"key": "v_wasteful",
+"kind": "",
+"name": "Wasteful",
+"perishable_compat": false,
+"rarity": 0,
+"requires": [],
+"set": "Voucher"
+}
+],
+"game_version": "1.0.1o-FULL",
+"hands": [
+"Flush Five",
+"Flush House",
+"Five of a Kind",
+"Straight Flush",
+"Four of a Kind",
+"Full House",
+"Flush",
+"Straight",
+"Three of a Kind",
+"Two Pair",
+"Pair",
+"High Card"
+],
+"stakes": [
+{
+"key": "stake_white",
+"name": "White Chip",
+"stake_level": 1
+},
+{
+"key": "stake_red",
+"name": "Red Chip",
+"stake_level": 2
+},
+{
+"key": "stake_green",
+"name": "Green Chip",
+"stake_level": 3
+},
+{
+"key": "stake_black",
+"name": "Black Chip",
+"stake_level": 4
+},
+{
+"key": "stake_blue",
+"name": "Blue Chip",
+"stake_level": 5
+},
+{
+"key": "stake_purple",
+"name": "Purple Chip",
+"stake_level": 6
+},
+{
+"key": "stake_orange",
+"name": "Orange Chip",
+"stake_level": 7
+},
+{
+"key": "stake_gold",
+"name": "Gold Chip",
+"stake_level": 8
+}
+],
+"tags": [
+{
+"key": "tag_boss",
+"min_ante": 0,
+"name": "Boss Tag",
+"requires": null
+},
+{
+"key": "tag_buffoon",
+"min_ante": 2,
+"name": "Buffoon Tag",
+"requires": null
+},
+{
+"key": "tag_charm",
+"min_ante": 0,
+"name": "Charm Tag",
+"requires": null
+},
+{
+"key": "tag_coupon",
+"min_ante": 0,
+"name": "Coupon Tag",
+"requires": null
+},
+{
+"key": "tag_d_six",
+"min_ante": 0,
+"name": "D6 Tag",
+"requires": null
+},
+{
+"key": "tag_double",
+"min_ante": 0,
+"name": "Double Tag",
+"requires": null
+},
+{
+"key": "tag_economy",
+"min_ante": 0,
+"name": "Economy Tag",
+"requires": null
+},
+{
+"key": "tag_ethereal",
+"min_ante": 2,
+"name": "Ethereal Tag",
+"requires": null
+},
+{
+"key": "tag_foil",
+"min_ante": 0,
+"name": "Foil Tag",
+"requires": "e_foil"
+},
+{
+"key": "tag_garbage",
+"min_ante": 2,
+"name": "Garbage Tag",
+"requires": null
+},
+{
+"key": "tag_handy",
+"min_ante": 2,
+"name": "Handy Tag",
+"requires": null
+},
+{
+"key": "tag_holo",
+"min_ante": 0,
+"name": "Holographic Tag",
+"requires": "e_holo"
+},
+{
+"key": "tag_investment",
+"min_ante": 0,
+"name": "Investment Tag",
+"requires": null
+},
+{
+"key": "tag_juggle",
+"min_ante": 0,
+"name": "Juggle Tag",
+"requires": null
+},
+{
+"key": "tag_meteor",
+"min_ante": 2,
+"name": "Meteor Tag",
+"requires": null
+},
+{
+"key": "tag_negative",
+"min_ante": 2,
+"name": "Negative Tag",
+"requires": "e_negative"
+},
+{
+"key": "tag_orbital",
+"min_ante": 2,
+"name": "Orbital Tag",
+"requires": null
+},
+{
+"key": "tag_polychrome",
+"min_ante": 0,
+"name": "Polychrome Tag",
+"requires": "e_polychrome"
+},
+{
+"key": "tag_rare",
+"min_ante": 0,
+"name": "Rare Tag",
+"requires": "j_blueprint"
+},
+{
+"key": "tag_skip",
+"min_ante": 0,
+"name": "Skip Tag",
+"requires": null
+},
+{
+"key": "tag_standard",
+"min_ante": 2,
+"name": "Standard Tag",
+"requires": null
+},
+{
+"key": "tag_top_up",
+"min_ante": 2,
+"name": "Top-up Tag",
+"requires": null
+},
+{
+"key": "tag_uncommon",
+"min_ante": 0,
+"name": "Uncommon Tag",
+"requires": null
+},
+{
+"key": "tag_voucher",
+"min_ante": 0,
+"name": "Voucher Tag",
+"requires": null
+}
+]
+}

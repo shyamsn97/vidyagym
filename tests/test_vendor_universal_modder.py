@@ -1,15 +1,12 @@
 """Offline checks that the vendored universal-modder subset imports, runs and stays read-only."""
 
 import struct
-import subprocess
-import sys
 from pathlib import Path
 
+import pytest
 
 from vidyagym.vendor import universal_modder
-from vidyagym.vendor.universal_modder.um import kb, publish, scan
-
-CLI = [sys.executable, "-m", "vidyagym.vendor.universal_modder.um"]
+from vidyagym.vendor.universal_modder.um import cli as um_cli, kb, publish, scan
 
 
 def make(root: Path, files: dict):
@@ -25,10 +22,11 @@ def engine_of(tmp_path, files):
     return hits[0][0], hits[0][3]
 
 
-def test_only_the_vendored_subset_is_present():
-    out = subprocess.run(
-        CLI + ["--help"], capture_output=True, text=True, check=True
-    ).stdout
+def test_only_the_vendored_subset_is_present(capsys):
+    with pytest.raises(SystemExit) as exc:
+        um_cli.main(["--help"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
     for group in ("scan", "win", "backup", "publish", "kb"):
         assert group in out
     for group in ("fal", "sprite", "render3d", "video"):
@@ -103,11 +101,13 @@ def test_vendored_knowledge_is_valid_and_local():
     assert kb.search(root, ["terraria"])
 
 
-def test_kb_writes_are_disabled():
+def test_kb_writes_are_disabled(capsys):
     for args in (
         ["kb", "new", "--title", "x"],
         ["kb", "index"],
         ["kb", "pr", "knowledge/README.md", "--yes"],
     ):
-        r = subprocess.run(CLI + args, capture_output=True, text=True)
-        assert r.returncode == 1 and "read-only vendored copy" in r.stderr, args
+        with pytest.raises(SystemExit) as exc:
+            um_cli.main(args)
+        err = capsys.readouterr().err
+        assert exc.value.code == 1 and "read-only vendored copy" in err, args

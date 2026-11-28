@@ -69,8 +69,43 @@ to the reward), then:
 
 Steps run in real time at the declared `step_hz`, so there is no step rate to chase. Before
 validity, the timing stage checks that this machine keeps that schedule, renders enough frames
-per decision, and delivers fresh observations (see [REAL_TIME_STEPPING.md](REAL_TIME_STEPPING.md));
-a task validated on a machine that couldn't keep up says nothing about the task.
+per decision, and delivers fresh observations. A task validated on a machine that could not keep
+up says nothing about the task.
+
+## Task and reward design rules
+
+The task owns the initial-state family, policy-visible goal, success predicate, terminal failures,
+truncation horizon, and reward. Training convenience must not redefine task success.
+
+Bridge events are immutable facts about the transition, not rewards. A task evaluates the previous
+and current state plus those events, then returns the reward, named reward terms, termination, and
+metrics. Keeping those responsibilities separate lets one bridge support multiple tasks and lets
+`trace verify` replay task evaluation offline.
+
+Prefer the least gameable reward source that supports learning:
+
+1. exact terminal success or failure;
+2. game-owned events such as an objective completion;
+3. bounded potential-based progress;
+4. interpretable resource or time costs;
+5. behavioral shaping only when its exploit risk is tested.
+
+Displayed score is evidence, not automatically a suitable reward: it may include farming,
+multipliers, or delayed accounting. For every transition, named reward terms must sum to the
+reported reward; over an episode, the step rewards must agree with the replayed trace. Successful
+outcomes must also outscore failed and trivial runs.
+
+Reset validation uses a fingerprint of task-relevant start state, not only the first visible
+frame. It should cover values that can leak between episodes—objective flags, inventory, RNG or
+seed state, cooldowns, queued events, and held inputs where relevant. Repeated reset/action probes
+must show that the declared seed and options produce the intended state and that different task
+specifications actually change the world.
+
+Semantic fields used for success need stronger evidence than shaping signals. Prefer native
+events or named engine state, test inferred values across resets and contexts, and compare
+terminal outcomes with an independent game-visible source when possible. Generated reward code
+does not certify its own meaning; qualification evidence and human review remain necessary for
+benchmark semantics.
 
 ## Agent runs
 

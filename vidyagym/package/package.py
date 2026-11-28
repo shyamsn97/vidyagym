@@ -15,10 +15,10 @@ from vidyagym.package.manifest import (
     ManifestError,
     load_manifest,
 )
-from vidyagym.registry import ENTRY_POINT_GROUP
+from vidyagym.gym.registry import ENTRY_POINT_GROUP
 
 if TYPE_CHECKING:
-    from vidyagym.runtime import AdapterPlugin
+    from vidyagym.gym.contracts import AdapterPlugin
     from vidyagym.schemas import Report
 
 SKIP_DIRS = {".git", ".gradle", "build", "run", "node_modules", ".venv", "__pycache__"}

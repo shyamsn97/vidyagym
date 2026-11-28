@@ -13,14 +13,14 @@ import pytest
 from typer.testing import CliRunner
 
 from vidyagym.cli import app
-from vidyagym.host import HostServer, LocalHost, RemoteHost, auto_approve
-from vidyagym.launch import game as game_module
-from vidyagym.launch import methods, runtime
-from vidyagym.launch.game import Game, LaunchError, _running
-from vidyagym.launch.launchers import UnsupportedPlatform
+from vidyagym.gym.env import with_frame
 from vidyagym.package.manifest import Manifest, Platform, load_manifest, parse_resolution
 from vidyagym.paths import games_dir
-from vidyagym.runtime.env import with_frame
+from vidyagym.runtime.host import HostServer, LocalHost, RemoteHost, auto_approve
+from vidyagym.runtime.launch import game as game_module
+from vidyagym.runtime.launch import methods, runtime
+from vidyagym.runtime.launch.game import Game, LaunchError, _running
+from vidyagym.runtime.launch.launchers import UnsupportedPlatform
 from vidyagym.vendor.universal_modder.um import scan as um_scan
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
@@ -86,7 +86,7 @@ def test_steam_games_recommend_steam_env_then_plain_then_client(steam_here, tmp_
     found = {c.name: c for c in methods.choices(m, Platform.MACOS)}
     assert found["native-steam"].available and "SteamAppId=730" in found["native-steam"].reason
     assert found["native"].available and found["steam"].available
-    assert not found["crossover"].available and not found["proton-steam"].available
+    assert not found["proton-steam"].available
     assert methods.recommended(m, Platform.MACOS).name == "native-steam"
 
     assert methods.recommended(manifest(launch=["x"]), Platform.MACOS).name == "native"
@@ -133,8 +133,9 @@ def test_steam_env_method_sets_app_id_and_plain_does_not(tmp_path, steam_here):
     assert seen["env"]["SteamAppId"] == seen["env"]["SteamGameId"] == "4242"
     assert seen["argv"] == ["--fast"]
     assert steam_here == [True]
-    state = json.loads((games_dir() / "envgame-47124.json").read_text())
+    state = json.loads((games_dir() / "envgame-47124.run.json").read_text())
     assert state["method"] == "native-steam" and state["command"][-1] == "--fast"
+    assert state["state"] == "CLEAN" and state["run_id"]
 
     (tmp_path / "env.json").unlink()
     handle = Game(package, via="native").launch()
@@ -155,7 +156,9 @@ def test_steam_client_method_adopts_and_stops_the_game(tmp_path, steam_here, mon
         f"subprocess.Popen([{str(fake)!r}], start_new_session=True)"
     )
     monkeypatch.setattr(
-        game_module, "steam_client_command", lambda m, l, a=(): [sys.executable, "-c", starter]
+        game_module,
+        "steam_client_command",
+        lambda manifest, launcher, args=(): [sys.executable, "-c", starter],
     )
     handle = Game(load_manifest(package_dir), via="steam").launch()
     assert handle.adopted and _running(handle.pid)
@@ -190,7 +193,8 @@ def test_host_service_methods_launch_via_args_window_and_scan_limits(tmp_path, s
         reply = client.start("envgame", via="native", args=["--windowed"])
         assert reply["method"] == "native" and reply["command"][-1] == "--windowed"
         assert read_env(tmp_path)["argv"] == ["1280x720", "--windowed"]
-        client.stop(reply["instance"])
+        stopped = client.stop(reply["instance"])
+        assert stopped["terminal_state"] == "CLEAN" and not stopped["alive"]
         (tmp_path / "env.json").unlink()
         reply = client.start("envgame", via="native", window="1024x576")
         assert read_env(tmp_path)["argv"] == ["1024x576"]
@@ -275,7 +279,7 @@ def steam_library(tmp_path, monkeypatch):
 
 
 def test_scan_finds_app_id_bundle_executable_and_compact_settings(steam_library, steam_here):
-    from vidyagym.games import list_games, scan_game
+    from vidyagym.builder.discovery import list_games, scan_game
 
     assert [g["appid"] for g in list_games()] == ["4242"]
     report = scan_game("fake game 2")
@@ -301,5 +305,192 @@ def test_new_from_game_fills_the_manifest(steam_library, steam_here, tmp_path, m
 
 def test_known_games_skip_sequels():
     assert um_scan.known_game("slay the spire") is not None
-    assert um_scan.known_game("slay the spire 2") is None
+    assert um_scan.known_game("slay the spire 2") is not None
+    assert um_scan.known_game("slay the spire 2") != um_scan.known_game("slay the spire")
+    assert um_scan.known_game("slay the spire 3") is None
     assert um_scan.known_game("terraria: journey's end") is not None
+
+
+def test_local_game_context_manager_cleans_up_on_error(tmp_path):
+    package = load_manifest(env_package(tmp_path))
+    with pytest.raises(RuntimeError, match="boom"):
+        with Game(package, via="native").launch() as handle:
+            assert handle.alive()
+            raise RuntimeError("boom")
+    assert not handle.alive()
+    assert handle.guard is None
+
+
+def test_launch_refuses_duplicate_and_wedged_processes(tmp_path, monkeypatch):
+    from vidyagym.runtime.launch import game as game_mod
+
+    package = load_manifest(env_package(tmp_path))
+    g = Game(package, via="native")
+
+    monkeypatch.setattr(game_mod, "game_processes", lambda _dir: [99999])
+    monkeypatch.setattr(game_mod, "_is_wedged", lambda _pid: False)
+    with pytest.raises(LaunchError, match="already running"):
+        g.launch()
+
+    # An unkillable macOS UEs process must block relaunch until reboot.
+    monkeypatch.setattr(game_mod, "_is_wedged", lambda _pid: True)
+    with pytest.raises(LaunchError, match="reboot is required"):
+        g.launch()
+
+
+def test_stop_local_reports_wedged_process_and_keeps_pidfile(tmp_path, monkeypatch):
+    from vidyagym.runtime.launch import game as game_mod
+
+    pidfile = game_mod.state_file("wedgedgame", 7777, "pid")
+    pidfile.write_text("99999", encoding="utf-8")
+    monkeypatch.setattr(game_mod, "_stop_pid", lambda _pid, _adopted, _t: False)
+    monkeypatch.setattr(game_mod, "_running", lambda _pid: True)
+    monkeypatch.setattr(game_mod, "_is_wedged", lambda _pid: True)
+
+    result = game_mod.stop_local("wedgedgame", 7777)
+    assert result["alive"] is True
+    assert result["wedged"] is True
+    assert result["terminal_state"] == "REBOOT_REQUIRED"
+    assert result["stopped"] is None
+    assert pidfile.exists()
+    assert game_mod.state_file("wedgedgame", 7777, "run.json").exists()
+    pidfile.unlink()
+
+
+@pytest.mark.parametrize("state", ["U", "UEs"])
+def test_uninterruptible_process_states_require_reboot(state, monkeypatch):
+    from vidyagym.runtime.launch import game as game_mod
+
+    monkeypatch.setattr(game_mod, "_process_state", lambda _pid: state)
+    assert game_mod._is_wedged(123)
+
+
+def test_failed_stop_retains_guard_and_never_restores_while_alive(
+    tmp_path, monkeypatch
+):
+    from vidyagym.runtime.launch import game as game_mod
+
+    pidfile = game_mod.state_file("stubborn", 7788, "pid")
+    pidfile.write_text("88888", encoding="utf-8")
+    guard_path = game_mod.state_file("stubborn", 7788, "guard")
+    guard_path.mkdir()
+    (guard_path / "snapshot.json").write_text(
+        json.dumps({"game_writes": [], "roots": []}), encoding="utf-8"
+    )
+    restored = []
+    monkeypatch.setattr(game_mod, "_stop_pid", lambda *_args: False)
+    monkeypatch.setattr(game_mod, "_running", lambda _pid: True)
+    monkeypatch.setattr(game_mod, "_process_state", lambda _pid: "S")
+    monkeypatch.setattr(
+        game_mod.Guard,
+        "restore",
+        lambda self, settle=30: restored.append(self.path) or {},
+    )
+
+    result = game_mod.stop_local("stubborn", 7788)
+
+    assert result["terminal_state"] == "STOP_FAILED"
+    assert restored == []
+    assert pidfile.exists() and guard_path.exists()
+    run = json.loads(game_mod.state_file("stubborn", 7788, "run.json").read_text())
+    assert run["state"] == "STOP_FAILED"
+
+
+def test_platform_aware_discovery_finds_minecraft_prism_and_standalone_apps(
+    tmp_path, monkeypatch
+):
+    import plistlib
+    from vidyagym.builder import discovery
+
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(um_scan, "all_games", lambda: [])
+    monkeypatch.setattr(discovery, "host_os", lambda: Platform.MACOS)
+
+    # Official macOS Minecraft data directory + Fabric jar
+    mc = home / "Library/Application Support/minecraft"
+    (mc / "versions/fabric-loader-0.19.5-26.3").mkdir(parents=True)
+    (mc / "libraries").mkdir()
+    (mc / "mods").mkdir()
+    (mc / "mods/fabric-api.jar").write_bytes(b"PK\x03\x04")
+
+    # PrismLauncher instance
+    prism = home / "Library/Application Support/PrismLauncher/instances/parkour-pack"
+    (prism / ".minecraft/mods").mkdir(parents=True)
+    (prism / "instance.cfg").write_text("name=Parkour Pack\n", encoding="utf-8")
+
+    # macOS ~/Applications: real game bundle vs Minecraft Launcher wrapper
+    apps = home / "Applications"
+    launcher_app = apps / "Minecraft.app/Contents"
+    (launcher_app / "MacOS").mkdir(parents=True)
+    (launcher_app / "MacOS/launcher").write_bytes(MACHO + b"\0" * 1024)
+    (launcher_app / "Info.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "CFBundleIdentifier": "com.mojang.minecraftlauncher",
+                "CFBundleExecutable": "launcher",
+                "LSApplicationCategoryType": "public.app-category.games",
+            }
+        )
+    )
+    indie_app = apps / "CelesteClone.app/Contents"
+    (indie_app / "MacOS").mkdir(parents=True)
+    (indie_app / "MacOS/CelesteClone").write_bytes(MACHO + b"\0" * 1024)
+    (indie_app / "Info.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "CFBundleIdentifier": "org.example.celesteclone",
+                "CFBundleDisplayName": "Celeste Clone",
+                "CFBundleExecutable": "CelesteClone",
+                "LSApplicationCategoryType": "public.app-category.games",
+            }
+        )
+    )
+
+    games = discovery.list_games()
+    names = [g["name"] for g in games]
+    assert "Minecraft" in names
+    assert "Minecraft (Parkour Pack)" in names
+    assert "Celeste Clone" in names
+    assert "Minecraft.app" not in names
+
+    # Exact "minecraft" query ranks official install ahead of Prism instance
+    hits = discovery.search_games("minecraft")
+    assert [h["store"] for h in hits[:2]] == ["minecraft", "prism"]
+
+    report = discovery.scan_game("Minecraft")
+    assert report["name"] == "Minecraft"
+    assert report["store"] == "minecraft"
+    assert report["host_supported"] is True
+    assert "host_support_error" not in report
+    assert report["routes"][0]["playbook"] == "minecraft.md"
+
+    cli = CliRunner().invoke(app, ["games", "search", "parkour"])
+    assert cli.exit_code == 0, cli.stdout
+    assert "Parkour Pack" in cli.stdout
+
+
+@pytest.mark.parametrize(
+    ("platform_val", "rel_mc"),
+    [
+        (Platform.LINUX, ".minecraft"),
+        (Platform.WINDOWS, "AppData/Roaming/.minecraft"),
+    ],
+)
+def test_platform_aware_discovery_linux_and_windows_minecraft_paths(
+    tmp_path, monkeypatch, platform_val, rel_mc
+):
+    from vidyagym.builder import discovery
+
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(um_scan, "all_games", lambda: [])
+    monkeypatch.setattr(discovery, "host_os", lambda: platform_val)
+
+    mc = home / rel_mc
+    (mc / "versions").mkdir(parents=True)
+    hits = discovery.search_games("Minecraft")
+    assert len(hits) == 1
+    assert hits[0]["store"] == "minecraft"
+    assert Path(hits[0]["path"]) == mc
+

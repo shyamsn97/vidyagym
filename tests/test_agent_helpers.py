@@ -3,6 +3,9 @@ came with (docs/AGENT_HELPERS.md)."""
 
 from __future__ import annotations
 
+from typing import Any
+
+import importlib
 import json
 import string
 from types import SimpleNamespace
@@ -11,34 +14,35 @@ import gymnasium as gym
 import numpy as np
 import pytest
 
-from vidyagym.wrappers import Record
 from typer.testing import CliRunner
 
 from tests.test_validity import counter_env, win
-from vidyagym.adapters.dummy.plugin import CAPABILITIES, TIMING, CounterTask, DummyAdapter
-from vidyagym.bridge.fake import FakeBridgeServer
 from vidyagym.cli import app
-from vidyagym.package import tracetools
-from vidyagym.package.docs import space_text
-from vidyagym.package.traces import (
-    frames_path,
-    read_trace,
-    replay,
-    restart_episodes,
-)
-from vidyagym.package.verify import verify_trace
-from vidyagym.policies import legal_actions, legal_policy, load_policy
-from vidyagym.policies.jev import jev
-from vidyagym.rollout import Rollout
-from vidyagym.runtime import VidyaEnv
-from vidyagym.runtime.actions import (
+from vidyagym.gym.actions import (
     ActionConfig,
     ActionConfigError,
     ActionMap,
     DiscreteActions,
     resolve_actions,
 )
+from vidyagym.gym.adapters.plugin import CAPABILITIES, TIMING, CounterTask, DummyAdapter
+from vidyagym.gym.env import VidyaEnv
+from vidyagym.gym.policies import legal_actions, legal_policy, load_policy
+from vidyagym.gym.policies.jev import jev
+from vidyagym.gym.rollout import Rollout
+from vidyagym.gym.traces import (
+    frames_path,
+    read_trace,
+    replay,
+    restart_episodes,
+)
+from vidyagym.gym.traces.verify import verify_trace
+from vidyagym.gym.wrappers import Record
+from vidyagym.package.docs import space_text
+from vidyagym.runtime.bridge.fake import FakeBridgeServer
 from vidyagym.schemas import AdapterConfig
+
+tracetools = importlib.import_module("vidyagym.gym.traces.render")
 
 runner = CliRunner()
 
@@ -145,6 +149,7 @@ def test_env_exposes_bins_sends_values_and_records_the_tables():
     config = AdapterConfig(game="dummy", task="counter", timing=TIMING)
     adapter = Looker(config)
     env = VidyaEnv(adapter, CounterTask(), config, capabilities=CAPABILITIES)
+    env = DiscreteActions(env)
     env = trace = Record(env, environment="dummy/counter")
     rollout = Rollout(env)
     try:
@@ -304,16 +309,13 @@ def test_load_policy_from_a_file(tmp_path):
 
 class FakeJev:
     def __init__(self, answer):
-        self.answer, self.calls, self.loop = answer, [], None
+        self.answer, self.calls = answer, []
 
-    async def choose(self, *, state, fields):
-        import asyncio
-
-        loop = asyncio.get_running_loop()
-        assert self.loop in (None, loop), "an async client's connections belong to one loop"
-        self.loop = loop
-        self.calls.append((state, fields["action"].criteria))
-        return SimpleNamespace(choice={"action": self.answer})
+    def system_one(self, *, state, questions, **kwargs):
+        self.calls.append((state, {k: q.criteria for k, q in questions.items()}, kwargs))
+        return SimpleNamespace(
+            choices={k: SimpleNamespace(choice=self.answer) for k in questions}
+        )
 
 
 def test_jev_picks_from_the_legal_moves():
@@ -321,19 +323,19 @@ def test_jev_picks_from_the_legal_moves():
     try:
         observation, _ = env.reset(seed=0)
         client = FakeJev("up")
-        act = jev(env, client=client)
+        act = jev(env, client=client, include_screen=False)
         assert act(observation) == 1
-        assert act(observation) == 1, "later calls reuse the client's event loop"
-        state, criteria = client.calls[0]
-        assert "counter is 0" in state and criteria == {"up": "add one", "wait": "wait"}
+        assert act(observation) == 1
+        state, criteria, _ = client.calls[0]
+        assert "counter is 0" in state and criteria["action"] == {"up": "add one", "wait": "wait"}
         with pytest.raises(RuntimeError, match="not a legal move"):
-            jev(env, client=FakeJev("down"))(observation)
+            jev(env, client=FakeJev("down"), include_screen=False)(observation)
     finally:
         env.close()
     plain = counter_env(CounterTask())
     try:
-        with pytest.raises(RuntimeError, match="legal_actions"):
-            jev(plain, client=FakeJev("up"))
+        obs, _ = plain.reset(seed=0)
+        assert jev(plain, client=FakeJev("1"), include_screen=False)(obs) == 1
     finally:
         plain.close()
 
@@ -429,7 +431,11 @@ def test_bridge_send_and_watch(tmp_path, monkeypatch):
         assert json.loads(hello.output)["game"] == "fake-jump"
     with FakeBridgeServer() as server:
         manifest = load_manifest(write_package(tmp_path, port=server.port))
-        monkeypatch.setattr("vidyagym.bridge.tools.package_manifest", lambda adapter: manifest)
+        monkeypatch.setattr("vidyagym.runtime.bridge.tools.package_manifest", lambda adapter: manifest)
+        monkeypatch.setattr(
+            "vidyagym.runtime.bridge.tools.package_manifest",
+            lambda adapter: manifest,
+        )
         frame = tmp_path / "f.png"
         observed = runner.invoke(app, ["bridge", "send", "fakejump", "--frame", str(frame)])
         assert observed.exit_code == 0, observed.output
@@ -446,7 +452,7 @@ def test_bridge_send_and_watch(tmp_path, monkeypatch):
 
 
 def test_watch_flags_a_window_that_stops_following_the_game():
-    from vidyagym.bridge.tools import watch
+    from vidyagym.runtime.bridge.tools import watch
 
     frame = np.zeros((2, 2, 3), np.uint8)
 
@@ -468,3 +474,257 @@ def test_watch_flags_a_window_that_stops_following_the_game():
 def test_um_passthrough_reaches_the_knowledge_base():
     done = runner.invoke(app, ["um", "kb", "search", "no-such-game-xyz"])
     assert done.exit_code == 0, done.output
+
+
+def test_systemone_policy_sends_scaled_screen_and_discrete_bin_labels():
+    import io
+
+    from PIL import Image as PILImage
+
+    from vidyagym.gym.actions import ActionConfig, DiscreteActions
+    from vidyagym.gym.policies.systemone import ImagePayload, SystemOnePolicy
+
+    class FakeEnv(gym.Env):
+        observation_space = gym.spaces.Dict(
+            {
+                "pixels": gym.spaces.Box(0, 255, shape=(90, 160, 3), dtype=np.uint8),
+                "text": gym.spaces.Text(max_length=256),
+            }
+        )
+        action_space = gym.spaces.Dict(
+            {
+                "forward": gym.spaces.Discrete(2),
+                "yaw": gym.spaces.Box(-45.0, 45.0, shape=(1,), dtype=np.float32),
+            }
+        )
+
+    env = DiscreteActions(FakeEnv(), ActionConfig(bins=5))
+    seen: list[tuple[Any, dict[str, Any]]] = []
+
+    class FakeBackend:
+        def answer(self, state, questions):
+            seen.append((state, dict(questions)))
+            return {"forward": "1", "yaw": "2"}
+
+    policy = SystemOnePolicy(env, FakeBackend())
+    obs = {
+        "pixels": np.full((90, 160, 3), 120, dtype=np.uint8),
+        "text": "On platform 2 of 6.",
+    }
+    action = policy(obs)
+    assert action == {"forward": 1, "yaw": 2}
+    state, questions = seen[0]
+    assert state["text"] == "On platform 2 of 6."
+    assert isinstance(state["screen"], ImagePayload)
+    img = PILImage.open(io.BytesIO(state["screen"].data))
+    assert min(img.size) >= 280 and max(img.size) <= 1568
+    assert questions["forward"].criteria == {"0": "release", "1": "hold"}
+    assert questions["yaw"].criteria["2"] == "no turn"
+    assert "left" in questions["yaw"].criteria["0"]
+    assert "right" in questions["yaw"].criteria["4"]
+
+
+def test_systemone_policy_uses_legal_actions_when_present():
+    from vidyagym.gym.policies.systemone import SystemOnePolicy
+
+    class TaskWithMoves:
+        def legal_actions(self, obs):
+            return {"hit": (1, "Strike the enemy"), "pass": (0, "End turn")}
+
+    class FakeEnv(gym.Env):
+        observation_space = gym.spaces.Dict({"text": gym.spaces.Text(max_length=128)})
+        action_space = gym.spaces.Discrete(2)
+        task = TaskWithMoves()
+
+    seen: list[dict[str, Any]] = []
+
+    class FakeBackend:
+        def answer(self, state, questions):
+            seen.append(dict(questions))
+            return {"action": "hit"}
+
+    policy = SystemOnePolicy(FakeEnv(), FakeBackend())
+    assert policy({"text": "Your turn."}) == 1
+    assert set(seen[0]) == {"action"}
+    assert seen[0]["action"].criteria == {"hit": "Strike the enemy", "pass": "End turn"}
+
+
+def test_build_budget_flags_and_timeout_parser(tmp_path):
+    from vidyagym.builder.workspace import WorkspaceBuilder, parse_timeout
+
+    assert parse_timeout("30m") == 1800.0
+    assert parse_timeout("1.5h") == 5400.0
+    assert parse_timeout("45s") == 45.0
+    assert parse_timeout("120") == 120.0
+    with pytest.raises(ValueError):
+        parse_timeout("0m")
+
+    builder = WorkspaceBuilder(tmp_path)
+    cmd = builder.command("claude", prompt="build it", interactive=False, max_budget_usd=5.0)
+    assert "--max-budget-usd" in cmd and "5.0" in cmd
+
+
+def test_build_timeout_stops_running_instances(tmp_path, monkeypatch):
+    import subprocess
+    import vidyagym.builder.workspace as ws_mod
+    import vidyagym.runtime.host as host_mod
+    from vidyagym.builder.workspace import WorkspaceBuilder
+
+    stopped: list[str] = []
+
+    class FakeHost:
+        def instances(self):
+            return {
+                "instances": [
+                    {"instance": "balatro-7795", "package": "balatro", "alive": True},
+                    {"instance": "minecraft-7796", "package": "minecraft", "alive": True},
+                ]
+            }
+
+        def stop(self, instance: str):
+            stopped.append(instance)
+            return {"instance": instance, "stopped": True}
+
+    def boom(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="claude", timeout=1.0)
+
+    monkeypatch.setattr(ws_mod, "_run_with_log_trail", boom)
+    monkeypatch.setattr(host_mod, "host", lambda: FakeHost())
+
+    builder = WorkspaceBuilder(tmp_path)
+    code = builder.launch("claude", prompt="build it", interactive=False, timeout_s=1.0)
+    assert code == 124
+    assert stopped == ["balatro-7795", "minecraft-7796"]
+
+
+def test_format_stream_event_clean_trail():
+    from vidyagym.builder.workspace import _format_stream_event
+
+    ev = {
+        "type": "assistant",
+        "message": {
+            "content": [
+                {"type": "text", "text": "Checking game files.\nMore detail."},
+                {"type": "tool_use", "name": "Bash", "input": {"command": "vidyagym games list\necho hi"}},
+                {"type": "tool_use", "name": "Write", "input": {"file_path": "bridge/mod.lua"}},
+            ]
+        },
+    }
+    lines = _format_stream_event(ev)
+    assert lines == [
+        "agent: Checking game files.",
+        "Bash: vidyagym games list",
+        "Write: bridge/mod.lua",
+    ]
+    res = _format_stream_event(
+        {"type": "result", "subtype": "success", "num_turns": 42, "total_cost_usd": 3.5, "duration_ms": 95000}
+    )
+    assert res == ["result: success turns=42 cost=$3.50 duration=95s"]
+
+
+def test_format_report_hides_unclaimed_skipped_checks():
+    from vidyagym.checks import format_report
+    from vidyagym.schemas import CheckResult, CheckStatus, CheckTier, Report
+
+    report = Report(
+        checks=[
+            CheckResult(name="reset", status=CheckStatus.PASSED, tier=CheckTier.REQUIRED),
+            CheckResult(
+                name="reset_fingerprint",
+                status=CheckStatus.SKIPPED,
+                tier=CheckTier.CLAIMED,
+                detail="adapter does not claim seeded_reset",
+            ),
+            CheckResult(name="frame_rate", status=CheckStatus.PASSED, tier=CheckTier.CLAIMED),
+            CheckResult(name="agent_runs", status=CheckStatus.WARNED, tier=CheckTier.ADVISORY),
+        ],
+    )
+    rendered = "\n".join(format_report(report))
+    assert "reset_fingerprint" not in rendered
+    assert "frame_rate" in rendered
+    assert "agent_runs" in rendered
+
+
+def test_env_sample_action_and_info_legal_actions():
+    import gymnasium as gym
+    import numpy as np
+    from vidyagym.gym.actions import ActionConfig, DiscreteActions
+    from vidyagym.gym.contracts import Observed, ResetResult, TaskResult
+    from vidyagym.gym.env import VidyaEnv
+    from vidyagym.gym.rollout import Rollout
+    from vidyagym.schemas import AdapterConfig, CapabilitySet
+
+    class DummyAdapter:
+        action_space = gym.spaces.Dict(
+            {"move": gym.spaces.Discrete(5), "aim": gym.spaces.Box(-1.0, 1.0, (1,), np.float32)}
+        )
+        observation_space = gym.spaces.Dict(
+            {"state": gym.spaces.Dict({"turn": gym.spaces.Discrete(10)})}
+        )
+        capabilities = CapabilitySet()
+        noop_action = {"move": 0, "aim": np.array([0.0], np.float32)}
+
+        def __init__(self):
+            self.turn = 0
+
+        def reset(self, *, seed=None, options=None):
+            self.turn = 0
+            return ResetResult(
+                observation={"state": {"turn": 0}}, tick=0, epoch=1, fingerprint="fp0"
+            )
+
+        def act(self, action, *, ticks=None):
+            self.turn += 1
+            return self.turn
+
+        def observe(self, *, ready_after=None, pixels=True):
+            return Observed(
+                observation={"state": {"turn": min(self.turn, 9)}},
+                t=float(self.turn),
+                tick=self.turn,
+                epoch=1,
+            )
+
+        def close(self):
+            pass
+
+    class LegalTask:
+        name = "legal"
+        max_steps = 5
+
+        def reset_options(self, seed=None):
+            return {}
+
+        def begin(self, reset):
+            pass
+
+        def describe(self, state):
+            return f"turn {state['turn']}"
+
+        def evaluate(self, transition):
+            return TaskResult(reward_terms={"step": 0.1}, terminated=False)
+
+        def legal_actions(self, observation):
+            return {
+                "a": ({"move": 2, "aim": np.array([1.0], np.float32)}, "move 2"),
+                "b": ({"move": 4, "aim": np.array([-1.0], np.float32)}, "move 4"),
+            }
+
+    raw = VidyaEnv(
+        DummyAdapter(), LegalTask(), AdapterConfig(game="dummy", task="legal", timing={"until": "lockstep"})
+    )
+    env = DiscreteActions(raw, ActionConfig(bins=3))
+    env.action_space.seed(7)
+    obs, info = env.reset(seed=7)
+    assert "legal_actions" in info
+    assert set(info["legal_actions"]) == {"a", "b"}
+    assert env.legal_actions == info["legal_actions"]
+    for _ in range(10):
+        a = env.sample_action()
+        assert a["move"] in (2, 4)
+        assert int(a["aim"]) in (0, 2)
+
+    ep = Rollout(env).run(seed=7, cap=3)
+    assert ep.steps == 3
+    assert all(a["move"] in (2, 4) for a in ep.actions)
+    env.close()

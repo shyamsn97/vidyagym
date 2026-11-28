@@ -6,12 +6,12 @@ import os
 import sys
 from pathlib import Path
 
-from vidyagym.launch import guard as guard_module
-from vidyagym.launch.game import Game, stop_leftovers
-from vidyagym.launch.guard import Guard, protected_dirs, summary
+from vidyagym.gym.qualification.runner import _game_untouched
 from vidyagym.package.manifest import load_manifest
 from vidyagym.paths import games_dir
-from vidyagym.qualification.runner import _game_untouched
+from vidyagym.runtime.launch import guard as guard_module
+from vidyagym.runtime.launch.game import Game, stop_leftovers
+from vidyagym.runtime.launch.guard import Guard, protected_dirs, summary
 
 
 def make_game(root: Path) -> Path:
@@ -132,3 +132,22 @@ def test_games_left_running_are_restored_by_a_later_process(tmp_path):
     assert (game / "cfg" / "video.txt").read_text() == "fullscreen 1\n"
     assert not (game / "cfg" / "autoexec.cfg").exists()
     assert not list(games_dir().glob("writer-*.guard"))
+
+
+def test_guard_prioritizes_mutable_configs_over_asset_object_blobs(tmp_path, monkeypatch):
+    monkeypatch.setattr(guard_module, "BACKUP_LIMIT", 64)
+    game = tmp_path / "minecraft"
+    blob_dir = game / "assets" / "objects" / "00"
+    blob_dir.mkdir(parents=True)
+    for i in range(4):
+        (blob_dir / f"{i:040x}").write_bytes(b"a" * 32)
+    (game / "options.txt").write_text("fov:0.0\n")
+
+    guard = Guard.take(tmp_path / "g", [game], game)
+    os.utime(game / "options.txt", (1, 1))
+    (game / "options.txt").write_text("fov:1.0\n")
+
+    report = guard.restore(settle=0)
+    assert (game / "options.txt").read_text() == "fov:0.0\n"
+    assert report["unrestorable"] == []
+

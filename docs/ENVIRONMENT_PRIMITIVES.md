@@ -39,11 +39,11 @@ Every observation has a `pixels` frame from the adapter and a `text` string from
 `Task.describe(state)`; the action space is whatever the adapter declares.
 
 VidyaGym owns the `gymnasium.Env` (`VidyaEnv`). It composes an adapter and a task, runs the
-decision clock while the game runs live ([REAL_TIME_STEPPING.md](REAL_TIME_STEPPING.md)),
-validates every observation, and returns the standard five-tuple. Timing is configured per call
-with `make(..., timing={"step_hz": 20})`, a profile name, or a `Timing`. Generated packages never write their own Gym
-wrapper, and for bridge games they never write a `GameAdapter` either: the generic
-`BridgeAdapter` is the adapter, and `SimplePlugin.from_manifest` is the plugin.
+decision clock while the game runs live, validates every observation, and returns the standard
+five-tuple. Timing is configured per call with `make(..., timing={"step_hz": 20})`, a profile
+name, or a `Timing`. Generated packages never write their own Gym wrapper, and for bridge games
+they never write a `GameAdapter` either: the generic `BridgeAdapter` is the adapter, and
+`plugin_from_manifest` is the composition root.
 
 ```mermaid
 flowchart LR
@@ -60,7 +60,7 @@ flowchart LR
         Make["vidyagym.make()"]
         Env["VidyaEnv<br/>validation + five-tuple"]
         BA["BridgeAdapter"]
-        Launch["launcher<br/>native / CrossOver / Proton"]
+        Launch["launcher<br/>native / Proton"]
     end
     User["Trainer / user code"]
 
@@ -91,9 +91,10 @@ usually a `Dict` of `Discrete`, `MultiBinary`, and bounded `Box` entries.
 ## The bridge protocol
 
 Every game-side bridge speaks the same protocol, specified in
-[BRIDGE_PROTOCOL.md](BRIDGE_PROTOCOL.md) (`vidyagym bridge spec`): newline-delimited JSON over
-TCP on loopback, with commands `hello`, `reset`, `act`, `observe`, `close` (and optionally
-`snapshot`/`restore`). Frames never cross it: VidyaGym captures the game window after each reply.
+[`vidyagym/runtime/bridge/PROTOCOL.md`](../vidyagym/runtime/bridge/PROTOCOL.md) (`vidyagym bridge spec`):
+newline-delimited JSON over TCP on loopback, with commands `hello`, `reset`, `act`, `observe`,
+`close` (and optionally `snapshot`/`restore`). Frames never cross it: VidyaGym captures the game
+window after each reply.
 
 ```mermaid
 sequenceDiagram
@@ -138,9 +139,9 @@ picks the launcher from that and the host OS; nothing about a particular game is
 | `any` (JVM, cross-platform) | native | native | native |
 | `macos` | native | unsupported | unsupported |
 | `linux` | unsupported | native | unsupported |
-| `windows` | CrossOver | Proton (umu-launcher) | native |
+| `windows` | unsupported | Proton (umu-launcher) | native |
 
-`VIDYAGYM_LAUNCHER` forces one. `vidyagym platform` shows which launchers are available. The game is
+`vidyagym platform` shows which launchers are available. The game is
 started with the manifest's `launch` command in the package directory (placeholders `{port}`,
 `{game_dir}`, `{python}`), in its own process group, logged to `~/.vidyagym/logs/`, and killed on
 `env.close()`.
