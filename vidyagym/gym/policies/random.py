@@ -6,7 +6,8 @@ from .base import Policy
 
 
 def random_policy(env: gym.Env) -> Policy:
-    """A uniformly random action from the whole action space."""
+    """A uniformly random valid action (respecting `action_mask` / `legal_actions` if present)."""
 
-    return lambda observation: env.action_space.sample()
-
+    sampler = getattr(env, "sample_action", None)
+    sample = sampler if callable(sampler) else env.action_space.sample
+    return lambda observation: sample()

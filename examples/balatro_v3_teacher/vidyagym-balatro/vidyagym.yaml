@@ -1,0 +1,77 @@
+# vidyagym.yaml: read by `vidyagym install`, the launcher, and make(). Schema: `vidyagym schema`.
+id: balatro
+display_name: Balatro
+# What the game binary is (windows | macos | linux | any); picks native or Proton.
+platform: macos
+# Host tools checked by install, e.g. ["java>=21"].
+requires: []
+# Candidate game install dirs, first existing wins; ~ and $VARS expand.
+game_dir: [~/Library/Application Support/Steam/steamapps/common/Balatro]
+# Builds the bridge, run in this directory, e.g. ["./gradlew", "build"].
+build: [sh, bridge/build.sh]
+# Copies built files into game_dir: one {from: bridge/build/libs/*.jar, to: mods/}, or a list.
+# Nothing goes into the game: Lovely loads the bridge from bridge/build/mods (LOVELY_MOD_DIR).
+# install: {}
+# Starts game + bridge, run in this directory. Expands {port}, {game_dir}, {python}, {steam},
+# and {width} {height} from window. `vidyagym new --game` fills in the game's executable.
+launch: [sh, bridge/launch.sh, '{game_dir}', '{port}', '{width}', '{height}']
+# Game window size (WIDTHxHEIGHT) for {width} and {height}; make(..., window="1920x1080") overrides.
+window: 1280x720
+# Size of the pixels observation (WIDTHxHEIGHT); VidyaGym scales its capture of the game window to
+# it. make(..., frame="640x360") overrides.
+frame: 256x144
+# How launch is started: a method from `vidyagym host methods <id>` (native, native-steam,
+# steam, proton, proton-steam), or auto for the recommended one.
+launch_via: native-steam
+port: 7796
+# Steam games: the app id (`vidyagym new --game` fills it in). Enables the *-steam methods,
+# which start Steam first and set SteamAppId, and steam, where the Steam client starts the game.
+steam_app: 2379780
+# Fingerprints proven compatible with this adapter. Leave unverified until qualification establishes
+# exact game/source/artifact identities.
+compatibility:
+  status: unverified
+# The game install, its Steam userdata, and settings_dirs are snapshotted before each launch and
+# restored after it. List here only paths under game_dir the game may keep changing, e.g. logs/*.
+# game_writes: []
+settings_dirs: [~/Library/Application Support/Balatro]
+# Seconds: game boot to bridge listening; longest reset; longest step (a slower step ends the
+# episode as step_timeout).
+ready_timeout_s: 120
+reset_timeout_s: 90
+step_timeout_s: 45
+# The decision clock (docs/REAL_TIME_STEPPING.md). The game always runs live. Real-time games:
+# step_hz decisions per second (the game's tick rate or less). Turn-based or animated games:
+# `until: ready`, so a step returns once the game accepts input again (one step, one decision).
+timing:
+  step_hz: 10
+  # speed: 1.0   # game-speed multiplier for training; the bridge claims timescale
+  until: ready
+# Continuous (Box) actions become Discrete choices of values; make(..., actions=...) overrides.
+# actions:
+#   bins: 11            # values per axis
+#   spacing: mu_law     # or uniform
+#   axes: {yaw: {bins: 15}, pitch: {bins: 7, low: -5, high: 5}}
+# Universal host keyboard + relative mouse (yaw/pitch) input (default when plugin omits
+# action_space). Declare `active_controls` so qualification verifies every control this game uses.
+# For turn-based/card/UI games with a custom action_space, set `mode: bridge`.
+# Balatro is a turn-based card game: one action is one entry of the move table (plugin.py),
+# applied by the bridge through the game's own button callbacks, not OS input.
+input:
+  mode: bridge
+tasks:
+  full_run: Play a whole Balatro run to the winning ante; by default a standard seeded run (Red Deck, White Stake, ante 1 of 8), with deck, stake, seed, jokers, consumables, vouchers, tags, money, hands, discards, slots, antes, bosses, bans, deck cards, rules and hand levels all set by task_kwargs.
+# Known limitations, shown in README.md and INSTALLATION.md.
+notes:
+  - "Configure the run with task_kwargs, e.g. vidyagym.make('balatro/full_run', task_kwargs={'deck': 'b_black', 'stake': 'gold', 'jokers': ['j_blueprint', {'key': 'j_baron', 'edition': 'polychrome', 'eternal': True}], 'dollars': 25, 'hands': 5, 'discards': (2, 4), 'vouchers': ['v_overstock_norm'], 'consumables': ['c_hex'], 'ante': 3, 'bosses': {8: 'bl_final_vessel'}}). Every parameter is documented on the FullRun class in src/vidyagym_balatro/tasks.py; ids (keys and names) are listed in src/vidyagym_balatro/catalog.json."
+  - "Without task_kwargs every episode is a standard run (Red Deck, White Stake, ante 1, win at ante 8) whose game seed is derived from the reset seed: the same reset seed gives the same run. Pass seed='ABCD1234' for a specific game seed."
+  - "An action is {'move': n}, one of 113 named moves (src/vidyagym_balatro/moves.py: select or skip a blind, toggle one hand card's selection, play or discard the selection, use, buy, sell, redeem, open, reroll, pick from a pack, cash out, leave the shop). legal_actions(observation) lists the legal ones, so MaskablePPO masks exactly. The step returns when the game accepts input again. Invalid actions do nothing and set state.last_action_ok to 0."
+  - "src/vidyagym_balatro/teacher.py is a deterministic scripted player (best estimated poker hand, discards toward it, buys jokers) for `vidyagym train balatro/full_run --teacher auto`."
+  - "Animations run at game_speed 4 by default (task_kwargs game_speed up to 64). make(..., speed=N) multiplies it (the bridge claims timescale), so training runs N times faster."
+  - "unlock_all (default True) makes every joker, voucher, deck and tag available for the run in memory, so runs do not depend on the profile's unlocks. Saves, settings, profile progress and achievements are never written while the bridge runs."
+  - "Built and tested on macOS (Apple Silicon) with Balatro 1.0.1o (Steam). The bridge is Lua injected by the Lovely injector v0.9.0 (downloaded and checksum-pinned by bridge/build.sh) from the package's own mod directory, so mods in the user's Balatro Mods folder are not loaded and nothing is copied into the game."
+  - "Not claimed deterministic: the game's draws, shops and bosses follow the seed, but this was not verified to replay identically under timed actions."
+# Extra "symptom": "fix" entries for INSTALLATION.md.
+troubleshooting:
+  "build fails downloading lovely": "bridge/build.sh fetches lovely-injector v0.9.0 from GitHub releases; check the network, or place liblovely.dylib from that release in bridge/build/ and rerun."
+  "the game opens without the bridge (bridge check times out)": "Look at bridge/build/mods/lovely/log/ for the newest log; it should say 'bridge listening'. Steam must be running and logged in (the game quits without it)."

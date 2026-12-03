@@ -22,12 +22,36 @@ from typing import Any
 
 import numpy as np
 
-from vidyagym.checks import CheckSuite, Fail, Skip, check
+from vidyagym.checks import CheckSuite, Fail, Skip, check, visible_state
 from vidyagym.gym.meter import DURATIONS, FPS_TOLERANCE, MEASURES
-from vidyagym.gym.rollout import Rollout
+from vidyagym.gym.rollout import Episode, Rollout
 from vidyagym.gym.timing import Timing
 from vidyagym.gym.timing_stats import percentile, percentile_summary
 from vidyagym.schemas import CheckTier
+
+
+def _obs_tree(value: Any) -> Any:
+    if isinstance(value, np.ndarray):
+        return (str(value.dtype), value.shape, value.tolist())
+    if isinstance(value, dict):
+        return {key: _obs_tree(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_obs_tree(item) for item in value]
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
+
+
+def _frame_triple(obs: Any) -> tuple[Any, bytes, str]:
+    if obs is None:
+        return (None, b"", "")
+    if isinstance(obs, dict):
+        return (
+            visible_state(_obs_tree(obs.get("state"))),
+            obs["pixels"].tobytes() if isinstance(obs.get("pixels"), np.ndarray) else b"",
+            obs.get("text", ""),
+        )
+    return (visible_state(_obs_tree(obs)), b"", "")
 
 PROBES = 3
 PHYSICS_FPS = (30, 60)
@@ -74,6 +98,8 @@ class TimingChecks(CheckSuite):
         self.profile: dict[str, Any] | None = None
         self.observe_p99_ms: float | None = None
         self.capabilities: Any = None
+        self.recorded_frames: list[tuple[Any, bytes, str]] | None = None
+        self.recorded_noop: Episode | None = None
 
     @cached_property
     def runs(self) -> dict[str, Any]:
@@ -95,13 +121,28 @@ class TimingChecks(CheckSuite):
                 policy = (lambda: noop) if agent == "noop" else random_fn
                 steps, kinds, rollout = [], [], Rollout(env)
                 rollout.reset(seed=500)
+                first_noop_ep: Episode | None = None
+                raw_frames: list[Any] | None = (
+                    [rollout.observation] if agent == "random" else None
+                )
                 while len(steps) < self.steps:
                     action = policy()
                     rollout.step(action)
                     steps.append(rollout.episode.info.get("timing") or {})
                     kinds.append(kind(action) if callable(kind) else None)
+                    if raw_frames is not None:
+                        raw_frames.append(rollout.observation)
                     if rollout.episode.done:
+                        if agent == "noop" and first_noop_ep is None:
+                            first_noop_ep = rollout.episode
                         rollout.reset(seed=500 + len(steps))
+                        if raw_frames is not None:
+                            raw_frames.append(None)
+                            raw_frames.append(rollout.observation)
+                if agent == "noop":
+                    self.recorded_noop = first_noop_ep or rollout.episode
+                if raw_frames is not None:
+                    self.recorded_frames = [_frame_triple(o) for o in raw_frames]
                 raw.wait()
                 result[agent] = (steps, kinds)
             result["latency"] = [
@@ -215,7 +256,9 @@ class TimingChecks(CheckSuite):
             tick0 = info0.get("tick")
             if tick0 is None:
                 raise Fail("lockstep bridge must report `tick` in reset/step info")
-            _, _, _, _, info1 = env.step(env.action_space.sample())
+            sampler = getattr(env, "sample_action", None)
+            sample = sampler if callable(sampler) else env.action_space.sample
+            _, _, _, _, info1 = env.step(sample())
             tick1 = info1.get("tick")
             if tick1 is None or (tick1 - tick0) != ticks_per_step:
                 raise Fail(
@@ -223,7 +266,7 @@ class TimingChecks(CheckSuite):
                     f"(expected +{ticks_per_step})"
                 )
             time.sleep(0.1)
-            _, _, _, _, info2 = env.step(env.action_space.sample())
+            _, _, _, _, info2 = env.step(sample())
             tick2 = info2.get("tick")
             if tick2 is None or (tick2 - tick1) != ticks_per_step:
                 raise Fail(
@@ -231,6 +274,19 @@ class TimingChecks(CheckSuite):
                     f"(expected +{ticks_per_step})"
                 )
             return f"+{ticks_per_step} ticks/step, frozen while idle"
+        finally:
+            env.close()
+
+    @check("timing", tier=CheckTier.CLAIMED)
+    def timescale(self) -> str:
+        """A bridge claiming `timescale` must accept a speedup reset and return to 1x."""
+        if not getattr(self.capabilities, "timescale", False):
+            raise Skip("adapter does not claim timescale")
+        env = self.factory()
+        try:
+            env.reset(seed=0, options={"speed": 2.0})
+            env.reset(seed=0, options={"speed": 1.0})
+            return "speed=2.0 and speed=1.0 resets accepted"
         finally:
             env.close()
 
@@ -267,9 +323,11 @@ class TimingChecks(CheckSuite):
                 env = self.factory(instance=index)
                 try:
                     env.reset(seed=index)
+                    sampler = getattr(env, "sample_action", None)
+                    sample = sampler if callable(sampler) else env.action_space.sample
                     late = 0
                     for _ in range(self.steps):
-                        *_, terminated, truncated, info = env.step(env.action_space.sample())
+                        *_, terminated, truncated, info = env.step(sample())
                         late += bool(info.get("timing", {}).get("late"))
                         if terminated or truncated:
                             env.reset(seed=index)

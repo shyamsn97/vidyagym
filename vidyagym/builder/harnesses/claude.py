@@ -12,6 +12,7 @@ class ClaudeCodeHarness(BaseHarness):
     binary = "claude"
     project_skill_dir = ".claude/skills"
     global_skill_dir = "~/.claude/skills"
+    supports_resume = True
 
     def prepare_workspace(
         self,
@@ -36,6 +37,8 @@ class ClaudeCodeHarness(BaseHarness):
                 "stream-json",
                 "--verbose",
             ]
+        if spec.resume_session_id:
+            cmd += ["--resume", spec.resume_session_id]
         if spec.max_budget_usd is not None:
             cmd += ["--max-budget-usd", str(spec.max_budget_usd)]
         if spec.prompt:

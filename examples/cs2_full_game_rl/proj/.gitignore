@@ -1,0 +1,32 @@
+# Clean-room IP boundary: NEVER commit game binaries, decompiles, or extracted assets
+.game_data/
+original/
+decompiled/
+oracle_data/
+*.iso
+*.wbfs
+*.gcm
+*.jar
+*.dll
+*.exe
+*.xnb
+
+# Local secrets & private eval seeds
+.env
+.env.*
+*.key
+private_eval_seeds/
+
+# Build, captures & training artifacts
+build/
+out/
+runs/
+replays/
+checkpoints/
+*.ntw
+*.pt
+*.npz
+*.dshard
+__pycache__/
+*.py[cod]
+.venv*/

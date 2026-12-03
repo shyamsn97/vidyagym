@@ -7,11 +7,10 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Protocol, Self
-from urllib.parse import quote
 
 from vidyagym.runtime.launch.guard import Guard, protected_dirs
 from vidyagym.runtime.launch.launchers import (
@@ -23,11 +22,7 @@ from vidyagym.runtime.launch.launchers import (
 from vidyagym.runtime.launch.methods import Choice, SteamMode, game_processes, resolve
 from vidyagym.runtime.launch.run import (
     CLEAN,
-    REBOOT_REQUIRED,
-    RESTORE_FAILED,
     RUNNING,
-    STOP_FAILED,
-    STOPPING,
     RunTransaction,
 )
 from vidyagym.paths import games_dir, logs_dir
@@ -219,11 +214,16 @@ class Game:
         if not isinstance(spec, LaunchSpec) and hasattr(spec, "launch_spec"):
             spec = spec.launch_spec()
         self.spec = spec
-        self.game_dir = (
+        resolved_dir = (
             Path(game_dir).expanduser().resolve()
             if game_dir
             else next((path for path in spec.game_dirs if path.is_dir()), None)
         )
+        if resolved_dir is None and spec.steam_app is not None:
+            from vidyagym.runtime.launch.runtime import find_steam_game_dir
+
+            resolved_dir = find_steam_game_dir(spec.steam_app)
+        self.game_dir = resolved_dir
         self.launcher_name = launcher
         self.via = via
         self.fps_cap = fps_cap
@@ -346,7 +346,14 @@ class Game:
             **self.cap_environment(),
         }
         if mode is SteamMode.ENV:
-            env.update(steam_environment(self.spec, launcher))
+            env.update(
+                steam_environment(
+                    self.spec,
+                    launcher,
+                    game_dir=self.game_dir,
+                    base_env=env,
+                )
+            )
         if self.game_dir:
             env["VIDYAGYM_GAME_DIR"] = str(self.game_dir)
         log_path = logs_dir() / f"{self.id}-{port}-{int(time.time())}.log"
@@ -474,95 +481,84 @@ class Game:
         return stop_leftovers(self.id, timeout, game_dir=self.game_dir)
 
 
-def steam_environment(spec: LaunchSpec, launcher: Launcher) -> dict[str, str]:
-    """What a game started outside Steam needs to find its Steam app."""
+def _linux_steam_library_dirs(game_dir: Path | None = None) -> list[str]:
+    from vidyagym.runtime.launch.steam_env import linux_steam_library_dirs
 
-    app = str(spec.steam_app)
-    env = {"SteamAppId": app, "SteamGameId": app}
-    if isinstance(launcher, ProtonLauncher) and "VIDYAGYM_UMU_GAMEID" not in os.environ:
-        env.update({"GAMEID": f"umu-{app}", "STORE": "steam"})
-    return env
+    return linux_steam_library_dirs(game_dir)
+
+
+def steam_environment(
+    spec: LaunchSpec,
+    launcher: Launcher,
+    *,
+    game_dir: Path | None = None,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    from vidyagym.runtime.launch.steam_env import SteamRuntime
+
+    return SteamRuntime.environment(
+        spec,
+        launcher,
+        game_dir=game_dir,
+        base_env=base_env,
+        platform=host_os(),
+    )
 
 
 def steam_client_command(
     spec: LaunchSpec, launcher: Launcher, args: Sequence[str] = ()
 ) -> list[str]:
-    """Ask the Steam client to start the game (it returns once Steam has the request)."""
+    from vidyagym.runtime.launch.steam_env import SteamRuntime
 
-    app = str(spec.steam_app)
-    if host_os() is Platform.MACOS:
-        url = f"steam://run/{app}"
-        if args:
-            url += "//" + quote(" ".join(args)) + "/"
-        return ["open", "-g", url]
-    from vidyagym.runtime.launch.runtime import native_steam_exe
+    return SteamRuntime.client_command(spec, launcher, args, platform=host_os())
 
-    return [native_steam_exe() or "steam", "-applaunch", app, *args]
+
+def _slot_store():
+    from vidyagym.runtime.launch.transactions import LaunchSlotStore
+
+    return LaunchSlotStore(
+        games_dir_fn=games_dir,
+        is_running=_running,
+        is_group_running=_group_running,
+        process_state=_process_state,
+        is_wedged=_is_wedged,
+        stop_tree=_stop_pid,
+        guard_cls=Guard,
+        game_processes_fn=game_processes,
+    )
 
 
 def _read_pidfile(path: Path) -> tuple[int, bool] | None:
-    try:
-        pid, *rest = path.read_text(encoding="utf-8").split()
-        return int(pid), "adopted" in rest
-    except (OSError, ValueError):
-        return None
+    from vidyagym.runtime.launch.transactions import read_pidfile
+
+    return read_pidfile(path)
 
 
 def _process_state(pid: int) -> str | None:
-    if sys.platform == "win32":
-        return None
-    try:
-        out = subprocess.run(
-            ["ps", "-p", str(pid), "-o", "stat="],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        ).stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return out or None
+    from vidyagym.runtime.process import ProcessControl
+
+    return ProcessControl.process_state(pid)
 
 
 def _is_wedged(pid: int) -> bool:
-    """True for uninterruptible states such as macOS ``U`` and ``UEs``."""
-
     state = _process_state(pid)
     return bool(state and state.startswith("U"))
 
 
+def _group_running(pgid: int) -> bool:
+    from vidyagym.runtime.process import ProcessControl
+
+    return ProcessControl.is_group_running(pgid)
+
+
 def _stop_pid(pid: int, adopted: bool, timeout: float) -> bool:
-    """SIGTERM the game (its process group, unless Steam started it), then SIGKILL and verify."""
+    from vidyagym.runtime.process import ProcessControl
 
-    group = not adopted and sys.platform != "win32"
-
-    def send(sig: int) -> None:
-        os.killpg(pid, sig) if group else os.kill(pid, sig)
-
-    try:
-        send(signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
-        return False
-    if sys.platform == "win32":
-        return True
-    deadline = time.monotonic() + timeout
-    while _running(pid) and time.monotonic() < deadline:
-        time.sleep(0.02)
-    if _running(pid):
-        with suppress(ProcessLookupError, PermissionError):
-            send(signal.SIGKILL)
-        kill_deadline = time.monotonic() + min(timeout, 2.0)
-        while _running(pid) and time.monotonic() < kill_deadline:
-            time.sleep(0.02)
-    return not _running(pid)
+    return ProcessControl.stop_tree(pid, adopted, timeout)
 
 
 def _ports(adapter_id: str, suffix: str) -> list[Path]:
-    prefix = f"{adapter_id}-"
-    return [
-        p
-        for p in games_dir().glob(state_file(adapter_id, "*", suffix).name)
-        if p.name[len(prefix) : -len(suffix) - 1].isdigit()
-    ]
+    return _slot_store().slot_files(adapter_id, suffix)
 
 
 def _legacy_run(
@@ -571,27 +567,9 @@ def _legacy_run(
     adopted: bool,
     log_path: Path,
 ) -> RunTransaction:
-    """Give pre-transaction handles a durable record before attempting cleanup."""
+    from vidyagym.runtime.launch.transactions import LaunchSlotStore
 
-    if pidfile is None:
-        raise LaunchError("cannot stop an untracked game without a pidfile")
-    stem = pidfile.name.removesuffix(".pid")
-    adapter_id, _, port_text = stem.rpartition("-")
-    run = RunTransaction.create(
-        pidfile.with_name(f"{stem}.run.json"),
-        adapter_id=adapter_id or stem,
-        port=int(port_text) if port_text.isdigit() else 0,
-        method="legacy",
-        command=[],
-        log=log_path,
-    )
-    run.update(
-        RUNNING,
-        pid=pid,
-        process_group=not adopted and sys.platform != "win32",
-        adopted=adopted,
-    )
-    return run
+    return LaunchSlotStore.legacy_run(pidfile, pid, adopted, log_path)
 
 
 def _stop_transaction(
@@ -603,74 +581,9 @@ def _stop_transaction(
     pidfile: Path | None,
     guard: Guard | None,
 ) -> dict[str, Any]:
-    """Stop, verify death, and only then restore the matching guard."""
-
-    if run.state.get("state") == CLEAN:
-        return {
-            "stopped": None,
-            "alive": False,
-            "pid": pid,
-            "process_state": None,
-            "terminal_state": CLEAN,
-            "guard": run.state.get("guard_report"),
-        }
-    death_confirmed = bool(run.state.get("death_confirmed"))
-    run.update(
-        STOPPING,
-        process_state=None if death_confirmed else _process_state(pid),
+    return _slot_store().stop_transaction(
+        run, pid, adopted, timeout, pidfile=pidfile, guard=guard
     )
-    stopped = (
-        _stop_pid(pid, adopted, timeout)
-        if not death_confirmed and _running(pid)
-        else False
-    )
-    alive = not death_confirmed and _running(pid)
-    process_state = _process_state(pid) if alive else None
-    if alive:
-        terminal = REBOOT_REQUIRED if _is_wedged(pid) else STOP_FAILED
-        signature = _record_build_launch_failure(run, terminal, terminal=terminal)
-        run.update(
-            terminal, process_state=process_state, failure_signature=signature
-        )
-        return {
-            "stopped": None,
-            "alive": True,
-            "pid": pid,
-            "process_state": process_state,
-            "wedged": terminal == REBOOT_REQUIRED,
-            "terminal_state": terminal,
-            "guard": None,
-        }
-
-    run.update(STOPPING, death_confirmed=True, process_state=None)
-    if pidfile is not None:
-        pidfile.unlink(missing_ok=True)
-    guard_path = run.state.get("guard_path")
-    guard = guard or Guard.load(Path(guard_path)) if guard_path else guard
-    report: dict[str, Any] | None = None
-    if guard is not None:
-        try:
-            report = guard.restore()
-        except Exception as exc:
-            run.update(RESTORE_FAILED, restore_error=f"{type(exc).__name__}: {exc}")
-            return {
-                "stopped": pid if stopped else None,
-                "alive": False,
-                "pid": pid,
-                "process_state": None,
-                "terminal_state": RESTORE_FAILED,
-                "guard": None,
-                "error": str(exc),
-            }
-    run.update(CLEAN, process_state=None, guard_report=report)
-    return {
-        "stopped": pid if stopped else None,
-        "alive": False,
-        "pid": pid,
-        "process_state": None,
-        "terminal_state": CLEAN,
-        "guard": report,
-    }
 
 
 def _record_build_launch_failure(
@@ -679,129 +592,17 @@ def _record_build_launch_failure(
     *,
     terminal: str | None = None,
 ) -> str:
-    """Persist a normalized failure in both the launch and owning build transactions."""
+    from vidyagym.runtime.launch.transactions import record_build_launch_failure
 
-    from vidyagym import ownership
-
-    signature = ownership.normalize_failure(failure)
-    if run.state.get("build_run_id") and ownership.active_run_id():
-        signature = ownership.record_launch_failure(
-            str(run.state["adapter_id"]),
-            str(run.state.get("method") or "unknown"),
-            run.state.get("build_launch_key"),
-            failure,
-            terminal=terminal,
-        )
-    return signature
+    return record_build_launch_failure(run, failure, terminal=terminal)
 
 
 def _reconcile_launch_slot(adapter_id: str, port: int) -> None:
-    """Refuse a live prior transaction and finish a dead one's restoration."""
-
-    pidfile = state_file(adapter_id, port, "pid")
-    run = RunTransaction.load(state_file(adapter_id, port, "run.json"))
-    found = _read_pidfile(pidfile)
-    if pidfile.exists() and found is None:
-        raise LaunchError(
-            f"{adapter_id}-{port} has an unreadable pidfile; refusing an unsafe relaunch"
-        )
-    if (
-        found is None
-        and run is not None
-        and run.state.get("state") != CLEAN
-        and isinstance(run.state.get("pid"), int)
-    ):
-        found = (run.state["pid"], bool(run.state.get("adopted")))
-    if found is not None and _running(found[0]):
-        process_state = _process_state(found[0])
-        terminal = (
-            REBOOT_REQUIRED
-            if process_state and process_state.startswith("U")
-            else STOP_FAILED
-        )
-        if run is not None:
-            run.update(terminal, process_state=process_state)
-        detail = (
-            " is uninterruptible; reboot is required"
-            if terminal == REBOOT_REQUIRED
-            else " is still running"
-        )
-        raise LaunchError(
-            f"{adapter_id}-{port} is already running with unfinished pid "
-            f"{found[0]}{detail}"
-        )
-    guard = Guard.load(state_file(adapter_id, port, "guard"))
-    if found is not None or (
-        run is not None
-        and run.state.get("state") != CLEAN
-        and run.state.get("pid") is not None
-    ):
-        result = stop_local(adapter_id, port, timeout=0)
-        if result["terminal_state"] != CLEAN:
-            raise LaunchError(
-                f"{adapter_id}-{port} cannot launch: {result['terminal_state']}"
-            )
-    elif guard is not None:
-        raise LaunchError(
-            f"{adapter_id}-{port} has a guard without process identity; "
-            "refusing to restore or relaunch"
-        )
+    _slot_store().reconcile(adapter_id, port)
 
 
 def stop_local(adapter_id: str, port: int | str, timeout: float = 10) -> dict[str, Any]:
-    """Stop the game a previous command left running on `port`, and undo what it changed."""
-
-    pidfile = state_file(adapter_id, port, "pid")
-    run_path = state_file(adapter_id, port, "run.json")
-    run = RunTransaction.load(run_path)
-    found = _read_pidfile(pidfile)
-    if (
-        found is None
-        and run is not None
-        and run.state.get("state") != CLEAN
-        and isinstance(run.state.get("pid"), int)
-    ):
-        found = (run.state["pid"], bool(run.state.get("adopted")))
-    if found is None:
-        guard = Guard.load(state_file(adapter_id, port, "guard"))
-        terminal = CLEAN if guard is None else STOP_FAILED
-        if run is not None:
-            run.update(terminal)
-        return {
-            "stopped": None,
-            "alive": False,
-            "terminal_state": terminal,
-            "guard": None,
-            **(
-                {"error": "guard retained because process death cannot be confirmed"}
-                if guard is not None
-                else {}
-            ),
-        }
-    if run is None:
-        run = RunTransaction.create(
-            run_path,
-            adapter_id=adapter_id,
-            port=int(port),
-            method="legacy",
-            command=[],
-            log=Path(""),
-        )
-        run.update(
-            RUNNING,
-            pid=found[0],
-            process_group=not found[1] and sys.platform != "win32",
-            adopted=found[1],
-            guard_path=str(state_file(adapter_id, port, "guard")),
-        )
-    return _stop_transaction(
-        run,
-        found[0],
-        found[1],
-        timeout,
-        pidfile=pidfile,
-        guard=Guard.load(state_file(adapter_id, port, "guard")),
-    )
+    return _slot_store().stop_local(adapter_id, port, timeout)
 
 
 def stop_leftovers(
@@ -810,43 +611,10 @@ def stop_leftovers(
     *,
     game_dir: Path | None = None,
 ) -> list[int]:
-    """Stop local games of this package that outlived the command that launched them, and
-    undo what they changed."""
-
-    stopped: list[int] = []
-    seen: set[int] = set()
-    for pidfile in _ports(adapter_id, "pid"):
-        found = _read_pidfile(pidfile)
-        if found is None:
-            raise LaunchError(
-                f"{pidfile.stem} has an unreadable pidfile; refusing unsafe cleanup"
-            )
-        seen.add(found[0])
-        port = int(pidfile.stem.rpartition("-")[2])
-        result = stop_local(adapter_id, port, timeout)
-        if result["terminal_state"] != CLEAN:
-            raise LaunchError(
-                f"{adapter_id}-{port} stop ended in {result['terminal_state']}"
-            )
-        if result["stopped"] is not None:
-            stopped.append(found[0])
-    if game_dir is not None:
-        for pid in game_processes(game_dir):
-            if pid in seen:
-                continue
-            if _stop_pid(pid, adopted=True, timeout=timeout):
-                stopped.append(pid)
-            elif _running(pid):
-                terminal = REBOOT_REQUIRED if _is_wedged(pid) else STOP_FAILED
-                raise LaunchError(f"{adapter_id} pid {pid} stop ended in {terminal}")
-    return stopped
+    return _slot_store().stop_leftovers(adapter_id, timeout, game_dir=game_dir)
 
 
 def _running(pid: int) -> bool:
-    with suppress(ChildProcessError):
-        os.waitpid(pid, os.WNOHANG)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+    from vidyagym.runtime.process import ProcessControl
+
+    return ProcessControl.is_running(pid)

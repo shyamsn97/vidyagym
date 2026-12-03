@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
@@ -20,9 +21,10 @@ from vidyagym._version import __version__
 from vidyagym.builder.harnesses import (
     BEGIN as BEGIN,
     END as END,
+    AgentHarness,
     briefing as _harness_briefing,
 )
-from vidyagym.builder.workspace import WorkspaceBuilder
+from vidyagym.builder.workspace import WorkspaceBuilder, _stop_all_host_instances
 from vidyagym.package.manifest import Manifest
 from vidyagym.paths import home
 
@@ -43,11 +45,14 @@ def briefing(interactive: bool = False) -> str:
 
 
 def prepare_workspace(
-    workspace: str | Path, *, interactive: bool = False
+    workspace: str | Path,
+    *,
+    interactive: bool = False,
+    harnesses: Sequence[AgentHarness] | None = None,
 ) -> list[Path]:
     """Install skills as plain files and write the AGENTS.md briefing; returns written paths."""
 
-    return WorkspaceBuilder(workspace).prepare(interactive=interactive)
+    return WorkspaceBuilder(workspace, harnesses=harnesses).prepare(interactive=interactive)
 
 
 # --------------------------------------------------------------------------- image
@@ -247,6 +252,9 @@ def run_sandbox(
     echo: Callable[[str], None] = print,
     build_run_id: str | None = None,
     build_journal: Path | None = None,
+    check_packages: bool = True,
+    harnesses: Sequence[AgentHarness] | None = None,
+    timeout_s: float | None = None,
 ) -> int:
     """Open the sandbox: interactive bash, or run `command` headless. Returns its exit code.
 
@@ -279,7 +287,7 @@ def run_sandbox(
     }
     old_build_env = {name: os.environ.get(name) for name in host_build_env}
     os.environ.update(host_build_env)
-    prepare_workspace(root, interactive=ask_user)
+    prepare_workspace(root, interactive=ask_user, harnesses=harnesses)
     for name in env:
         if name not in os.environ:
             echo(f"warning: --env {name} is not set on the host; it will be empty")
@@ -299,8 +307,9 @@ def run_sandbox(
         root, approve=auto_approve if approve == "auto" else prompt_approve, log=log
     ).start()
     log(f"[vidyagym host] serving {root} on {server.url} (approve={approve})")
+    docker_bin = docker()
     args = docker_command(
-        docker_path=docker(),
+        docker_path=docker_bin,
         workspace=root,
         source=stage_source(),
         image=image,
@@ -324,13 +333,43 @@ def run_sandbox(
             else str(build_journal)
         ),
     )
+    container_name: str | None = None
+    if "--name" in args:
+        idx = args.index("--name")
+        if idx + 1 < len(args):
+            container_name = args[idx + 1]
+
+    def _kill_container() -> None:
+        if container_name and args and args[0] == docker_bin:
+            try:
+                subprocess.run(
+                    [docker_bin, "kill", container_name],
+                    capture_output=True,
+                    timeout=10,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+
     finalized = False
     try:
         if interactive:
-            code = subprocess.call(args)
-            lines, done = package_status(server.packages().values())
-            for line in lines:
-                echo(line)
+            try:
+                code = subprocess.run(args, timeout=timeout_s).returncode
+            except subprocess.TimeoutExpired:
+                _kill_container()
+                _stop_all_host_instances()
+                finalize_build_run(
+                    False,
+                    reason=f"budget_exhausted: timed out after {timeout_s:g}s",
+                )
+                finalized = True
+                return 124
+            if check_packages:
+                lines, done = package_status(server.packages().values())
+                for line in lines:
+                    echo(line)
+            else:
+                done = True
             success = code == 0 and done
             finalize_build_run(
                 success,
@@ -348,24 +387,89 @@ def run_sandbox(
         runs.mkdir(exist_ok=True)
         transcript = runs / f"{time.strftime('%Y%m%d-%H%M%S')}.log"
         echo(f"output: {transcript}")
+        is_stream_json = (
+            "stream-json" in command
+            if isinstance(command, str)
+            else "stream-json" in list(command or ())
+        )
+        raw_jsonl_path = (
+            build_journal.with_suffix(".jsonl")
+            if is_stream_json and build_journal is not None
+            else None
+        )
+        if raw_jsonl_path is not None:
+            raw_jsonl_path.parent.mkdir(parents=True, exist_ok=True)
+        timed_out = threading.Event()
         with transcript.open("w", encoding="utf-8") as out:
-            process = subprocess.Popen(
-                args,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
+            raw_out = (
+                raw_jsonl_path.open("w", encoding="utf-8")
+                if raw_jsonl_path is not None
+                else None
             )
-            assert process.stdout is not None
-            for line in process.stdout:
-                out.write(line)
-                out.flush()
-                echo(line.rstrip("\n"))
-            code = process.wait()
-            lines, done = package_status(server.packages().values())
-            for line in lines:
-                out.write(line + "\n")
-                echo(line)
+            try:
+                process = subprocess.Popen(
+                    args,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
+
+                def _on_timeout() -> None:
+                    timed_out.set()
+                    _kill_container()
+                    try:
+                        process.terminate()
+                    except OSError:
+                        pass
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            process.kill()
+                        except OSError:
+                            pass
+
+                timer = (
+                    threading.Timer(timeout_s, _on_timeout)
+                    if timeout_s is not None
+                    else None
+                )
+                if timer is not None:
+                    timer.daemon = True
+                    timer.start()
+                try:
+                    assert process.stdout is not None
+                    for line in process.stdout:
+                        out.write(line)
+                        out.flush()
+                        if raw_out is not None:
+                            raw_out.write(line)
+                            raw_out.flush()
+                        echo(line.rstrip("\n"))
+                    code = process.wait()
+                finally:
+                    if timer is not None:
+                        timer.cancel()
+            finally:
+                if raw_out is not None:
+                    raw_out.close()
+
+            if timed_out.is_set():
+                _stop_all_host_instances()
+                finalize_build_run(
+                    False,
+                    reason=f"budget_exhausted: timed out after {timeout_s:g}s",
+                )
+                finalized = True
+                return 124
+            if check_packages:
+                lines, done = package_status(server.packages().values())
+                for line in lines:
+                    out.write(line + "\n")
+                    echo(line)
+            else:
+                done = True
             success = code == 0 and done
             finalize_build_run(
                 success,

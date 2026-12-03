@@ -1,29 +1,32 @@
 # Task validation: do nothing, random play, and agent runs
 
-**Status:** implemented in `vidyagym/qualification/validity.py`, October 21, 2026. Defaults: 5
-random episodes of up to 1,000 steps, a 60-step do-nothing episode, at least 10% of random-play
-steps rewarded, and at most 50% random success. The episode count is a `vidyagym qualify` option;
-the thresholds are fields of `ValidityConfig`.
+**Status:** implemented in `vidyagym/gym/qualification/validity.py`. Defaults: up to 5 random
+episodes (capped by wall-clock budget `max_random_seconds` for slow real-time tasks, with
+`min_episodes=2`), a do-nothing rollout (reused from `TimingChecks` when timing also runs),
+positive reward required on random play, and optional hard solvability gating via
+`--require-solvable` (default in `--staged` builds).
 
 A VidyaGym environment can pass every protocol check and still teach nothing. The reward might pay
 for standing still, success might be unreachable, or a farmable shaping term might outweigh finishing.
 This doc collects how other work catches these problems in generated tasks, and describes the checks
 `vidyagym qualify` runs.
 
-## Playing is not scripting
+## Proving solvability cleanly (observation-only policies, not hand-playing)
 
-The tempting way to show a task is solvable is to script a controller, tune it until it reaches
-the goal, and keep the script as evidence. That goes wrong:
+Hand-playing step-by-step in `vidyagym session` is slow, expensive (hundreds of LLM turns), and
+impractical on real-time games; meanwhile a cheat script that reads private simulator memory proves
+nothing about whether the public observation carries enough signal.
 
-- **It loops.** A controller that fails on one seed invites tuning the controller, then the course,
-  then the controller again. That effort says nothing about whether the environment is correct.
-- **It hardcodes the game.** Movement logic ends up in the skills or the package.
-- **It proves the wrong thing.** A controller with exact positions can succeed even when the
-  observation an RL agent sees doesn't contain enough information.
+Instead, VidyaGym verifies solvability through **`vidyagym play`**:
 
-Instead the building agent plays the task itself, one decision per step, from the same
-observations a policy gets (the `text` observation and the `pixels` frame), and the library records
-it. If the agent can't play from the observation, the observation is the bug.
+1. **Observation-only baseline policy** (`vidyagym play <env> --policy path/to/baseline.py:make_policy --episodes 3`):
+   a small policy factory `def make_policy(env): return lambda obs: ...` that reads **only** the
+   public `obs` dict (`obs["state"]`, `obs["pixels"]`, `obs["text"]`) and returns legal actions.
+   Works on every machine with zero external API keys and runs at full step rate on real-time games.
+2. **VLM policy (`--policy jev`)** when `vidyagym[jev]` is installed and step rate permits VLM latency.
+
+Every `vidyagym play` recording is timed, hashed into `evidence/runs/index.jsonl`, and replayed
+offline by `vidyagym trace verify` during qualification — forged or hand-edited traces fail.
 
 ## How other work does it
 
@@ -58,14 +61,19 @@ gets a few attempts, and one win is the witness.
 `spec_drives_world`), observations (frames and text follow the state), rollouts (reward terms sum
 to the reward), then:
 
-| Check | Passes when | Catches | From |
+| Check | Tier | Passes when | Catches |
 |---|---|---|---|
-| `do_nothing` | The plugin's `noop_action` never succeeds and earns at most 0. | Success at reset, pay for standing still or surviving. | Terminal-Bench empty solution, checklist trivial agent |
-| `random_signal` | Values are finite, episodes end, and the reward varies. | NaN, endless episodes, a reward with no signal. | Standard RL sanity checks |
-| `dense_reward` | At least 10% of random-play steps carry reward. | Sparse rewards. | — |
-| `not_trivial` | Random play wins at most 50% of the time. | Tasks that are free. | Absolute Zero learnability reward |
-| `agent_runs` | A recorded agent run won, and every win out-earns every episode that didn't (random, do-nothing, and lost runs). | Unreachable goals, farmable shaping, penalties with the wrong sign. | Endless Terminals, checklist outcome validity |
-| `decisions_matter` | At most half of the agent's recorded steps are the do-nothing action. | Steps that return mid-animation, so the player spends most steps waiting (`timing: {until: ready}` fixes it). | — |
+| `reset` | Required | Cold launch succeeds and `task.start_matches(state)` passes (when defined). | Broken launch, main menu / unready start state, unspawned entities. |
+| `action_effect` | Required | Every control key in a `Dict` action space causes a measurable response (`Δstate`, `Δevents`, or `Δpixels`) vs `noop_action`. | Dead/unwired buttons or aim axes, unfocused X11 window. |
+| `game_untouched` | Required | Launch guard restores game install, Steam userdata, and `settings_dirs` cleanly after cold launch. | Unreverted edits or leaks into protected game directories. |
+| `random_signal` | Required | Values are finite, episodes end, reward varies, and **at least some positive reward occurs** (negative costs alone fail). | NaN, endless episodes, flat or penalty-only reward. |
+| `dense_reward` | Advisory | Positive reward terms fire across random-play steps. | Overly sparse rewards. |
+| `agent_runs` | Advisory (Required with `--require-solvable`) | A verified `vidyagym play` run won, and every win out-earns every non-winning episode (random, do-nothing, and lost runs). | Unreachable goals, farmable shaping, penalties with the wrong sign. |
+| `decisions_matter` | Advisory | At most half of the recorded steps are the do-nothing action. | Steps that return mid-animation (`timing: {until: ready}` fixes it). |
+
+Non-gating measurements (`do_nothing_return`, `random_wins`, `random_mean_return`,
+`positive_reward_steps`, `reward_term_hits`, `agent_best_return`, `observe_p99_ms`, `steps_per_s`)
+are always recorded in the qualification report.
 
 Steps run in real time at the declared `step_hz`, so there is no step rate to chase. Before
 validity, the timing stage checks that this machine keeps that schedule, renders enough frames
@@ -110,29 +118,30 @@ benchmark semantics.
 ## Agent runs
 
 ```bash
-vidyagym session start <id>/<task> --seed 0 --record
-vidyagym session step '{"move": 1, "jump": 0}' --repeat 10   # prints reward, text, frame path
-vidyagym session end                                         # evidence/runs/<id>-<task>-seed0.json
+# Observation-only baseline policy (works on any machine, real-time or turn-based)
+vidyagym play <id>/<task> --policy path/to/baseline.py:make_policy --episodes 3
+
+# Or VLM policy when vidyagym[jev] is installed
+vidyagym play <id>/<task> --policy jev --episodes 3
 ```
 
-A session is a background process holding one environment; each `step` is one decision by the
-agent. The recording holds the seed, the reset fingerprint, the actions, and the rewards, and is
-marked as written by `vidyagym session`. Each saved recording is also appended, with its hash, to
-`evidence/runs/index.jsonl`. `qualify` reads exactly the logged recordings for the environment,
-fails `agent_runs` if one is missing or changed (so losses can't be hidden), skips runs made with
-older package code or other options (each recording stores a hash of the package's Python code
-and its options), ignores files that aren't logged, and runs `vidyagym trace verify` on each
-one's timed trace: the clock and limits flags agree with the recorded numbers, action and event
-sequences have no gaps, frames are fresh, and the task fed the trace offline gives the same
-rewards and terminations, so the numbers can't be edited. The skill limits the agent to three seeds and
-forbids scripted controllers; if none can be won, the task is reported as unwitnessed.
+Each `vidyagym play` recording stores the seed, reset fingerprint, timed trace, actions, and
+rewards, and is marked as written by `vidyagym play`. Each saved recording is appended, with its
+hash, to `evidence/runs/index.jsonl`. `qualify` reads exactly the logged recordings for the
+environment, fails `agent_runs` if one is missing or altered (so losses can't be hidden), skips
+runs made with older package code or different options (each recording hashes the package's Python
+code and options), ignores unlogged files, and runs `vidyagym trace verify` on each trace: clock
+and limits agree with recorded numbers, action and event sequences have no gaps, frames are fresh,
+and replaying the task offline reproduces the exact rewards and terminations so numbers can't be
+forged.
 
 ## Cost
 
-Five random episodes and one do-nothing episode run in real time: at 10 Hz and 200 steps an
-episode that is about two minutes. Tasks with shorter `max_steps` or a faster `step_hz` take
-proportionally less. Agent runs
-are the only part that costs model time, and they are played once, before `qualify`.
+`TimingChecks` and `Qualification.frames` / `TaskValidity` share the same random and do-nothing
+rollouts so the game is not stepped redundantly, and `action_effect` exits early per control axis
+as soon as step 1 or 2 proves a response. Slow real-time (`until: period`) random rollouts are
+also bounded by `ValidityConfig.max_random_seconds` (with `min_episodes=2`). In `--staged` builds,
+structural checks (`qualify --no-validity`) run first before `solve` and full `qualify --require-solvable`.
 
 ## Not covered
 

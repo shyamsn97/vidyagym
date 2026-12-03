@@ -262,8 +262,13 @@ class EnvBundle:
             return active.files
         game_root = self.game_dir
         built = {item.path: item for item in artifact_fingerprints(self.manifest)}
+        from vidyagym.runtime.launch.launchers import host_os
+
+        current_os = host_os()
         declared: list[ModFile] = []
         for step in self.manifest.install or ():
+            if not step.applies_to(current_os):
+                continue
             matched = [
                 fp for rel, fp in built.items() if Path(rel).match(step.from_) or rel == step.from_
             ]

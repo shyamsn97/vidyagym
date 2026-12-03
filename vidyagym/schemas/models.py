@@ -78,6 +78,8 @@ class CapabilitySet(StrictModel):
     """Same-seed resets rebuild the same world (checked by `reset_fingerprint`)."""
     lockstep: bool = False
     """Bridge freezes the game between steps and advances `ticks_per_step` per `step()`."""
+    timescale: bool = False
+    """Bridge supports configurable training speedup via `reset(options={'speed': float})`."""
 
 
 class GameEvent(StrictModel):

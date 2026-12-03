@@ -187,8 +187,13 @@ def artifact_fingerprints(
         if not isinstance(manifest_or_root, (str, Path))
         else load_manifest(manifest_or_root)
     )
+    from vidyagym.runtime.launch.launchers import host_os
+
+    current_os = host_os()
     found: set[Path] = set()
     for step in manifest.install or ():
+        if not step.applies_to(current_os):
+            continue
         pattern = str(manifest.root / step.from_)
         found.update(
             path.resolve()

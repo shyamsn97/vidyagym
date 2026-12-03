@@ -1,0 +1,385 @@
+{
+  "schema_version": 1,
+  "adapter_id": "sts2",
+  "build_run_id": "26366030558244159adec548c637eb50",
+  "prompt": "Build gate failed with:\npackage sts2 has no verified winning run in evidence/runs/ yet; fix the task/baseline policy and record a passing `vidyagym play` run before cold-boot qualification\n\nFix the root cause in this same session:\n- If only solvability (`agent_runs`) failed: record a winning run with `vidyagym play <id>/<task> --policy policies/baseline.py:make_policy --episodes 1` (at workspace root), verify `vidyagym trace verify`, and stop the game.\n- For launch/reset/protocol/timing/control failures: fix root cause, run `vidyagym install <pkg>`, offline `pytest -q -m 'not live'`, live `vidyagym bridge check <id>` until `BRIDGE OK`, then `vidyagym host stop --all`.\n- **Do NOT run `vidyagym qualify` inside repair** — the pipeline re-runs verification automatically as soon as you exit. Do NOT delete `evidence/runs/` files.\n",
+  "harness": "claude",
+  "created_at": "2026-12-02T04:08:58+0000",
+  "updated_at": "2026-12-02T04:30:20+0000",
+  "vidyagym_version": "0.1.0a0",
+  "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525",
+  "source_fingerprint": {
+    "schema_version": 1,
+    "sha256": "472d8cde72354b722bcbe6ff8d6c2e010150eaf5bda7d8f5e36a0717b9ac71e7",
+    "files": [
+      {
+        "path": "bridge/build.sh",
+        "sha256": "5087707765ff4400e0ac8200f260ef4b918b03727e05740379bd972862175713",
+        "size": 842
+      },
+      {
+        "path": "bridge/launch.sh",
+        "sha256": "f1c46ebc2d5718f3235088770e5fabb766f784c4ad9847296536f887cdefbaea",
+        "size": 1214
+      },
+      {
+        "path": "bridge/src/AgentSelector.cs",
+        "sha256": "94eca0c56f81f92b9bddcef3b548aa8c415a57236842919da6cc21ad8cc61555",
+        "size": 3101
+      },
+      {
+        "path": "bridge/src/Bridge.cs",
+        "sha256": "f0261adc2e796befca9ab4eb0d3f15975e5e2ff5186451f60fb649fd27891e63",
+        "size": 7946
+      },
+      {
+        "path": "bridge/src/Catalog.cs",
+        "sha256": "29b1325c154821183b5e39eaa37bdb7bc5fe75f83ebb40fdd79ba949a8dbb590",
+        "size": 8277
+      },
+      {
+        "path": "bridge/src/Game.cs",
+        "sha256": "faeee11b90f13710f06e893e28c0da5c3c01c916d04a96e34dfffa064f441ae4",
+        "size": 29577
+      },
+      {
+        "path": "bridge/src/Patches.cs",
+        "sha256": "920391214b49043511a1cbd7bf317a497dac8e454dcf42fb271cf75267b4bfae",
+        "size": 2711
+      },
+      {
+        "path": "bridge/src/Spec.cs",
+        "sha256": "6fd1222a02ef82b429b46bc723bace746aea2b4abe4199d4797b91a3ef9e029c",
+        "size": 6694
+      },
+      {
+        "path": "bridge/src/Summary.cs",
+        "sha256": "5cc93f1339ff80c802f45c5799903c42ebda8eda4dd3c4bdac92c908cc74e8f1",
+        "size": 11560
+      },
+      {
+        "path": "bridge/vidyagym_sts2.csproj",
+        "sha256": "0eeffbf71b3dd671be6677bb2d77a33a04192be42895b1dd0a29971bbb8819d7",
+        "size": 1002
+      },
+      {
+        "path": "bridge/vidyagym_sts2.json",
+        "sha256": "c433c172e9af83debf9012e62eb2f462486bea6f6b992596322ba97c8972fdaa",
+        "size": 303
+      },
+      {
+        "path": "pyproject.toml",
+        "sha256": "1750902587ef8ca6139bdb17fa0e73b3ad86b085b133756d5b8875b39a1a621b",
+        "size": 516
+      },
+      {
+        "path": "src/vidyagym_sts2/__init__.py",
+        "sha256": "d2f844fa65cc88742af53eaad0944922d01b9b5598d1071b226e1410324ff7d6",
+        "size": 36
+      },
+      {
+        "path": "src/vidyagym_sts2/plugin.py",
+        "sha256": "6bf5fc2f288711ec8b0bc94d65c9fea089dc8befe10f5f23bca45461dd6e4a59",
+        "size": 2616
+      },
+      {
+        "path": "src/vidyagym_sts2/tasks.py",
+        "sha256": "8a1ac443dac5879ce50eb75b538ef73f4289487fcf03a203467c74a3557e55a1",
+        "size": 13665
+      },
+      {
+        "path": "tests/test_live.py",
+        "sha256": "7095f3f4aeb56c407188ef53dc47b0cb19f00e0af614de2b37655a1085b1f4dc",
+        "size": 870
+      },
+      {
+        "path": "tests/test_tasks.py",
+        "sha256": "9ec08c53a342b26179974b1cb43cfd10597e740c5b0528ba82afb0d2b6a7915c",
+        "size": 3757
+      },
+      {
+        "path": "vidyagym.yaml",
+        "sha256": "936ee897bb7d770e1c9723e21fcd0656a9ec6bcd6f29aca8dd06e5b2472c2c67",
+        "size": 3695
+      }
+    ],
+    "vidyagym_version": "0.1.0a0",
+    "vendor_version": "0.2.0",
+    "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525"
+  },
+  "game_fingerprint": {
+    "schema_version": 1,
+    "sha256": "5853298cc7fccc1b45d92169fae94d3fbf36197d7c7feccd4ef918dd5ad2fefc",
+    "platform": "linux",
+    "steam_app": 2868840,
+    "steam_build_id": "0",
+    "executable": {
+      "path": "SlayTheSpire2",
+      "sha256": "0b0ae3859c4c26d352b6483dc1cb11601a07bbc9890d97bcebae0d5d0bdd99ff",
+      "size": 70349168
+    },
+    "managed_assemblies": []
+  },
+  "steps": [
+    {
+      "stage": "scaffold",
+      "timestamp": "2026-12-02T04:08:58+0000",
+      "ok": true,
+      "summary": "scaffolded sts2 (platform=linux, task=boss)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-02T04:11:13+0000",
+      "ok": true,
+      "summary": "built 2 bridge artifact(s)",
+      "command": [
+        "bash",
+        "bridge/build.sh"
+      ],
+      "duration_s": 1.781,
+      "artifacts": [
+        {
+          "path": "bridge/out/vidyagym_sts2.dll",
+          "sha256": "97a9656ca30996d5c91531f6ebcd76de1f0e40f8ad05325c003208be65917bb0",
+          "size": 68096
+        },
+        {
+          "path": "bridge/out/vidyagym_sts2.json",
+          "sha256": "c433c172e9af83debf9012e62eb2f462486bea6f6b992596322ba97c8972fdaa",
+          "size": 303
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-02T04:11:39+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{game_dir}/SlayTheSpire2"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-02T04:11:39+0000",
+      "ok": true,
+      "summary": "attached 2 mod file(s) (provisional, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/out/vidyagym_sts2.dll",
+          "sha256": "97a9656ca30996d5c91531f6ebcd76de1f0e40f8ad05325c003208be65917bb0",
+          "size": 68096
+        },
+        {
+          "path": "bridge/out/vidyagym_sts2.json",
+          "sha256": "c433c172e9af83debf9012e62eb2f462486bea6f6b992596322ba97c8972fdaa",
+          "size": 303
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "commit",
+      "timestamp": "2026-12-02T04:15:51+0000",
+      "ok": true,
+      "summary": "committed provisional install generation 1",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-02T04:21:23+0000",
+      "ok": true,
+      "summary": "built 2 bridge artifact(s)",
+      "command": [
+        "bash",
+        "bridge/build.sh"
+      ],
+      "duration_s": 1.775,
+      "artifacts": [
+        {
+          "path": "bridge/out/vidyagym_sts2.dll",
+          "sha256": "97a9656ca30996d5c91531f6ebcd76de1f0e40f8ad05325c003208be65917bb0",
+          "size": 68096
+        },
+        {
+          "path": "bridge/out/vidyagym_sts2.json",
+          "sha256": "c433c172e9af83debf9012e62eb2f462486bea6f6b992596322ba97c8972fdaa",
+          "size": 303
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-02T04:21:40+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "bash",
+        "bridge/launch.sh",
+        "{game_dir}"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-02T04:21:40+0000",
+      "ok": true,
+      "summary": "attached 2 mod file(s) (provisional, gen 2)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/out/vidyagym_sts2.dll",
+          "sha256": "97a9656ca30996d5c91531f6ebcd76de1f0e40f8ad05325c003208be65917bb0",
+          "size": 68096
+        },
+        {
+          "path": "bridge/out/vidyagym_sts2.json",
+          "sha256": "c433c172e9af83debf9012e62eb2f462486bea6f6b992596322ba97c8972fdaa",
+          "size": 303
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-02T04:21:59+0000",
+      "ok": true,
+      "summary": "built 2 bridge artifact(s)",
+      "command": [
+        "bash",
+        "bridge/build.sh"
+      ],
+      "duration_s": 1.654,
+      "artifacts": [
+        {
+          "path": "bridge/out/vidyagym_sts2.dll",
+          "sha256": "97a9656ca30996d5c91531f6ebcd76de1f0e40f8ad05325c003208be65917bb0",
+          "size": 68096
+        },
+        {
+          "path": "bridge/out/vidyagym_sts2.json",
+          "sha256": "c433c172e9af83debf9012e62eb2f462486bea6f6b992596322ba97c8972fdaa",
+          "size": 303
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-02T04:21:59+0000",
+      "ok": true,
+      "summary": "attached 2 mod file(s) (provisional, gen 3)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/out/vidyagym_sts2.dll",
+          "sha256": "97a9656ca30996d5c91531f6ebcd76de1f0e40f8ad05325c003208be65917bb0",
+          "size": 68096
+        },
+        {
+          "path": "bridge/out/vidyagym_sts2.json",
+          "sha256": "c433c172e9af83debf9012e62eb2f462486bea6f6b992596322ba97c8972fdaa",
+          "size": 303
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-02T04:24:35+0000",
+      "ok": true,
+      "summary": "built 2 bridge artifact(s)",
+      "command": [
+        "bash",
+        "bridge/build.sh"
+      ],
+      "duration_s": 4.582,
+      "artifacts": [
+        {
+          "path": "bridge/out/vidyagym_sts2.dll",
+          "sha256": "344409cb1fbe132efc1c298a7588756d50f35d6ec23fd3b57547652e6375bee4",
+          "size": 68096
+        },
+        {
+          "path": "bridge/out/vidyagym_sts2.json",
+          "sha256": "c433c172e9af83debf9012e62eb2f462486bea6f6b992596322ba97c8972fdaa",
+          "size": 303
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-02T04:24:35+0000",
+      "ok": true,
+      "summary": "attached 2 mod file(s) (provisional, gen 4)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/out/vidyagym_sts2.dll",
+          "sha256": "344409cb1fbe132efc1c298a7588756d50f35d6ec23fd3b57547652e6375bee4",
+          "size": 68096
+        },
+        {
+          "path": "bridge/out/vidyagym_sts2.json",
+          "sha256": "c433c172e9af83debf9012e62eb2f462486bea6f6b992596322ba97c8972fdaa",
+          "size": 303
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "commit",
+      "timestamp": "2026-12-02T04:27:38+0000",
+      "ok": true,
+      "summary": "committed provisional install generation 4",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "qualify",
+      "timestamp": "2026-12-02T04:30:20+0000",
+      "ok": true,
+      "summary": "qualification passed for boss",
+      "command": [],
+      "duration_s": 160.252,
+      "artifacts": [
+        {
+          "path": "bridge/out/vidyagym_sts2.dll",
+          "sha256": "344409cb1fbe132efc1c298a7588756d50f35d6ec23fd3b57547652e6375bee4",
+          "size": 68096
+        },
+        {
+          "path": "bridge/out/vidyagym_sts2.json",
+          "sha256": "c433c172e9af83debf9012e62eb2f462486bea6f6b992596322ba97c8972fdaa",
+          "size": 303
+        }
+      ],
+      "error": null
+    }
+  ],
+  "qualification_reports": {
+    "boss": "evidence/qualification/boss.json"
+  }
+}

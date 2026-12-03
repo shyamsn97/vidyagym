@@ -549,6 +549,50 @@ def test_systemone_policy_uses_legal_actions_when_present():
     assert seen[0]["action"].criteria == {"hit": "Strike the enemy", "pass": "End turn"}
 
 
+def test_systemone_policy_only_queries_active_controls_and_masks():
+    from vidyagym.gym.policies.systemone import SystemOnePolicy
+
+    class ActiveEnv(gym.Env):
+        observation_space = gym.spaces.Dict({"text": gym.spaces.Text(max_length=128)})
+        action_space = gym.spaces.Dict(
+            {
+                "w": gym.spaces.Discrete(2),
+                "mouse_left": gym.spaces.Discrete(2),
+                "yaw": gym.spaces.Discrete(5),
+                "pitch": gym.spaces.Discrete(5),
+            }
+        )
+        active_controls = ("mouse_left", "yaw")
+        noop_action = {"w": 0, "mouse_left": 0, "yaw": 2, "pitch": 2}
+
+    seen: list[dict[str, Any]] = []
+
+    class FakeBackend:
+        def answer(self, state, questions):
+            seen.append(dict(questions))
+            return {"mouse_left": "1", "yaw": "3"}
+
+    policy = SystemOnePolicy(ActiveEnv(), FakeBackend())
+    act = policy({"text": "Aim"})
+    assert set(seen[0]) == {"mouse_left", "yaw"}
+    assert act == {"w": 0, "mouse_left": 1, "yaw": 3, "pitch": 2}
+
+    # Action mask takes precedence and fixes single-choice keys without querying them
+    masked_env = ActiveEnv()
+    masked_env.action_mask = {
+        "w": np.array([True, False]),
+        "mouse_left": np.array([True, True]),
+        "yaw": np.array([False, True, True, True, False]),
+        "pitch": np.array([False, False, True, False, False]),
+    }
+    seen.clear()
+    policy2 = SystemOnePolicy(masked_env, FakeBackend())
+    act2 = policy2({"text": "Aim"})
+    assert set(seen[0]) == {"mouse_left", "yaw"}
+    assert set(seen[0]["yaw"].criteria) == {"1", "2", "3"}
+    assert act2 == {"w": 0, "mouse_left": 1, "yaw": 3, "pitch": 2}
+
+
 def test_build_budget_flags_and_timeout_parser(tmp_path):
     from vidyagym.builder.workspace import WorkspaceBuilder, parse_timeout
 

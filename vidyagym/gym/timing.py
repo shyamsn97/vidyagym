@@ -65,7 +65,12 @@ class Timing:
     """The decision clock and what each step measures (rtgym's names in parentheses)."""
 
     step_hz: float = 10.0
-    """Decisions per second (1 / time_step_duration)."""
+    """Decisions per second at 1x game speed (1 / time_step_duration)."""
+    speed: float = 1.0
+    """Configurable game-speed multiplier (> 0; 1.0 = faithful real-time/natural speed).
+    Requires `capabilities.timescale = True` when != 1.0. For `until: period`, scales the
+    decision rate (`effective_step_hz = step_hz * speed`) so decisions per game-second stay
+    constant while wall-clock episodes run `speed`x faster."""
     capture_at: float = 1.0
     """Fraction of the period at which the observation is read (start_obs_capture / period)."""
     max_overrun: float = 1.0
@@ -99,6 +104,8 @@ class Timing:
     def __post_init__(self) -> None:
         if not self.step_hz > 0:
             raise TimingError("step_hz must be positive")
+        if not self.speed > 0:
+            raise TimingError("speed must be positive")
         if not 0 < self.capture_at <= 1:
             raise TimingError("capture_at must be in (0, 1]")
         if self.max_overrun < 0:
@@ -126,8 +133,12 @@ class Timing:
             raise TimingError("on_violation must be 'flag', 'warn' or 'raise'")
 
     @property
+    def effective_step_hz(self) -> float:
+        return self.step_hz * self.speed if self.until == "period" else self.step_hz
+
+    @property
     def period(self) -> float:
-        return 1.0 / self.step_hz
+        return 1.0 / self.effective_step_hz
 
     def max_inference(self) -> float | None:
         if self.limits.max_inference_ms is not None:

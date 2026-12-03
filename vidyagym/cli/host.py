@@ -168,13 +168,24 @@ def sandbox_shell(
     command: Annotated[str | None, typer.Option("--command", "-c")] = None,
     install: InstallList = None, env: list[str] | None = None,
     approve: str | None = None, rebuild_image: bool = False, interactive: bool = False,
+    harness: Annotated[
+        str | None,
+        typer.Option(help="Coding-agent harness whose skill directory to target (default: all)."),
+    ] = None,
 ) -> None:
     """Open the builder sandbox for a coding agent."""
+    from vidyagym.builder.harnesses import resolve_harnesses
     from vidyagym.builder.sandbox import SandboxError, run_sandbox
 
+    selected_harnesses = (
+        run_guarded(resolve_harnesses, harness, errors=(ValueError,))
+        if harness
+        else None
+    )
     code = run_guarded(
         run_sandbox, workspace, command=command, installs=install or [], env=env or [],
         approve=approve, rebuild=rebuild_image, ask_user=interactive, echo=typer.echo,
+        harnesses=selected_harnesses,
         errors=(SandboxError,),
     )
     raise typer.Exit(code)

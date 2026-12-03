@@ -83,10 +83,19 @@ The standard observation is a dict:
 {"pixels": np.uint8 array (H, W, 3), "state": {"x": ..., "on_ground": ..., ...}}
 ```
 
-`pixels` is an RGB frame the bridge reads back from the game. `state` holds named game values
-whose spaces the package declares. `make(..., obs_mode="pixels" | "state" | "both")` returns
-only part of it; `env.render()` returns the pixels. Actions are whatever the package declares,
-usually a `Dict` of `Discrete`, `MultiBinary`, and bounded `Box` entries.
+`pixels` is an RGB frame VidyaGym captures from the game window on the host. `state` holds named
+game values whose spaces the package declares, and `text` comes from `Task.describe(state)` (plus
+any optional extra custom observation keys for games like card/strategy titles).
+
+By default (`plugin_from_manifest` without a custom `action_space`), every environment exposes
+VidyaGym's canonical **`STANDARD_ACTION_SPACE`** — physical keyboard keys (`w`, `a`, `s`, `d`,
+`space`, `shift`, `ctrl`, `alt`, `tab`, `esc`, `enter`, `e`, `q`, `r`, `f`, `g`, `c`, `x`, `z`,
+`v`, `b`, `1`–`5`, arrows), mouse buttons (`mouse_left`, `mouse_right`, `mouse_middle`), and
+relative camera axes (`yaw`, `pitch` in degrees/step, auto-discretized by `DiscreteActions`) —
+driven on the host by VidyaGym's built-in OS input driver (`input.mode: host`). Per-game active
+controls are declared in `input.active_controls` so qualification verifies them while every game
+keeps the same multi-game policy interface. Turn-based, card, strategy, or lockstep environments
+can opt into a custom `action_space` + `input.mode: bridge` (with optional `legal_actions`).
 
 ## The bridge protocol
 

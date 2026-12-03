@@ -22,11 +22,12 @@ If not: install VidyaGym into this Python with `pip install "vidyagym>=0.1.0a0"`
 
 ### Step 2: The game
 
-macOS only; runs natively.
+Runs natively on macOS, Linux, and Windows.
 
 VidyaGym looks for the game in these places, in order:
 
 - `~/Library/Application Support/Steam/steamapps/common/Slay the Spire 2`
+- `~/.local/share/Steam/steamapps/common/Slay the Spire 2`
 
 Success: one of them exists. If not: note where the game is installed and pass
 `--game-dir /path/to/game` in the install step.
@@ -41,7 +42,7 @@ Run:
 vidyagym install . --json
 ```
 
-This installs this Python package in editable mode, builds the bridge with `sh bridge/build.sh`, copies `bridge/build/vidyagym_sts2/vidyagym_sts2.dll` into `<game_dir>/SlayTheSpire2.app/Contents/MacOS/mods/vidyagym_sts2`, copies `bridge/build/vidyagym_sts2/vidyagym_sts2.json` into `<game_dir>/SlayTheSpire2.app/Contents/MacOS/mods/vidyagym_sts2`, and records a receipt so uninstall removes exactly what was added.
+This installs this Python package in editable mode, builds the bridge with `sh bridge/build.sh`, copies `bridge/build/vidyagym_sts2/vidyagym_sts2.dll` into `<game_dir>/SlayTheSpire2.app/Contents/MacOS/mods/vidyagym_sts2`, copies `bridge/build/vidyagym_sts2/vidyagym_sts2.json` into `<game_dir>/SlayTheSpire2.app/Contents/MacOS/mods/vidyagym_sts2`, copies `bridge/build/vidyagym_sts2/vidyagym_sts2.dll` into `<game_dir>/mods/vidyagym_sts2`, copies `bridge/build/vidyagym_sts2/vidyagym_sts2.json` into `<game_dir>/mods/vidyagym_sts2`, and records a receipt so uninstall removes exactly what was added.
 The first build can take several minutes while dependencies download.
 
 Success: the JSON output has `"ok": true`.

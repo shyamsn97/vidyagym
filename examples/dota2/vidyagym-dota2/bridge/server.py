@@ -35,7 +35,7 @@ NOTABLE = re.compile(r"script error|vscript.*error|error.*\.lua|attempt to|stack
 # Options a reset may carry; every key is required (the task sends them all).
 OPTION_KEYS = {
     "hero", "opponent", "difficulty", "spawn", "enemy_spawn", "abilities", "build", "items",
-    "pregame_s", "remove_neutrals", "side_lanes",
+    "pregame_s", "remove_neutrals", "side_lanes", "auto_attack",
 }
 DIFFICULTIES = {"passive", "easy", "medium", "hard", "unfair"}
 NAME = re.compile(r"^[a-z0-9_]+$")
@@ -298,7 +298,8 @@ class Bridge:
                            ("enemy_spawn_y", options["enemy_spawn"][1]),
                            ("pregame", options["pregame_s"]),
                            ("remove_neutrals", int(bool(options["remove_neutrals"]))),
-                           ("side_lanes", int(bool(options["side_lanes"])))):
+                           ("side_lanes", int(bool(options["side_lanes"]))),
+                           ("auto_attack", int(bool(options["auto_attack"])))):
             commands.append(f"vg_set {key} {value}")
         for key in ("abilities", "build", "items"):
             commands += [f"vg_add {key} {name}" for name in options[key]]

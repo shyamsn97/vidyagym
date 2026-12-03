@@ -61,6 +61,7 @@ ENV_INFO = {
     "truncation_reason",
     "error",
     "legal_actions",
+    "action_mask",
 }
 class ContractViolation(RuntimeError):
     """An adapter violated an invariant required by the contract or its claims."""
@@ -228,6 +229,7 @@ class VidyaEnv(gym.Env):
         self._last_raw: Any = None
         self._last_observation: Any = None
         self._legal_actions: dict[str, tuple[Any, str]] | None = None
+        self._action_mask: dict[str, np.ndarray] | None = None
         self._t0 = 0.0
         self._t_returned: float | None = None
         self._previous_frame: tuple[int | None, int | None] = (None, None)
@@ -255,6 +257,22 @@ class VidyaEnv(gym.Env):
         """The plugin's do-nothing action, or None if it declares none."""
 
         return self._noop
+
+    @property
+    def active_controls(self) -> tuple[str, ...]:
+        """Declared active control subset (empty means all keys in `action_space`)."""
+
+        task_controls = getattr(self.task, "active_controls", None)
+        if task_controls:
+            return tuple(task_controls)
+        raw = getattr(self.adapter, "active_controls", ()) or ()
+        return tuple(raw)
+
+    @property
+    def action_mask(self) -> dict[str, np.ndarray] | None:
+        """Current per-control `0/1` `int8` availability mask, or `None` if unmasked."""
+
+        return self._action_mask
 
     # ------------------------------------------------------------------ bundle, mods & provenance
 
@@ -363,15 +381,48 @@ class VidyaEnv(gym.Env):
         """Sample one valid action for the current state.
 
         When the environment exposes dynamic `legal_actions`, picks uniformly from the
-        current legal moves using `action_space.np_random`; otherwise delegates to
-        `action_space.sample()`.
+        current legal moves using `action_space.np_random`; else if `action_mask` (from
+        `task.action_mask(obs)` or `active_controls`) is active, samples only allowed
+        controls/values; otherwise delegates to `action_space.sample()`.
         """
 
         if self._legal_actions:
             keys = sorted(self._legal_actions)
             idx = int(self.action_space.np_random.integers(len(keys)))
             return self._legal_actions[keys[idx]][0]
+        if self._action_mask is not None:
+            from vidyagym.gym.input_space import sample_masked_action
+
+            return sample_masked_action(
+                self.action_space,
+                action_mask=self._action_mask,
+                noop=self._noop,
+            )
         return self.action_space.sample()
+
+    def _refresh_action_mask(
+        self, observation: Any, *, done: bool = False
+    ) -> dict[str, np.ndarray] | None:
+        from vidyagym.gym.input_space import active_controls_from_mask, build_action_mask
+
+        method = getattr(self.task, "action_mask", None)
+        raw_mask = None
+        if callable(method):
+            raw_mask = () if done else method(observation)
+        mask = build_action_mask(
+            self.action_space,
+            noop=self._noop,
+            active_controls=self.active_controls,
+            raw_mask=raw_mask,
+        )
+        self._action_mask = mask
+        setter = getattr(self.adapter, "set_active_controls_override", None)
+        if callable(setter):
+            if mask is not None:
+                setter(active_controls_from_mask(self.action_space, mask, noop=self._noop))
+            else:
+                setter(None)
+        return mask
 
     def _refresh_legal_actions(
         self, observation: Any, *, done: bool = False
@@ -403,10 +454,12 @@ class VidyaEnv(gym.Env):
             if newly_scoped:
                 self._scoped_attachment = True
         task_options = self.task.reset_options(seed)
+        speed = getattr(self.timing_config, "speed", 1.0)
+        merged_options = {**task_options, **(options or {})}
+        if speed != 1.0:
+            merged_options.setdefault("speed", speed)
         try:
-            result = self.adapter.reset(
-                seed=seed, options={**task_options, **(options or {})}
-            )
+            result = self.adapter.reset(seed=seed, options=merged_options)
         except BaseException:
             if self._scoped_attachment:
                 self.adapter.close()
@@ -427,6 +480,9 @@ class VidyaEnv(gym.Env):
         legal = self._refresh_legal_actions(self._last_observation)
         if legal is not None:
             info["legal_actions"] = legal
+        mask = self._refresh_action_mask(self._last_observation)
+        if mask is not None:
+            info["action_mask"] = mask
         return self._last_observation, info
 
     def _begin(self, observation: Any, epoch: int | None, *, steps: int) -> None:
@@ -552,9 +608,13 @@ class VidyaEnv(gym.Env):
             info["success"] = result.success
         if time_limit:
             info["truncation_reason"] = "time_limit"
+            info["success"] = result.success
         legal = self._refresh_legal_actions(self._last_observation, done=self._done)
         if legal is not None:
             info["legal_actions"] = legal
+        mask = self._refresh_action_mask(self._last_observation, done=self._done)
+        if mask is not None:
+            info["action_mask"] = mask
         if not self._done and self.timing_config.until == "period":
             self._start_period(action)
         elif self._done and self.timing_config.wait_on_done:

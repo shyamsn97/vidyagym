@@ -176,6 +176,18 @@
           "description": "Destination directory, relative to the game directory.",
           "title": "To",
           "type": "string"
+        },
+        "platform": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Platform"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional host platform filter (macos, linux, windows, or any)."
         }
       },
       "required": [
@@ -429,28 +441,31 @@
     },
     "ready_timeout_s": {
       "default": 180,
-      "description": "How long to wait for the bridge after launch.",
+      "description": "How long to wait for cold game boot and the bridge listening after launch (max 600s; use this for slow cold boots, not reset_timeout_s).",
       "exclusiveMinimum": 0,
+      "maximum": 600,
       "title": "Ready Timeout S",
       "type": "number"
     },
     "reset_timeout_s": {
       "default": 120,
-      "description": "Longest a reset may take before it fails.",
+      "description": "Longest a single in-game reset may take once the bridge is listening (max 300s; keep tight, typically 30\u2013120s, so a hung reset fails fast).",
       "exclusiveMinimum": 0,
+      "maximum": 300,
       "title": "Reset Timeout S",
       "type": "number"
     },
     "step_timeout_s": {
       "default": 30,
-      "description": "Longest a bridge request may take (with timing until: ready, the wait for the game to accept input); a slower one ends the episode.",
+      "description": "Longest a bridge request may take (with timing until: ready, the wait for the game to accept input; max 120s); a slower one ends the episode.",
       "exclusiveMinimum": 0,
+      "maximum": 120,
       "title": "Step Timeout S",
       "type": "number"
     },
     "timing": {
       "additionalProperties": true,
-      "description": "Decision-clock settings the game needs, over VidyaGym's defaults (see docs/REAL_TIME_STEPPING.md): step_hz, capture_at, max_overrun, until ('period' for real time, 'ready' for turn-based or animated games: a step returns once the game accepts input again), action_buffer, frame_stack, wait_on_done, fps_cap, latency_ms, benchmark, smoothing, limits, on_violation. The host file ~/.vidyagym/timing.yaml and make(..., timing=...) override it.",
+      "description": "Decision-clock settings the game needs, over VidyaGym's defaults (see docs/REAL_TIME_STEPPING.md): step_hz, speed (game-speed multiplier; 1.0 = faithful real time, requires capabilities.timescale when not 1.0), capture_at, max_overrun, until ('period' for real time, 'ready' for turn-based or animated games: a step returns once the game accepts input again, 'lockstep' for frozen tick stepping), ticks_per_step, action_buffer, frame_stack, wait_on_done, fps_cap, latency_ms, benchmark, smoothing, limits, on_violation. The host file ~/.vidyagym/timing.yaml and make(..., timing=...) override it.",
       "title": "Timing",
       "type": "object"
     },
@@ -458,6 +473,12 @@
       "additionalProperties": true,
       "description": "How continuous actions are discretized, over VidyaGym's defaults: discretize (default true), bins (11), spacing (mu_law or uniform), mu (5.0), and axes: per-action-key overrides of bins, spacing, mu, low, high, or explicit values. make(..., actions=...) overrides it.",
       "title": "Actions",
+      "type": "object"
+    },
+    "input": {
+      "additionalProperties": true,
+      "description": "How actions reach the game: mode ('host' for VidyaGym's built-in OS keyboard + relative mouse yaw/pitch driver, default with STANDARD_ACTION_SPACE; 'bridge' to forward custom actions to the game bridge; 'hybrid' for both), active_controls (list of controls active in this game for qualification), mouse_counts_per_deg, invert_yaw, invert_pitch, focus_on_reset, center_cursor.",
+      "title": "Input",
       "type": "object"
     },
     "fps_cap_args": {

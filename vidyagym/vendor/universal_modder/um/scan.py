@@ -14,6 +14,7 @@ The report ends with ranked modding routes and the playbook to read next
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import fnmatch
 import json
 import os
@@ -28,6 +29,7 @@ from .common import PS_UTF8, die, is_mac, is_windows, is_wsl, ps_exe, text_utf8,
 
 MAX_ENTRIES = 80_000
 MAX_DEPTH = 6
+MAX_SCAN_S = 15.0
 
 # --------------------------------------------------------------------------- installed games
 
@@ -107,7 +109,7 @@ def steam_roots() -> list[Path]:
     if is_mac():
         cands.append(Path.home() / "Library/Application Support/Steam")
     if not is_windows():
-        cands += [Path.home() / ".steam/steam", Path.home() / ".local/share/Steam",
+        cands += [Path.home() / ".local/share/Steam", Path.home() / ".steam/steam",
                   Path.home() / ".var/app/com.valvesoftware.Steam/.local/share/Steam"]
     seen, out = set(), []
     for c in cands:
@@ -117,7 +119,7 @@ def steam_roots() -> list[Path]:
             continue
         if (r / "steamapps").is_dir() and r not in seen:
             seen.add(r)
-            out.append(r)
+            out.append(c)
     return out
 
 
@@ -203,27 +205,43 @@ def resolve_game(query: str) -> dict:
 
 
 class Index:
-    """Lower-cased relative paths of a game folder (bounded walk)."""
+    """Lower-cased relative paths of a game folder (bounded breadth-first walk)."""
 
     def __init__(self, root: Path):
         self.root = root
         self.files: list[str] = []
         self.dirs: set[str] = set()
         self.truncated = False
-        base = len(str(root)) + 1
-        for dirpath, dirnames, filenames in os.walk(root):
-            rel = dirpath[base:].replace("\\", "/")
-            depth = rel.count("/") + 1 if rel else 0
-            if depth >= MAX_DEPTH:
-                dirnames[:] = []
-            dirnames[:] = [d for d in dirnames if d.lower() not in ("__pycache__", ".git", "shadercache")]
-            for d in dirnames:
-                self.dirs.add((rel + "/" + d if rel else d).lower())
-            for f in filenames:
-                self.files.append((rel + "/" + f if rel else f).lower())
-            if len(self.files) > MAX_ENTRIES:
+        deadline = time.monotonic() + MAX_SCAN_S
+        skip = {"__pycache__", ".git", "shadercache", "htmlcache"}
+        queue: deque[tuple[Path, str, int]] = deque([(root, "", 0)])
+        while queue:
+            cur, rel, depth = queue.popleft()
+            if time.monotonic() > deadline:
                 self.truncated = True
                 break
+            try:
+                entries = sorted(os.scandir(cur), key=lambda e: e.name)
+            except OSError:
+                continue
+            for entry in entries:
+                name = entry.name
+                rel_path = f"{rel}/{name}" if rel else name
+                try:
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_dir:
+                    if name.lower() in skip:
+                        continue
+                    self.dirs.add(rel_path.lower())
+                    if depth + 1 < MAX_DEPTH:
+                        queue.append((Path(entry.path), rel_path, depth + 1))
+                else:
+                    self.files.append(rel_path.lower())
+                    if len(self.files) > MAX_ENTRIES:
+                        self.truncated = True
+                        return
 
     def find(self, *patterns: str) -> list[str]:
         return [f for f in self.files if any(fnmatch.fnmatch(f, p) for p in patterns)]

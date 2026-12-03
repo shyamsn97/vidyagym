@@ -27,15 +27,29 @@ reference implementation in Python is `vidyagym/bridge/fake.py` in the installed
 - Never block the game's main thread on the socket: hand requests to the game thread and
   wait for its reply on the network thread.
 
-## No frames in the bridge
+## No frames — and by default, no custom input plumbing — in the bridge
 
 Never capture, read back, encode or send frames. VidyaGym screenshots the game window on the
 host for the `pixels` observation and scales it to `frame:` in `vidyagym.yaml`, so the bridge has
-no frame code at all. The bridge's part of the observation is what the screen doesn't give
-plainly: `state` (named values), and any extra keys the plugin declares, such as a `Text` of the
-combat log or the cards in hand, sent under the same name in the reply. Hide the HUD only if the
-task needs it gone; look at what the agent sees with `vidyagym frames <id>/<task> --out frames`
-or `vidyagym bridge send <id> --frame /tmp/f.png`.
+no frame code at all.
+
+Likewise, **by default (`input.mode: host` with `STANDARD_ACTION_SPACE`), VidyaGym drives keyboard
+keys, mouse buttons, and relative `yaw`/`pitch` mouse deltas on the host automatically** (via
+`pynput`, with true relative XTest mouse deltas on Linux X11 — routed through `vidyagym host`
+inside sandboxes). In `input.mode: host`, your bridge does **not** need keybind hacks, `xdotool`,
+or camera `setang` commands: `act` only records `seq` and replies `{"seq": n}` so `observe`
+reports the latest applied `seq`, while the bridge focuses cleanly on **world setup (`reset`)**
+and **ground-truth state + event telemetry (`observe`)**.
+
+Only implement bridge-side action execution (`input.mode: bridge` in `vidyagym.yaml`) when the
+game needs a custom action space (e.g. turn-based card/strategy/UI games with `legal_actions`) or
+headless/lockstep stepping where OS input cannot drive the game.
+
+The bridge's part of the observation is what the screen doesn't give plainly: `state` (named
+values), and any extra keys the plugin declares, such as a `Text` of the combat log or the cards
+in hand, sent under the same name in the reply. Hide the HUD only if the task needs it gone; look
+at what the agent sees with `vidyagym frames <id>/<task> --out frames` or `vidyagym bridge send
+<id> --frame /tmp/f.png`.
 
 ## The functions to write
 
@@ -59,24 +73,53 @@ them as separate functions with these names, so the next agent finds them:
 | `ready()` | game thread | (with `until: ready`) true only when the game accepts input again |
 | `fingerprint()` | game thread | a hash of the task-relevant start state, including the built layout |
 
-`reset` holds no task data: everything about the task (layout, spawn, goal, sizes, which blocks)
-arrives in `options` from `tasks.py`, and the bridge builds exactly that. A number in bridge code
-that describes the task is a bug: move it into the task's spec. Read `vidyagym bridge spec` for
-each reply's fields; `vidyagym/bridge/fake.py` is a working example in Python.
+## General game-wide bridge architecture
 
-## Timing: the game runs live
+Design `bridge/` as a **reusable, game-wide bridge** (like a `universal-modder` game integration),
+not a narrow wrapper hardwired for a single prompt. Adding a second task later should only require
+adding a `Task` class in `tasks.py` and an entry under `tasks:` in `vidyagym.yaml`. Keep four
+clean surfaces separated:
 
-The game always runs in real time, at its own speed. VidyaGym owns the decision clock on the
-host; the bridge never controls time. Never pause, gate, slow or
-hand-step the game: no tick mixins, no `/tick freeze`, no changed tick rate, no semaphores that
-make the game thread wait for VidyaGym. The bridge's job is reset, applying actions, and
-reporting the latest state.
+1. **Core world & player state (`observe.state`):** expose the game's canonical state — position
+   and orientation/aim, vitals/alive, resources/ammo/weapon/inventory, score/kills/deaths,
+   round/phase/game-over, and nearby entities when cheap — rather than overfitting to 2 fields.
+2. **Canonical event ledger (`observe.events`):** emit raw game-owned events (`kill`, `damage`,
+   `death`, `pickup`, `round_end`, `score_change`) from native hooks/events whenever available.
+3. **Embodied control surface (`act`):** expose the game's standard player controls (omitting only
+   genuinely unwired axes, since `qualify`'s `action_effect` verifies every key in `ACTION_SPACE`).
+4. **Systemic world-builder primitives (`reset(seed, options)`):** accept structured scenario
+   parameters (`map`, `mode`, `spawn`, `entities`/`bots`, `loadout`/`deck`, `rules`, optional
+   `timescale`) from `tasks.py`. A task constant hardcoded in bridge code is a bug: move it into
+   `tasks.py` and pass it via `reset_options`. Read `vidyagym bridge spec` for each reply's
+   fields; `vidyagym/runtime/bridge/fake.py` is a working reference in Python.
+
+## Timing: faithful `1x` default, optional training speed knob
+
+By default, the game always runs in real time at `1x` (or its natural turn-based `ready` loop).
+VidyaGym owns the decision clock on the host; default `reset()` must never pause, slow, or warp
+game speed so evaluation and qualification remain faithful.
+
+Where the engine cleanly supports accelerated stepping (for example `host_timescale`,
+`Time.timeScale`, `Engine.time_scale`, skipping turn/card animations, or `lockstep` +
+`launch_headless`), the bridge MUST implement it: read `speed = float(options.get("speed", 1.0))`
+in `reset` (default exactly `1.0`) and set `"timescale": true` in `hello.capabilities`. VidyaGym
+injects `speed` automatically from `make(..., speed=N)` and `vidyagym play --speed N`, and for
+`until: period` games it scales the decision clock (`effective_step_hz = step_hz * speed`) so the
+number of decisions per game-second stays identical while wall-clock episodes run N× faster.
+Requesting `speed != 1.0` from a bridge that does not claim `timescale` is an error.
 
 - Apply an action as soon as it arrives and hold it until the next one (keys stay down, the
   camera keeps turning at the given rate). The game thread picks it up on its next tick; the
   network thread never waits for the game thread.
-- Reply with the *newest* state you already have. Never wait for the next update: keep the
-  latest snapshot from the game thread, and copy it out on request.
+- Reply with the *newest* state you already have. Never wait for the next update unless an
+  `act(seq)` is still pending on a brief engine hitch — wait briefly for the game thread to
+  apply pending `seq` so `observe` does not report a stale `seq` after a single frame stall.
+- Do not open the TCP listener (or gate `hello`/`reset`) until the game world and tick loop are
+  live, and block inside `reset` until the episode is genuinely playable (player spawned,
+  entities/bots ready).
+- When injecting OS input via X11 tools (`xdotool`, etc.), clear inherited game `LD_LIBRARY_PATH`
+  and `LD_PRELOAD` before spawning the helper and activate/focus the game window on `reset` so
+  key/mouse inputs work on a fresh headless X11 session without manual clicks.
 - Report events (deaths, pickups, score changes) as they happen, in order, each with its age in
   milliseconds on your own clock at reply time. Never send absolute timestamps.
 - A `reset` changes the world while the game keeps running, and replies once the start state is
@@ -99,11 +142,15 @@ and `qualify` fails `decisions_matter` if most recorded steps are do-nothing wai
   loaded, without manual clicks. It may run a script you write under the package (commit it).
   The process tree is killed on close.
 - Leave the user's game as you found it. Put settings in launch flags or unsaved console
-  commands, never in the game's config files. Write logs and scratch files under the package's
-  `.vidyagym/`, never into the install. Stop only the processes you started, by PID, never
-  `pkill -f <game>`, which would kill a game the user is playing. VidyaGym restores the install
-  and the game's settings after every run, and `qualify` fails `game_untouched` on any change
-  it can't undo.
+  commands, never in the game's config files. Write runtime logs to a temp dir (never into the
+  game install or inside `vidyagym-<id>/.vidyagym/`). List known runtime-only GPU shader caches
+  (`shadercache/*`, `*.cache.blob`) and runtime log paths in `game_writes` up front so
+  `game_untouched` passes on the first cold boot. Never download system `.deb`/apt packages into
+  `.vidyagym/` to chase non-fatal `dlopen` warnings (like `librenderdoc.so` or `libavcodec.so.58`)
+  before checking whether the game window and bridge actually start. Stop only the processes you
+  started, by PID, never `pkill -f <game>`, which would kill a game the user is playing. VidyaGym
+  restores the install and the game's settings after every run, and `qualify` fails
+  `game_untouched` on any change it can't undo.
 - Never start Steam, `wine`, or `wineserver` from a launch script, and never set `SteamAppId`
   yourself. Set `steam_app` and pick a launch method (`launch_via`, see `vidyagym host methods
   <id>`): the `*-steam` methods start the native Steam client and set the Steam environment.
@@ -120,20 +167,24 @@ and `qualify` fails `decisions_matter` if most recorded steps are do-nothing wai
 ## Iterate
 
 ```bash
-vidyagym install vidyagym-<id> --json      # stops the running game: it has the old mod
+vidyagym install vidyagym-<id> --json      # restarts the game only when game_dir artifacts, launch, or bridge/ changed
 vidyagym bridge check <id>                 # launches the game if needed; must end with BRIDGE OK
 vidyagym host logs <instance> --lines 200  # more of the log, if the check's tail isn't enough
 ```
 
-The game stays running between commands (`run`, `frames`, `session`, `qualify` all reuse it);
-only reinstalling the mod restarts it. Reset rebuilds the world, so there is no reason to
-restart the game between episodes.
+The game stays running between commands (`run`, `frames`, `session`, `play`, `qualify` all reuse it)
+and also stays warm across `vidyagym install` when you only edit `tasks.py`, `plugin.py`, or
+`vidyagym.yaml` timing/task settings. Reset rebuilds the world, so there is no reason to restart
+the game between episodes.
 
 Set the limits in `vidyagym.yaml` from what you measure: `ready_timeout_s` (cold boot to
-listening), `reset_timeout_s` (longest reset), `step_timeout_s` (longest act or observe, or the
-longest wait for `ready`; a slower step ends the episode as `step_timeout`). Then run
-`vidyagym timing calibrate <id>/<task>`: it measures act/observe time, the frame rate and input
-latency on this machine and says whether the declared `step_hz` fits. Keep them tight enough that a hung game fails in seconds, not
-minutes.
+listening, max 600s), `reset_timeout_s` (longest in-game reset once the bridge is listening; keep
+tight, typically 30–120s, max 300s — never inflate it to mask a hang), `step_timeout_s` (longest
+act or observe, or the longest wait for `ready`, max 120s; a slower step ends the episode as
+`step_timeout`). Whenever your bridge reads a game telemetry, GSI, JSON, or console format, log
+and inspect one real live payload before asserting required fields in `reset()` or `playable()`.
+Then run `vidyagym timing calibrate <id>/<task>`: it measures act/observe time, the frame rate
+and input latency on this machine and says whether the declared `step_hz` fits. Keep them tight
+enough that a hung game fails in seconds, not minutes.
 
 Log a clear line when the bridge starts listening, and log every protocol error with its cause.

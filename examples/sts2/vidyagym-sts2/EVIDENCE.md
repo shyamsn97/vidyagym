@@ -25,5 +25,8 @@ Timing: `step_hz` 10, `until: ready` (from defaults → manifest). Host: macos a
 | File | Environment | Episodes | Steps | Timing | trace verify |
 |---|---|---|---|---|---|
 | `evidence/traces/random.jsonl` | `sts2/boss_fight` | 1 | 45 | defaults → manifest | passed |
+| `evidence/runs/sts2-boss_fight-seed0.json` | `sts2/boss_fight` | 1 | 34 | defaults → manifest | passed |
+| `evidence/runs/sts2-boss_fight-seed1.json` | `sts2/boss_fight` | 1 | 33 | defaults → manifest | passed |
 | `evidence/runs/sts2-boss_fight-seed2-2.json` | `sts2/boss_fight` | 1 | 42 | defaults → manifest | passed |
+| `evidence/runs/sts2-boss_fight-seed2-3.json` | `sts2/boss_fight` | 1 | 50 | defaults → manifest | passed |
 | `evidence/runs/sts2-boss_fight-seed2.json` | `sts2/boss_fight` | 1 | 5 | defaults → manifest | **FAILED** (replay) |

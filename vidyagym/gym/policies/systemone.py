@@ -238,26 +238,54 @@ class SystemOnePolicy:
         space = self.env.action_space
         state = self._build_state(observation)
         if isinstance(space, gym.spaces.Dict):
+            raw_mask = getattr(self.env, "action_mask", None)
+            mask = raw_mask if isinstance(raw_mask, Mapping) else None
+            active_raw = getattr(self.env, "active_controls", None)
+            if not active_raw:
+                active_raw = getattr(self.env.unwrapped, "active_controls", None)
+            active_set = set(active_raw) if active_raw else None
+            noop_raw = getattr(self.env, "noop_action", None)
+            if not isinstance(noop_raw, Mapping):
+                noop_raw = getattr(self.env.unwrapped, "noop_action", None)
+            noop_map = noop_raw if isinstance(noop_raw, Mapping) else {}
+
             questions: dict[str, ChoiceQuestion] = {}
+            fixed: dict[str, int] = {}
             for key, sub in space.spaces.items():
                 if not isinstance(sub, gym.spaces.Discrete):
                     raise RuntimeError(
                         f"action {key!r} is {type(sub).__name__}; SystemOnePolicy needs a "
                         "discrete action space (the default in vidyagym.make())"
                     )
+                if mask is not None and key in mask:
+                    allowed = [i for i, ok in enumerate(mask[key]) if bool(ok)]
+                    if len(allowed) == 1:
+                        fixed[key] = allowed[0]
+                        continue
+                    criteria = _discrete_criteria(self.env, key, sub)
+                    if allowed:
+                        allowed_str = {str(i) for i in allowed}
+                        criteria = {k: v for k, v in criteria.items() if k in allowed_str}
+                elif active_set is not None and key not in active_set:
+                    default_val = noop_map.get(key, 0)
+                    fixed[key] = int(np.asarray(default_val).item())
+                    continue
+                else:
+                    criteria = _discrete_criteria(self.env, key, sub)
                 questions[key] = ChoiceQuestion(
                     instructions=f"{self.instructions} Choose control `{key}`.",
-                    criteria=_discrete_criteria(self.env, key, sub),
+                    criteria=criteria,
                 )
-            answers = self.backend.answer(state, questions)
-            action: dict[str, int] = {}
-            for key, q in questions.items():
-                choice = str(answers[key]).strip()
-                if choice not in q.criteria:
-                    raise RuntimeError(
-                        f"System One chose {choice!r} for {key!r}, not in {sorted(q.criteria)}"
-                    )
-                action[key] = int(choice)
+            action: dict[str, int] = dict(fixed)
+            if questions:
+                answers = self.backend.answer(state, questions)
+                for key, q in questions.items():
+                    choice = str(answers[key]).strip()
+                    if choice not in q.criteria:
+                        raise RuntimeError(
+                            f"System One chose {choice!r} for {key!r}, not in {sorted(q.criteria)}"
+                        )
+                    action[key] = int(choice)
             return action
 
         if isinstance(space, gym.spaces.Discrete):

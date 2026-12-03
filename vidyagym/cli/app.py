@@ -9,14 +9,16 @@ import typer
 
 from vidyagym.cli.bridge import bridge_app
 from vidyagym.cli.build import (
-    attach_bundle, build_environment, detach_bundle, docs, games_app, harnesses, inspect_bundle,
-    install, new_package, package_app, skills_app, uninstall, universal_modder,
+    attach_bundle, build_environment, detach_bundle, docs, games_app, harnesses, init_workspace,
+    inspect_bundle, install, new_package, package_app, skills_app, uninstall, universal_modder,
 )
 from vidyagym.cli.common import JsonFlag, dump, emit
 from vidyagym.cli.host import doctor, host_app, platform_command, runtime_app, sandbox_app
 from vidyagym.cli.run import (
     play, qualify, record, run_environment, save_frames, session_app, timing_app, trace_app,
 )
+from vidyagym.cli.steam import steam_app
+from vidyagym.cli.train import train_command, train_eval, train_status
 
 app = typer.Typer(
     name="vidyagym",
@@ -29,7 +31,7 @@ for command, group in (
     (adapters_app, "adapters"), (session_app, "session"), (skills_app, "skills"),
     (bridge_app, "bridge"), (host_app, "host"), (package_app, "package"),
     (sandbox_app, "sandbox"), (runtime_app, "runtime"), (games_app, "games"),
-    (trace_app, "trace"), (timing_app, "timing"),
+    (steam_app, "steam"), (trace_app, "trace"), (timing_app, "timing"),
 ):
     app.add_typer(command, name=group)
 
@@ -58,10 +60,11 @@ def schema(output: Annotated[Path | None, typer.Option(help="Write to a file.")]
 for name, command in (
     ("doctor", doctor), ("schema", schema), ("run", run_environment), ("frames", save_frames),
     ("qualify", qualify), ("play", play), ("record", record), ("new", new_package),
-    ("build", build_environment), ("harnesses", harnesses),
+    ("init", init_workspace), ("build", build_environment), ("harnesses", harnesses),
     ("docs", docs), ("install", install), ("uninstall", uninstall),
     ("inspect", inspect_bundle), ("attach", attach_bundle), ("detach", detach_bundle),
-    ("platform", platform_command),
+    ("platform", platform_command), ("train", train_command),
+    ("train-status", train_status), ("train-eval", train_eval),
 ):
     app.command(name)(command)
 

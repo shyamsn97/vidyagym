@@ -15,8 +15,11 @@ the durable boundary between building and running.
 - **Package** (`vidyagym/package`) loads manifests, projects runtime inputs, composes plugins,
   installs bridges, and owns generated package documentation and templates.
 - **Builder** (`vidyagym/builder`) owns game discovery, pluggable coding-agent harnesses
-  (`harnesses/`, `workspace.py`), the Docker sandbox, and agent skills. A finished environment
-  does not depend on builder behavior.
+  (`harnesses/`, `workspace.py`), declarative modular workflows (`workflow.py`, `workflows/*.yaml`,
+  `steps.py`, `pipeline.py`), the Docker sandbox, and agent skills. A finished environment
+  does not depend on builder behavior. Workspace build artifacts (`notes/`, `.vidyagym/workflow.yaml`,
+  `.vidyagym/build-runs/`) live at the workspace root, keeping `vidyagym-<id>/` clean and directly
+  shippable.
 - **CLI** (`vidyagym/cli`) wires commands to library calls and renders output.
 
 The enforced dependency direction (`import-linter`) is:
@@ -72,6 +75,7 @@ flowchart TB
 
     subgraph BUILDER["vidyagym/builder/"]
         WB["workspace.py: WorkspaceBuilder\n+ harnesses/base.py: SkillBundle.sync()"]
+        WF["workflow.py + steps.py + pipeline.py\n(declarative YAML workflows & PipelineStep plugins)"]
         AH["harnesses/{claude,codex,pi,cursor}.py\nAgentHarness.command(RunSpec)"]
         SB["sandbox/run.py: run_sandbox()\n(optional --sandbox: Docker + HostServer)"]
     end

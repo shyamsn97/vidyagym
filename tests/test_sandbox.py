@@ -188,6 +188,61 @@ def test_detect_game_java_and_empty(tmp_path):
         detect_game(tmp_path / "missing")
 
 
+def test_detect_game_skips_assets_and_uses_bfs(tmp_path, monkeypatch):
+    # Deep media tree alphabetically before `game/` must not starve `game/bin/cs2`
+    # or open non-executable asset files.
+    mat_dir = tmp_path / "content" / "materials"
+    mat_dir.mkdir(parents=True)
+    for i in range(25):
+        (mat_dir / f"tex_{i}.tga").write_bytes(b"\x7fELF" + b"\0" * 64)
+        (mat_dir / f"mat_{i}.vmat_c").write_bytes(b"\x7fELF" + b"\0" * 64)
+    (tmp_path / "game" / "bin").mkdir(parents=True)
+    (tmp_path / "game" / "bin" / "cs2").write_bytes(b"\x7fELF" + b"\0" * 4096)
+
+    opened: list[str] = []
+    real_open = Path.open
+
+    def spy_open(self, *args, **kwargs):
+        opened.append(self.name)
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", spy_open)
+    result = detect_game(tmp_path)
+    assert result["platform"] == "linux"
+    assert [e["path"] for e in result["evidence"]] == ["game/bin/cs2"]
+    assert opened == ["cs2"]
+
+
+def test_detect_game_prefers_native_linux_cs2_over_windows_importer(tmp_path, monkeypatch):
+    from vidyagym.schemas import Platform
+
+    monkeypatch.setattr("vidyagym.runtime.launch.detect.host_os", lambda: Platform.LINUX)
+    (tmp_path / "game" / "bin" / "linuxsteamrt64").mkdir(parents=True)
+    (tmp_path / "game" / "bin" / "linuxsteamrt64" / "cs2").write_bytes(
+        b"\x7fELF" + b"\0" * 4096
+    )
+    (tmp_path / "game" / "bin" / "win64").mkdir(parents=True)
+    (tmp_path / "game" / "bin" / "win64" / "source1import.exe").write_bytes(
+        b"MZ" + b"\0" * 500_000
+    )
+    result = detect_game(tmp_path)
+    assert result["platform"] == "linux"
+    assert "source2" in result["engine_hints"]
+    assert result["evidence"][0]["path"] == "game/bin/linuxsteamrt64/cs2"
+
+
+def test_detect_game_ignores_native_crash_reporter_inside_windows_game(tmp_path, monkeypatch):
+    from vidyagym.schemas import Platform
+
+    monkeypatch.setattr("vidyagym.runtime.launch.detect.host_os", lambda: Platform.MACOS)
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "crashpad_handler").write_bytes(_macho(2) + b"\0" * 4096)
+    (tmp_path / "Game.exe").write_bytes(b"MZ" + b"\0" * 50_000)
+    result = detect_game(tmp_path)
+    assert result["platform"] == "windows"
+    assert result["evidence"][0]["path"] == "Game.exe"
+
+
 def test_host_service_platform_and_detect_endpoints(tmp_path):
     game = tmp_path / "game"
     game.mkdir()
@@ -230,3 +285,63 @@ def test_dockerfile_installs_nothing_under_home():
     dockerfile = (Path(__file__).parents[1] / "vidyagym/builder/sandbox/Dockerfile").read_text()
     assert "/home/builder/.local" not in dockerfile
     assert "claude.ai/install.sh" not in dockerfile
+
+
+def test_prepare_workspace_respects_selected_harness(tmp_path):
+    from vidyagym.builder.harnesses import ClaudeCodeHarness
+
+    prepare_workspace(tmp_path, harnesses=[ClaudeCodeHarness()])
+    agents = (tmp_path / "AGENTS.md").read_text()
+    assert ".claude/skills/build-learning-environment/SKILL.md" in agents
+    assert ".agents/skills/" not in agents
+
+
+def test_run_sandbox_timeout_and_stream_json_telemetry(tmp_path, monkeypatch):
+    import json
+    import sys
+
+    from vidyagym.builder.harnesses import ClaudeCodeHarness
+    from vidyagym.builder.sandbox import run
+    from vidyagym.builder.steps import extract_run_telemetry
+
+    monkeypatch.setattr(run, "ensure_image", lambda *a, **k: IMAGE)
+    monkeypatch.setattr(run, "docker", lambda: "docker")
+    monkeypatch.setattr(run, "stage_source", lambda: tmp_path)
+    monkeypatch.setattr(run, "_stop_all_host_instances", lambda: None)
+
+    # 1. Timeout enforces exit 124 cleanly in headless mode.
+    monkeypatch.setattr(
+        run,
+        "docker_command",
+        lambda **k: [sys.executable, "-c", "import time; time.sleep(5)"],
+    )
+    code_to = run_sandbox(
+        tmp_path,
+        command=["claude", "-p", "hi"],
+        harnesses=[ClaudeCodeHarness()],
+        timeout_s=0.2,
+        check_packages=False,
+        echo=lambda m: None,
+    )
+    assert code_to == 124
+    assert ".claude/skills/" in (tmp_path / "AGENTS.md").read_text()
+
+    # 2. stream-json lines are teed to build_journal.with_suffix(".jsonl") for telemetry.
+    payload = json.dumps({"type": "result", "result": "Sandbox recon OK", "total_cost_usd": 0.37})
+    monkeypatch.setattr(
+        run,
+        "docker_command",
+        lambda **k: [sys.executable, "-c", f"print({payload!r})"],
+    )
+    code_ok = run_sandbox(
+        tmp_path,
+        command=["claude", "--output-format", "stream-json", "-p", "hi"],
+        harnesses=[ClaudeCodeHarness()],
+        check_packages=False,
+        echo=lambda m: None,
+    )
+    assert code_ok == 0
+    summary, cost, log_path = extract_run_telemetry(tmp_path)
+    assert summary == "Sandbox recon OK"
+    assert cost == pytest.approx(0.37)
+    assert log_path is not None and log_path.suffix == ".jsonl"

@@ -238,10 +238,18 @@ def render_installation(manifest: Manifest) -> str:
     if manifest.game_dir:
         lines += ["VidyaGym looks for the game in these places, in order:", ""]
         lines += [f"- `{path}`" for path in manifest.game_dir]
+        if manifest.steam_app is not None:
+            lines += [f"- Auto-discovered from your local Steam library (app `{manifest.steam_app}`)"]
         lines += [
             "",
             "Success: one of them exists. If not: note where the game is installed and pass",
             "`--game-dir /path/to/game` in the install step.",
+            "",
+        ]
+    elif manifest.steam_app is not None:
+        lines += [
+            f"VidyaGym auto-discovers Steam app `{manifest.steam_app}` from your local Steam library.",
+            "If the game is installed elsewhere, pass `--game-dir /path/to/game` in the install step.",
             "",
         ]
     else:
@@ -378,7 +386,6 @@ def render_agents(manifest: Manifest) -> str:
                 "evidence/",
                 "qualification/<task>.json, runs/, traces/; written only by commands",
             ),
-            row(".vidyagym/", "build notes; never packaged"),
             "```",
             "",
             "## Rules",
@@ -413,7 +420,7 @@ def render_agents(manifest: Manifest) -> str:
             command("pytest", "offline tests"),
             command("pytest -m live", "live tests (starts the game)"),
             f"vidyagym qualify {manifest.id}/{first_task} --output {qualification_path(first_task)}",
-            command("vidyagym docs .", "regenerate the three docs"),
+            command("vidyagym docs .", "regenerate the generated docs"),
             command("vidyagym package check .", "everything above is consistent"),
             "```",
             "",

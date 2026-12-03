@@ -14,6 +14,7 @@ dependencies = [
     "gymnasium>=1.0",
     "numpy>=1.26",
     "pydantic>=2.8",
+    "pynput>=1.7",
     "pyyaml>=6",
     "typer>=0.12",
 ]
@@ -25,6 +26,11 @@ vidyagym = "vidyagym.cli:main"
 jev = [
     "pillow>=10",
     "typesafe-sdk>=0.7.6",
+]
+train = [
+    "torch>=2.2",
+    "stable-baselines3>=2.4",
+    "sb3-contrib>=2.4",
 ]
 windows = [
     "pillow>=10",

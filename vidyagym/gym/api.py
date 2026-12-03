@@ -13,7 +13,7 @@ from vidyagym.gym.actions import ActionConfig, resolve_actions
 from vidyagym.gym.contracts import AdapterPlugin
 from vidyagym.gym.env import ObsMode, VidyaEnv
 from vidyagym.gym.registry import AdapterNotFound, get_plugin, resolve_task
-from vidyagym.gym.timing import Timing, TimingError, resolve_timing
+from vidyagym.gym.timing import ResolvedTiming, Timing, TimingError, resolve_timing
 from vidyagym.schemas import AdapterConfig
 
 
@@ -76,6 +76,7 @@ def make(
     obs_mode: ObsMode = "both",
     render_mode: str | None = None,
     timing: Timing | dict[str, Any] | str | None = None,
+    speed: float | None = None,
     actions: ActionConfig | dict[str, Any] | bool | None = None,
     task_kwargs: dict[str, Any] | None = None,
     record: bool | str | os.PathLike[str] = True,
@@ -96,6 +97,11 @@ def make(
     task = resolve_task(plugin, task)
 
     resolved = resolve_timing(adapter_id, descriptor.timing, timing)
+    if speed is not None:
+        resolved = ResolvedTiming(
+            timing=resolved.timing.replace({"speed": speed}),
+            sources=(*resolved.sources, "make:speed"),
+        )
     effective_options = dict(options)
     if obs_mode in ("text", "state") and not record_pixels:
         effective_options.setdefault("capture_pixels", False)
@@ -159,13 +165,14 @@ def run_episodes(
     *,
     episodes: int = 1,
     max_steps: int = 100,
+    speed: float | None = None,
     options: dict[str, Any] | None = None,
 ) -> list[str]:
     """Run random-action episodes and return one summary line per episode."""
     from vidyagym.gym.rollout import Rollout
 
     lines: list[str] = []
-    env = make(environment, **(options or {}))
+    env = make(environment, speed=speed, **(options or {}))
     try:
         for seed in range(episodes):
             episode = Rollout(env).run(seed=seed, cap=max_steps)

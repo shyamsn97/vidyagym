@@ -70,7 +70,14 @@ def stop_instances(remote: Any, instance: str | None, all_: bool) -> Any:
     """Stop one instance or all matching instances on a host."""
     if not all_:
         if instance is None:
-            raise ValueError("pass an instance, or --all")
+            running = [found["instance"] for found in remote.instances()["instances"]]
+            if not running:
+                return []
+            if len(running) == 1:
+                return remote.stop(running[0])
+            raise ValueError(
+                f"multiple instances running ({', '.join(running)}); pass an instance, or --all"
+            )
         return remote.stop(instance)
     names = [
         found["instance"]

@@ -1,14 +1,50 @@
 ---
 name: vidyagym-extend-environment
-description: Make a new VidyaGym environment from an existing package by copying it and changing whatever the new environment needs (task, rules, actions, observations, bridge). Use when the user asks for a new task, variant, or rule change in a game that already has a vidyagym-<id>/ package (e.g. "in Minecraft, make the agent cross the course using only a mace").
+description: Add a new task, scenario, or variant to a game that already has a vidyagym-<id>/ package (e.g. "add a new Dust 2 retake task in CS2" or "in Minecraft, make the agent cross the course using only a mace"). Prefers adding a new Task in-place on the existing reusable game-wide bridge; forks a separate package only when the engine mod or control surface is incompatible.
 ---
 
 # Extend an environment
 
-Copy the package, then change anything in the copy. The source package is never edited, so it
-keeps working exactly as it was qualified.
+Before copying anything, check whether the existing package's `bridge/` already exposes (or can
+cleanly expose via `reset_options`) the state, events, and controls the new task needs.
 
-## 1. Copy
+## Option A (Preferred): Add a new task in-place on the compatible bridge
+
+When the new task runs on the same game and compatible bridge:
+
+1. **Verify the existing package is healthy:**
+   ```bash
+   vidyagym package check vidyagym-<id>
+   ```
+   Read `vidyagym.yaml`, `src/vidyagym_<id>/plugin.py`, `src/vidyagym_<id>/tasks.py`, and
+   `bridge/` (plus any workspace `notes/`) to see the existing `reset_options` world-builder
+   primitives and `observe.state` / `observe.events` fields.
+2. **Add the new task in Python:**
+   - Add a new `Task` class in `src/vidyagym_<id>/tasks.py` (`id`, `max_steps`, `reset_options`,
+     `begin`, `start_matches`, `describe`, `evaluate`, and `legal_actions` if turn-based).
+   - Register it in `TASKS` in `tasks.py` (or `plugin.py`) and add `<new-task>: <one-line description>`
+     under `tasks:` in `vidyagym.yaml`.
+   - Keep existing tasks untouched so already-qualified tasks stay green.
+3. **Extend `bridge/` only if a general primitive is missing:**
+   - If the new task needs a new world-builder parameter in `reset_options` (e.g. a new map,
+     spawn rule, loadout, or bot config) or a core game state field, add it to `bridge/` in a
+     backwards-compatible, task-agnostic way (never break existing tasks' `reset_options`).
+4. **Install, smoke-test, qualify, and package:**
+   ```bash
+   vidyagym install vidyagym-<id> --json
+   vidyagym bridge check <id>
+   vidyagym run <id>/<new-task> --max-steps 30
+   vidyagym qualify <id>/<new-task> --output vidyagym-<id>/evidence/qualification/<new-task>.json
+   cd vidyagym-<id> && pytest
+   vidyagym docs .
+   vidyagym package check .
+   ```
+
+## Option B (Fallback): Fork a separate package (`vidyagym new --from`)
+
+Use a fork **only** when the new environment requires an incompatible engine mod, a different
+game binary/loader, or a radically different control/action space that cannot cleanly coexist in
+one `plugin.py`:
 
 ```bash
 vidyagym package check vidyagym-minecraft           # the source should print OK
@@ -19,57 +55,24 @@ vidyagym new minecraft-mace --from vidyagym-minecraft
 #     vidyagym.yaml:16
 ```
 
-This copies the source, without build outputs or evidence, to `vidyagym-<new-id>/`. It renames
-the id, the Python module, the entry point, and the port, and regenerates the docs. It also copies
-`.vidyagym/NOTES.md`, so read it first: it holds what the source build learned.
+This copies the source without build outputs or evidence to `vidyagym-<new-id>/`, renames the id,
+Python module, entry point, and port, and regenerates docs.
 
-## 2. Rename game-side names
+1. **Rename game-side names:** update every place listed under `"still named after the source"`
+   so both packages can coexist cleanly (artifact name, install destination, private save/instance
+   folders, mod/plugin id).
+2. **Adapt the copy:** update `tasks.py`, `ACTION_SPACE` / `NOOP_ACTION` in `plugin.py`, and
+   `bridge/`. Remove unused controls rather than leaving dead axes (since `action_effect` verifies
+   every control key).
+3. **Install, smoke-test, qualify, and package:**
+   ```bash
+   vidyagym install vidyagym-<new-id> --json
+   vidyagym bridge check <new-id>
+   vidyagym run <new-id>/<task> --max-steps 30
+   vidyagym qualify <new-id>/<task> --output vidyagym-<new-id>/evidence/qualification/<task>.json
+   cd vidyagym-<new-id> && pytest
+   vidyagym docs .
+   vidyagym package check .
+   ```
 
-Change every place listed under "still named after the source" so the two packages don't share
-an install: the artifact name, the `install` destination, private instance or save folders in
-the launch script, and the bridge's mod or plugin id if the game requires ids to be unique.
-Then search the bridge for anything else derived from the old id.
-
-## 3. Change what the new environment needs
-
-Everything is yours to change in the copy: `tasks.py`, the spaces and `NOOP_ACTION` in
-`plugin.py`, the bridge, the task ids in `vidyagym.yaml`. Remove what doesn't belong; don't keep
-the source's behavior around behind flags. Python stays the source of truth: new task data
-(inventory, rules, layout) goes in `reset_options` and the bridge builds it
-(`vidyagym-design-task-and-reward`).
-
-```python
-class MaceParkour:
-    id = "mace-parkour"
-    max_steps = 600
-
-    def __init__(self, charges: int = 16):
-        self.charges = charges
-
-    def reset_options(self, seed=None):
-        self.course = make_course(seed or 0)
-        return {
-            "course": asdict(self.course),
-            "inventory": [
-                {"slot": 0, "item": "minecraft:wind_charge", "count": self.charges},
-                {"slot": 1, "item": "minecraft:mace"},
-            ],
-        }
-```
-
-A control that doesn't exist in this environment, such as walking in a mace-only task, is
-removed from `ACTION_SPACE` and from the bridge, not disabled.
-
-## 4. Build, play, qualify
-
-```bash
-vidyagym install vidyagym-minecraft-mace --json
-vidyagym bridge check minecraft-mace
-vidyagym frames minecraft-mace/mace-parkour --out frames
-```
-
-Play every task in a session and qualify it (`vidyagym-qualify-environment`), writing
-`evidence/qualification/<task>.json`. Record a trace, then run `pytest`, `vidyagym docs .`, and
-`vidyagym package check .`, which must print `OK`.
-
-Never edit the source package or hand-edit `evidence/`.
+Never edit the source package during a fork, and never hand-edit `evidence/`.

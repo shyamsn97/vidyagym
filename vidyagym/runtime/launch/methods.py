@@ -22,6 +22,11 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from vidyagym.runtime.process import (
+    ProcessTable,
+    list_processes as _list_processes,
+)
+
 from vidyagym.runtime.launch.launchers import (
     LAUNCHERS,
     MATRIX,
@@ -243,24 +248,14 @@ def resolve(
 
 
 def game_processes(game_dir: Path, exclude: set[int] = frozenset()) -> list[int]:
-    """Processes whose command line runs something inside `game_dir`, oldest first."""
+    """Processes executing a binary inside `game_dir`, oldest first (OS-agnostic).
 
-    import subprocess
-
-    names = [str(game_dir), str(game_dir).replace("/", "\\")]
-    out = subprocess.run(
-        ["ps", "-axo", "pid=,command="], capture_output=True, text=True
-    ).stdout
-    pids = []
-    for line in out.splitlines():
-        pid, _, command = line.strip().partition(" ")
-        if not pid.isdigit() or int(pid) in exclude or int(pid) == os.getpid():
-            continue
-        if "-applaunch" in command or "steam://" in command:
-            continue
-        if any(name in command for name in names):
-            pids.append(int(pid))
-    return sorted(pids)
+    Never matches the current process or any of its ancestors (e.g. parent shells or coding
+    agents whose CLI arguments happen to mention `game_dir`).
+    """
+    return ProcessTable.from_rows(_list_processes()).matching_game_dir(
+        game_dir, exclude=exclude
+    )
 
 
 __all__ = [

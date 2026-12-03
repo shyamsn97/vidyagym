@@ -30,3 +30,17 @@ def logs_dir() -> Path:
     path = home() / "logs"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def bin_dir() -> Path:
+    path = home() / "bin"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def steam_dir() -> Path:
+    path = home() / "steam"
+    path.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        path.chmod(0o700)
+    return path

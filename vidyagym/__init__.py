@@ -10,7 +10,16 @@ from .gym.contracts import (
     Task,
 )
 from .gym.env import ContractViolation, VidyaEnv
+from .gym.input_space import (
+    STANDARD_ACTION_SPACE,
+    STANDARD_CONTROLS,
+    STANDARD_KEYS,
+    STANDARD_NOOP_ACTION,
+    InputConfig,
+    standard_action_space,
+)
 from .gym.timing import Limits, Timing
+from .run import build, play, qualify
 from .schemas import (
     AdapterConfig,
     AdapterDescriptor,
@@ -44,12 +53,17 @@ __all__ = [
     "GameAdapter",
     "GameEvent",
     "GameSession",
+    "InputConfig",
     "Limits",
     "ModAttachment",
     "ModFile",
     "Observed",
     "QualificationIdentity",
     "ResetResult",
+    "STANDARD_ACTION_SPACE",
+    "STANDARD_CONTROLS",
+    "STANDARD_KEYS",
+    "STANDARD_NOOP_ACTION",
     "SimplePlugin",
     "Task",
     "TaskResult",
@@ -57,5 +71,9 @@ __all__ = [
     "Transition",
     "VidyaEnv",
     "__version__",
+    "build",
     "make",
+    "play",
+    "qualify",
+    "standard_action_space",
 ]

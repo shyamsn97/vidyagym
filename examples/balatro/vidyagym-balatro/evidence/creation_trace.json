@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "adapter_id": "balatro",
-  "build_run_id": "b2d31b68504e492ebf7b4cbd8f7f2ffb",
-  "prompt": "make a Balatro full-run environment that is highly configurable through task_kwargs (deck, stake, starting jokers, blinds, antes, money, hands, discards, consumables, vouchers, etc.) while defaulting to a normal seeded random run starting like any standard Balatro run",
+  "build_run_id": "5e70a6eb0e9f4963939b04fa8d1b2aa8",
+  "prompt": "STAGE 2/4 (BUILD) — Goal: make a Balatro full-run environment that is highly configurable through task_kwargs (deck, stake, starting jokers, blinds, antes, money, hands, discards, consumables, vouchers, etc.) while defaulting to a normal seeded random run starting like any standard Balatro run\n\nRead `/Users/shyam/Code/vidyagym/examples/balatro/.vidyagym/NOTES.md` first.\n1. Scaffold/author the package (`vidyagym.yaml`, `plugin.py`, `tasks.py`, bridge mod, offline tests).\n2. Implement `task.start_matches(state)` so cold-boot unready states fail reset immediately.\n3. Ensure the bridge does not open its TCP port until the game loop is live, blocks `reset` until entities are spawned/playable, waits briefly in `observe` for pending `act(seq)` on hitches, and clears `LD_LIBRARY_PATH`/`LD_PRELOAD` + focuses the window for any X11 input helper.\n4. Run `vidyagym install <pkg>` and offline `pytest -q -m 'not live'` until passing.\n5. If the task is hard/sparse, record a verifying run via `vidyagym play <env> --policy jev` showing positive reward terms firing. Do not hand-edit evidence files.\n",
   "harness": "claude",
-  "created_at": "2026-11-27T21:51:56-0800",
-  "updated_at": "2026-11-27T22:55:03-0800",
+  "created_at": "2026-11-30T00:01:58-0800",
+  "updated_at": "2026-11-30T00:17:07-0800",
   "vidyagym_version": "0.1.0a0",
   "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525",
   "source_fingerprint": {
     "schema_version": 1,
-    "sha256": "cef635ef8b2f5254a9ae8c78cf2f37cc0b92bd58bd50ee95ca5ec122dd281401",
+    "sha256": "989747b8835ecef0f7f9d68d844fe82278094832d643f27358ffa868f6110293",
     "files": [
       {
         "path": "bridge/build.sh",
@@ -29,8 +29,8 @@
       },
       {
         "path": "bridge/mod/vidyagym_bridge.lua",
-        "sha256": "c97bbe9be9b4d7ba242d86c104a11bf5bfeee62479194ffe3738c908d65f5f6f",
-        "size": 53297
+        "sha256": "3145aae0b64316fdb8f2b344f8d301b34dc62cf8fb0c4f9ed8aff94ba6b24033",
+        "size": 55218
       },
       {
         "path": "pyproject.toml",
@@ -49,23 +49,23 @@
       },
       {
         "path": "src/vidyagym_balatro/plugin.py",
-        "sha256": "7bb0ca2846a5f1d2e687ec96b825c1f304b8f02449ec9481bb1d4b3c8a08b358",
-        "size": 6134
+        "sha256": "105babb28bf124a14a9cd0ddce195c5911f6b1d6d39cdf70af5ec3f990476325",
+        "size": 6227
       },
       {
         "path": "src/vidyagym_balatro/tasks.py",
-        "sha256": "85704b6f7285c5750a6b63b06dd83b923b362884d2a7c30ce47236287aece02d",
-        "size": 28736
+        "sha256": "166ef63fb3ac803913d2a255c14ee911296063b903920a1c6b6da88ebcaf2c45",
+        "size": 31458
       },
       {
         "path": "tests/test_live.py",
-        "sha256": "c97e03ac50242e655f5a93bdc34d36c2aacd6aa19ba7c7605b6825e8b379f381",
-        "size": 2226
+        "sha256": "0da9dc56fc250b0e1bc34c9d6bd84b33b14e7863c8da7a4c779793e42d7e2920",
+        "size": 873
       },
       {
         "path": "tests/test_run.py",
-        "sha256": "a4c0767661e70026bc3865965b805066937cef72e543a233cd7596ccbff21fba",
-        "size": 3011
+        "sha256": "8ac481e778f5c189874e063d018b7494c6955e6d1a8c9e79961659560fa61896",
+        "size": 3786
       },
       {
         "path": "tests/test_tasks.py",
@@ -74,8 +74,8 @@
       },
       {
         "path": "vidyagym.yaml",
-        "sha256": "6f357626d3fef66cf0dc44ec7dfdf8d94de6217f606e2d58a14c41fb725833f5",
-        "size": 5681
+        "sha256": "17c5720cc3f305f256554abc112b2fcba253d0e758bfc1e46b56ad074130b0ed",
+        "size": 5841
       }
     ],
     "vidyagym_version": "0.1.0a0",
@@ -98,9 +98,9 @@
   "steps": [
     {
       "stage": "scaffold",
-      "timestamp": "2026-11-27T21:51:56-0800",
+      "timestamp": "2026-11-30T00:01:58-0800",
       "ok": true,
-      "summary": "scaffolded balatro (platform=macos, task=full_run)",
+      "summary": "scaffolded balatro (platform=macos, task=main)",
       "command": [],
       "duration_s": null,
       "artifacts": [],
@@ -108,20 +108,20 @@
     },
     {
       "stage": "build",
-      "timestamp": "2026-11-27T21:57:46-0800",
+      "timestamp": "2026-11-30T00:06:55-0800",
       "ok": true,
       "summary": "built 0 bridge artifact(s)",
       "command": [
         "sh",
         "bridge/build.sh"
       ],
-      "duration_s": 0.536,
+      "duration_s": 0.789,
       "artifacts": [],
       "error": null
     },
     {
       "stage": "preflight",
-      "timestamp": "2026-11-27T21:57:58-0800",
+      "timestamp": "2026-11-30T00:07:02-0800",
       "ok": true,
       "summary": "vanilla preflight launched and stopped cleanly",
       "command": [
@@ -138,7 +138,30 @@
     },
     {
       "stage": "attach",
-      "timestamp": "2026-11-27T21:57:58-0800",
+      "timestamp": "2026-11-30T00:07:02-0800",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-30T00:09:00-0800",
+      "ok": true,
+      "summary": "built 0 bridge artifact(s)",
+      "command": [
+        "sh",
+        "bridge/build.sh"
+      ],
+      "duration_s": 0.033,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-30T00:09:05-0800",
       "ok": true,
       "summary": "attached 0 mod file(s) (provisional, gen 2)",
       "command": [],
@@ -147,92 +170,10 @@
       "error": null
     },
     {
-      "stage": "build",
-      "timestamp": "2026-11-27T22:01:19-0800",
+      "stage": "commit",
+      "timestamp": "2026-11-30T00:12:30-0800",
       "ok": true,
-      "summary": "built 0 bridge artifact(s)",
-      "command": [
-        "sh",
-        "bridge/build.sh"
-      ],
-      "duration_s": 0.029,
-      "artifacts": [],
-      "error": null
-    },
-    {
-      "stage": "attach",
-      "timestamp": "2026-11-27T22:01:24-0800",
-      "ok": true,
-      "summary": "attached 0 mod file(s) (provisional, gen 3)",
-      "command": [],
-      "duration_s": null,
-      "artifacts": [],
-      "error": null
-    },
-    {
-      "stage": "build",
-      "timestamp": "2026-11-27T22:03:51-0800",
-      "ok": true,
-      "summary": "built 0 bridge artifact(s)",
-      "command": [
-        "sh",
-        "bridge/build.sh"
-      ],
-      "duration_s": 0.026,
-      "artifacts": [],
-      "error": null
-    },
-    {
-      "stage": "attach",
-      "timestamp": "2026-11-27T22:04:00-0800",
-      "ok": true,
-      "summary": "attached 0 mod file(s) (provisional, gen 4)",
-      "command": [],
-      "duration_s": null,
-      "artifacts": [],
-      "error": null
-    },
-    {
-      "stage": "build",
-      "timestamp": "2026-11-27T22:08:23-0800",
-      "ok": true,
-      "summary": "built 0 bridge artifact(s)",
-      "command": [
-        "sh",
-        "bridge/build.sh"
-      ],
-      "duration_s": 0.023,
-      "artifacts": [],
-      "error": null
-    },
-    {
-      "stage": "attach",
-      "timestamp": "2026-11-27T22:08:23-0800",
-      "ok": true,
-      "summary": "attached 0 mod file(s) (provisional, gen 5)",
-      "command": [],
-      "duration_s": null,
-      "artifacts": [],
-      "error": null
-    },
-    {
-      "stage": "build",
-      "timestamp": "2026-11-27T22:10:46-0800",
-      "ok": true,
-      "summary": "built 0 bridge artifact(s)",
-      "command": [
-        "sh",
-        "bridge/build.sh"
-      ],
-      "duration_s": 0.023,
-      "artifacts": [],
-      "error": null
-    },
-    {
-      "stage": "attach",
-      "timestamp": "2026-11-27T22:10:46-0800",
-      "ok": true,
-      "summary": "attached 0 mod file(s) (provisional, gen 6)",
+      "summary": "committed provisional install generation 2",
       "command": [],
       "duration_s": null,
       "artifacts": [],
@@ -240,77 +181,11 @@
     },
     {
       "stage": "qualify",
-      "timestamp": "2026-11-27T22:15:38-0800",
+      "timestamp": "2026-11-30T00:17:07-0800",
       "ok": true,
       "summary": "qualification passed for full_run",
       "command": [],
-      "duration_s": 210.65,
-      "artifacts": [],
-      "error": null
-    },
-    {
-      "stage": "build",
-      "timestamp": "2026-11-27T22:16:04-0800",
-      "ok": true,
-      "summary": "built 0 bridge artifact(s)",
-      "command": [
-        "sh",
-        "bridge/build.sh"
-      ],
-      "duration_s": 0.028,
-      "artifacts": [],
-      "error": null
-    },
-    {
-      "stage": "attach",
-      "timestamp": "2026-11-27T22:16:04-0800",
-      "ok": true,
-      "summary": "attached 0 mod file(s) (provisional, gen 7)",
-      "command": [],
-      "duration_s": null,
-      "artifacts": [],
-      "error": null
-    },
-    {
-      "stage": "rollback",
-      "timestamp": "2026-11-27T22:16:47-0800",
-      "ok": false,
-      "summary": "rolled back provisional install (budget_exhausted: timed out after 1800s)",
-      "command": [],
-      "duration_s": null,
-      "artifacts": [],
-      "error": "budget_exhausted: timed out after 1800s"
-    },
-    {
-      "stage": "build",
-      "timestamp": "2026-11-27T22:51:11-0800",
-      "ok": true,
-      "summary": "built 0 bridge artifact(s)",
-      "command": [
-        "sh",
-        "bridge/build.sh"
-      ],
-      "duration_s": 0.037,
-      "artifacts": [],
-      "error": null
-    },
-    {
-      "stage": "attach",
-      "timestamp": "2026-11-27T22:51:12-0800",
-      "ok": true,
-      "summary": "attached 0 mod file(s) (committed, gen 2)",
-      "command": [],
-      "duration_s": null,
-      "artifacts": [],
-      "error": null
-    },
-    {
-      "stage": "qualify",
-      "timestamp": "2026-11-27T22:55:03-0800",
-      "ok": true,
-      "summary": "qualification passed for full_run",
-      "command": [],
-      "duration_s": 224.76,
+      "duration_s": 263.961,
       "artifacts": [],
       "error": null
     }

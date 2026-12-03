@@ -12,7 +12,8 @@ from .tasks import TASKS
 MANIFEST = Path(__file__).resolve().parents[2] / "vidyagym.yaml"
 
 # Standard observation: "pixels" (the game window, captured by VidyaGym) + "state" (named game
-# values from the bridge).
+# values from the bridge). Add extra custom observation keys (e.g. a Text combat log or card hand)
+# when the game needs them.
 # The pixels size comes from `frame` in vidyagym.yaml (or make(..., frame=...)).
 OBSERVATION_SPACE = gym.spaces.Dict(
     {
@@ -26,19 +27,17 @@ OBSERVATION_SPACE = gym.spaces.Dict(
     }
 )
 
-# TODO: the actions the bridge accepts (skill vidyagym-author-adapter-plugin, "Actions").
-# Camera games: a Discrete(2) per key, plus scalar Boxes for yaw/pitch in degrees per step, e.g.
-#   "yaw": gym.spaces.Box(-10.0, 10.0, shape=(), dtype=np.float32)
-# make() turns each scalar Box into a Discrete choice of values (vidyagym.yaml `actions:`).
-# Pointer or UI games: named actions, listed by the task's legal_actions(observation).
-ACTION_SPACE = gym.spaces.Dict({"move": gym.spaces.Discrete(3)})
-# The action that does nothing; qualification checks that doing nothing earns nothing.
-NOOP_ACTION = {"move": 0}
-
+# Actions: omitted by default so this environment inherits VidyaGym's canonical
+# `STANDARD_ACTION_SPACE` (physical keyboard keys + mouse buttons + discretized `yaw`/`pitch`),
+# driven automatically by VidyaGym's built-in host input driver (`input.mode: host` in
+# vidyagym.yaml). Set `input.active_controls` in vidyagym.yaml to the subset this game uses.
+#
+# Opt into a custom action space ONLY for turn-based/card/strategy/UI games (with
+# `task.legal_actions(observation)` and `input.mode: bridge`) or headless/lockstep sims:
+#   ACTION_SPACE = gym.spaces.Dict({"action": gym.spaces.Discrete(N)})
+#   NOOP_ACTION = {"action": 0}
 plugin = plugin_from_manifest(
     MANIFEST,
     observation_space=OBSERVATION_SPACE,
-    action_space=ACTION_SPACE,
     tasks=TASKS,
-    noop_action=NOOP_ACTION,
 )

@@ -37,12 +37,40 @@ def _class_name(task: str) -> str:
 
 
 def portable_path(path: str) -> str:
-    """`/Users/me/Games/X` -> `~/Games/X`, so manifests carry no personal absolute paths."""
+    """`/Users/me/Games/X` -> `~/Games/X`, so manifests carry no personal absolute paths.
 
-    home = str(Path.home())
+    Also folds resolved targets of standard `$HOME` Steam symlink roots (e.g. a cloud volume
+    mounted at `/mnt/...` and symlinked from `~/.local/share/Steam`) back into `~/...`.
+    """
+
+    home_path = Path.home()
+    home = str(home_path)
     expanded = os.path.expanduser(path)
     if expanded == home or expanded.startswith(home + os.sep):
         return "~" + expanded[len(home) :]
+    try:
+        resolved = Path(expanded).resolve()
+    except OSError:
+        return path
+    for rel_root in (
+        ".local/share/Steam",
+        ".steam/steam",
+        ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+        "Library/Application Support/Steam",
+    ):
+        cand = home_path / rel_root
+        try:
+            cand_resolved = cand.resolve()
+        except OSError:
+            continue
+        if not cand_resolved.is_dir():
+            continue
+        try:
+            tail = resolved.relative_to(cand_resolved)
+        except ValueError:
+            continue
+        logical = cand / tail
+        return "~" + str(logical)[len(home) :]
     return path
 
 
@@ -115,12 +143,6 @@ def _copy_as(
         shutil.rmtree(source_dir)
     (target / "evidence" / "traces").mkdir(parents=True, exist_ok=True)
     (target / "evidence" / "traces" / ".gitkeep").write_text("")
-    notes = old.root / ".vidyagym" / "NOTES.md"
-    (target / ".vidyagym").mkdir(exist_ok=True)
-    (target / ".vidyagym" / "NOTES.md").write_text(
-        notes.read_text(encoding="utf-8") if notes.is_file() else NOTES,
-        encoding="utf-8",
-    )
     _rename(target, {old_module: new_module})
     pyproject = target / "pyproject.toml"
     _set(pyproject, {"name": f"vidyagym-{adapter_id}"}, json.dumps)
@@ -201,6 +223,7 @@ def scaffold(
     root = Path(directory).expanduser().resolve()
     if (root / MANIFEST_NAME).exists() and not force:
         raise FileExistsError(f"{root / MANIFEST_NAME} already exists")
+    explicit_game_dir = game_dir
     report = scan_via_host(game or game_dir, log) if (game or game_dir) else None
     if game and report is None:
         raise FileNotFoundError(f"no installed game matches {game!r}; try `vidyagym games list`")
@@ -225,6 +248,15 @@ def scaffold(
     from vidyagym.runtime.bridge import __file__ as bridge_init
     from vidyagym.package.docs import write_docs
 
+    manifest_game_dir = (
+        [portable_path(explicit_game_dir)]
+        if explicit_game_dir
+        else []
+        if fields.get("steam_app") is not None
+        else [portable_path(game_dir)]
+        if game_dir
+        else []
+    )
     _copy_as(load_manifest(TEMPLATE), adapter_id, root, exist_ok=True)
     _rename(root, {TEMPLATE_TASK_CLASS: _class_name(task), TEMPLATE_TASK: task})
     _set(
@@ -232,7 +264,7 @@ def scaffold(
         {
             "display_name": display_name or adapter_id,
             "platform": platform,
-            "game_dir": [portable_path(game_dir)] if game_dir else [],
+            "game_dir": manifest_game_dir,
             "port": port,
             **fields,
         },

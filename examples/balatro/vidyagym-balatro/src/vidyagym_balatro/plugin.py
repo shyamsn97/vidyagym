@@ -111,12 +111,13 @@ OBSERVATION_SPACE = gym.spaces.Dict(
 
 # One decision per step, through the game's own buttons. `index` is the slot the action is about
 # (joker, consumable, shop card, voucher, booster or pack card, counted from 0 at the left);
-# `target` is the destination slot for move_joker / move_hand; `cards` marks the hand cards to
-# play, discard, or target with a consumable. The task's legal_actions() lists the legal ones.
+# `target` is the destination slot for move_joker / move_hand and the hand card for toggle;
+# `cards` marks the hand cards to play, discard, or target with a consumable (all zeros: the
+# cards already selected with toggle). The task's legal_actions() lists the legal ones.
 ACTION_KINDS = (
     "noop", "select_blind", "skip_blind", "reroll_boss", "play", "discard", "use",
     "sell_joker", "sell_consumable", "move_joker", "move_hand", "cash_out", "buy",
-    "buy_and_use", "redeem", "open", "reroll", "end_shop", "pick", "skip_pack",
+    "buy_and_use", "redeem", "open", "reroll", "end_shop", "pick", "skip_pack", "toggle",
 )
 ACTION_SPACE = gym.spaces.Dict(
     {

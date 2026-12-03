@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-import json
 import re
+import zipfile
 from pathlib import Path
 
+import numpy as np
+
 from vidyagym.checks import CheckSuite, Fail, check
+from vidyagym.gym.frames import frame_digest
+from vidyagym.gym.traces.io import read_trace
 from vidyagym.package.manifest import (
     Manifest,
     ManifestError,
     load_manifest,
-    qualification_path,
 )
 from vidyagym.package.package import Package
 from vidyagym.schemas import Report
@@ -102,6 +105,54 @@ def _files(root: Path):
             yield path, relative
 
 
+def _verify_evidence_frames(path: Path) -> str | None:
+    """Verify an evidence `.frames.npz` archive matches its sibling trace frame-for-frame."""
+    stem = path.name.removesuffix(".frames.npz")
+    parent = next(
+        (cand for cand in (path.with_name(f"{stem}.json"), path.with_name(f"{stem}.jsonl")) if cand.is_file()),
+        None,
+    )
+    if parent is None:
+        return "orphan .frames.npz with no matching trace file"
+    try:
+        lines = read_trace(parent)
+    except Exception as exc:
+        return f"cannot read sibling trace {parent.name}: {exc}"
+    expected = {
+        line["frame"]
+        for line in lines
+        if isinstance(line, dict) and isinstance(line.get("frame"), str)
+    }
+    if not expected:
+        return f"sibling trace {parent.name} references no frame hashes"
+    try:
+        with np.load(path, allow_pickle=False) as archive:
+            keys = set(archive.files)
+            extra = keys - expected
+            if extra:
+                return f"contains {len(extra)} unreferenced key(s) not in {parent.name}"
+            missing = expected - keys
+            if missing:
+                return f"missing {len(missing)} frame(s) referenced by {parent.name}"
+            for key in keys:
+                arr = archive[key]
+                if arr.dtype != np.uint8 or arr.ndim != 3 or arr.shape[2] not in (3, 4):
+                    return f"frame {key} is not a uint8 RGB/RGBA image array"
+                actual = str(frame_digest(arr, length=16))
+                if actual != key:
+                    return f"frame {key} digest mismatch (computed {actual})"
+    except (OSError, ValueError, EOFError, zipfile.BadZipFile) as exc:
+        return f"invalid .frames.npz archive: {exc}"
+    return None
+
+
+def _verify_runs_index(index_path: Path) -> list[str]:
+    """Verify every recording listed in `evidence/runs/index.jsonl` matches its SHA-256."""
+    from vidyagym.gym.evidence import RunStore
+
+    return RunStore(index_path.parent).verify_integrity()
+
+
 class PackageChecks(CheckSuite):
     """Is a package folder complete, consistent, and clean? Nothing is launched."""
 
@@ -185,10 +236,19 @@ class PackageChecks(CheckSuite):
             name = str(relative)
             if path.suffix.lower() in RETAIL_SUFFIXES:
                 problems.append(f"{name}: looks like game content ({path.suffix})")
-            if path.stat().st_size > MAX_FILE_BYTES:
+            is_evidence_frames = (
+                relative.parts[0] == "evidence" and name.endswith(".frames.npz")
+            )
+            if is_evidence_frames:
+                frame_err = _verify_evidence_frames(path)
+                if frame_err is not None:
+                    problems.append(f"{name}: {frame_err}")
+            elif path.stat().st_size > MAX_FILE_BYTES:
                 problems.append(
                     f"{name}: larger than {MAX_FILE_BYTES // (1024 * 1024)} MB"
                 )
+            if relative.as_posix() == "evidence/runs/index.jsonl":
+                problems.extend(_verify_runs_index(path))
             if path.suffix.lower() in TEXT_SUFFIXES or path.name in {
                 "Dockerfile",
                 "Makefile",
@@ -223,120 +283,30 @@ class PackageChecks(CheckSuite):
 
     @check("package")
     def qualification(self) -> str:
-        from vidyagym._version import __version__
-        from vidyagym.package.fingerprints import (
-            artifact_fingerprints,
-            manifest_game_fingerprint,
-            source_fingerprint,
-        )
-        from vidyagym.package.install import read_typed_receipt
-        from vidyagym.schemas import CORE_PROTOCOL_VERSION, QualificationIdentity
+        from vidyagym.package.freshness import QualificationFreshness
 
+        statuses = QualificationFreshness(self.package).evaluate_all()
         problems, passed = [], []
-        receipt = read_typed_receipt(self.manifest.id)
-        current_source = source_fingerprint(self.root)
-        current_artifacts = {
-            item.path: item.sha256 for item in artifact_fingerprints(self.manifest)
-        }
-        receipt_artifacts = (
-            {item.source: item.installed_sha256 for item in receipt.artifacts}
-            if receipt is not None
-            else {}
-        )
-        game_dir = self.package.game_dir()
-        live_game_fp = (
-            manifest_game_fingerprint(self.manifest, game_dir=game_dir)
-            if game_dir is not None and game_dir.is_dir()
-            else None
-        )
-
-        for task in self.manifest.tasks:
-            relative = qualification_path(task)
-            path = self.root / relative
-            if not path.is_file():
+        for task, status in statuses.items():
+            if not status.exists:
                 if self.require_qualification:
                     problems.append(
-                        f"{relative} missing; run `vidyagym qualify {self.manifest.id}/{task} "
-                        f"--output {relative}`"
+                        f"{status.relative_path} missing; run `vidyagym qualify "
+                        f"{self.manifest.id}/{task} --output {status.relative_path}`"
                     )
                 continue
-            report = json.loads(path.read_text(encoding="utf-8"))
-            if (report.get("adapter_id"), report.get("task")) != (self.manifest.id, task):
+            if status.format_error is not None:
+                problems.append(status.format_error)
+                continue
+            if status.failed_checks:
+                problems.append(f"{task}: qualification failed: {list(status.failed_checks)}")
+                continue
+            if status.stale_reasons:
                 problems.append(
-                    f"{relative} is for {report.get('adapter_id')}/{report.get('task')}"
+                    f"{task}: stale qualification ({', '.join(status.stale_reasons)}); "
+                    f"rerun `vidyagym qualify {self.manifest.id}/{task} --output {status.relative_path}`"
                 )
                 continue
-            failed = [
-                c["name"] for c in report.get("checks", []) if c["status"] == "failed"
-            ]
-            if failed:
-                problems.append(f"{task}: qualification failed: {failed}")
-                continue
-
-            identity_raw = report.get("identity")
-            if identity_raw is None:
-                if receipt is not None or report.get("qualification_schema_version", 1) >= 2:
-                    problems.append(
-                        f"{task}: qualification report lacks v2 identity binding; "
-                        f"rerun `vidyagym qualify {self.manifest.id}/{task} --output {relative}`"
-                    )
-                    continue
-            else:
-                try:
-                    identity = QualificationIdentity.model_validate(identity_raw)
-                except ValueError as exc:
-                    problems.append(f"{task}: invalid qualification identity: {exc}")
-                    continue
-                stale_reasons: list[str] = []
-                if identity.protocol_version != CORE_PROTOCOL_VERSION:
-                    stale_reasons.append(
-                        f"protocol_version {identity.protocol_version} != {CORE_PROTOCOL_VERSION}"
-                    )
-                if identity.vidyagym_version != __version__:
-                    stale_reasons.append(
-                        f"vidyagym_version {identity.vidyagym_version!r} != {__version__!r}"
-                    )
-                if (
-                    identity.source_fingerprint is not None
-                    and identity.source_fingerprint.sha256 != current_source.sha256
-                ):
-                    stale_reasons.append(
-                        "source_fingerprint changed since qualification"
-                    )
-                qualified_artifacts = {
-                    item.path: item.sha256 for item in identity.artifacts
-                }
-                if qualified_artifacts and current_artifacts and qualified_artifacts != current_artifacts:
-                    stale_reasons.append(
-                        "built artifact digests changed since qualification"
-                    )
-                if receipt is not None and receipt_artifacts and qualified_artifacts != receipt_artifacts:
-                    stale_reasons.append(
-                        "attached mod receipt digests differ from qualification"
-                    )
-                if identity.game_fingerprint is not None:
-                    if (
-                        receipt is not None
-                        and receipt.game_identity.fingerprint is not None
-                        and receipt.game_identity.fingerprint.sha256
-                        != identity.game_fingerprint.sha256
-                    ):
-                        stale_reasons.append(
-                            "attached game_fingerprint differs from qualification"
-                        )
-                    elif (
-                        live_game_fp is not None
-                        and live_game_fp.sha256 != identity.game_fingerprint.sha256
-                    ):
-                        stale_reasons.append(
-                            "installed game_fingerprint changed since qualification"
-                        )
-                if stale_reasons:
-                    problems.append(
-                        f"{task}: stale qualification ({', '.join(stale_reasons)}); "
-                        f"rerun `vidyagym qualify {self.manifest.id}/{task} --output {relative}`"
-                    )
-                    continue
             passed.append(task)
         if problems:
             raise Fail("; ".join(problems))

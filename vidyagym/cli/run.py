@@ -17,12 +17,23 @@ timing_app = typer.Typer(help="Inspect and calibrate real-time stepping.", no_ar
 
 
 def run_environment(
-    environment: str, episodes: int = 1, max_steps: int = 100, option: OptionList = None
+    environment: str, episodes: int = 1, max_steps: int = 100,
+    speed: float | None = None, option: OptionList = None,
 ) -> None:
     """Run random actions as a smoke test."""
+    from vidyagym.builder.progress import record_workspace_progress
     from vidyagym.gym.api import run_episodes
 
-    emit_lines(run_episodes(environment, episodes=episodes, max_steps=max_steps, options=parse_options(option)))
+    lines = list(run_episodes(
+        environment, episodes=episodes, max_steps=max_steps,
+        speed=speed, options=parse_options(option),
+    ))
+    emit_lines(lines)
+    record_workspace_progress(
+        "smoke_run",
+        ok=True,
+        detail=f"{environment} ({episodes} ep, max_steps={max_steps})",
+    )
 
 
 def save_frames(
@@ -96,6 +107,13 @@ def qualify(
     show: Path | None = None, fault: str | None = None, output: Path | None = None,
     steps: int = 10, episodes: int = 5, runs: Path | None = None,
     validity: Annotated[bool, typer.Option("--validity/--no-validity")] = True,
+    require_solvable: Annotated[
+        bool,
+        typer.Option(
+            "--require-solvable",
+            help="Fail qualification if `agent_runs` has no verified winning run out-earning random play.",
+        ),
+    ] = False,
     only: Annotated[
         str | None,
         typer.Option("--only", help="Comma-separated check names to run (for fast iteration)."),
@@ -103,13 +121,8 @@ def qualify(
     option: OptionList = None, as_json: JsonFlag = False,
 ) -> None:
     """Run staged protocol, Gymnasium, timing, and validity checks."""
-    import time
-
-    from vidyagym.gym.api import split_env_id
-    from vidyagym.gym.qualification.runner import load_report, run_qualification
-    from vidyagym.package.bundle import EnvBundle, record_creation_step
-    from vidyagym.package.fingerprints import artifact_fingerprints
-    from vidyagym.package.package import PackageNotFound
+    from vidyagym.gym.qualification.runner import load_report
+    from vidyagym.run import qualify as run_qualify
 
     if show is not None:
         print_report(load_report(show), as_json, ("QUALIFIED", "FAILED"))
@@ -117,55 +130,29 @@ def qualify(
     if environment is None:
         raise typer.BadParameter("pass an adapter/task id, or --show REPORT")
     selected = [name.strip() for name in only.split(",") if name.strip()] if only else None
-    adapter_id, task_name = split_env_id(environment, None)
-    found_bundle: EnvBundle | None = None
     try:
-        found_bundle = EnvBundle.find(adapter_id)
-    except PackageNotFound:
-        if output is not None:
-            for parent in output.expanduser().resolve().parents:
-                if (parent / "vidyagym.yaml").is_file():
-                    found_bundle = EnvBundle.load(parent)
-                    break
-    identity = found_bundle.qualification_identity() if found_bundle is not None else None
-    started = time.monotonic()
-    try:
-        report = run_qualification(
-            environment, fault=fault, output=output, steps=steps, episodes=episodes, runs=runs,
-            validity=validity, options=parse_options(option),
+        report = run_qualify(
+            environment,
+            fault=fault,
+            output=output,
+            steps=steps,
+            episodes=episodes,
+            runs=runs,
+            validity=validity,
+            require_solvable=require_solvable,
+            options=parse_options(option),
             on_progress=lambda line: typer.echo(line, err=True),
-            identity=identity, only=selected,
+            only=selected,
         )
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
-    if found_bundle is not None:
-        selected_task = task_name or report.task
-        qual_rel: tuple[str, str] | None = None
-        if output is not None and report.passed:
-            resolved_out = output.expanduser().resolve()
-            rel = (
-                resolved_out.relative_to(found_bundle.root).as_posix()
-                if resolved_out.is_relative_to(found_bundle.root)
-                else str(resolved_out)
-            )
-            qual_rel = (selected_task, rel)
-        record_creation_step(
-            found_bundle.root,
-            found_bundle.id,
-            "qualify",
-            f"qualification {'passed' if report.passed else 'failed'} for {selected_task}",
-            ok=report.passed,
-            duration_s=round(time.monotonic() - started, 3),
-            artifacts=artifact_fingerprints(found_bundle.manifest),
-            game_fp=found_bundle.game_fingerprint,
-            qualification_report=qual_rel,
-        )
     print_report(report, as_json, ("QUALIFIED", "FAILED"))
 
 
 def play(
     environment: str, policy: str | None = None, plan: Path | None = None,
     seed: int = 0, episodes: int = 1, max_steps: int | None = None,
+    speed: float | None = None,
     record: Path | None = None, option: OptionList = None,
 ) -> None:
     """Play with a policy or fixed action plan and record attempts."""
@@ -174,7 +161,8 @@ def play(
     try:
         paths = play_environment(
             environment, policy=policy, plan=plan, seed=seed, episodes=episodes,
-            max_steps=max_steps, record=record, options=parse_options(option), echo=typer.echo,
+            max_steps=max_steps, speed=speed, record=record,
+            options=parse_options(option), echo=typer.echo,
         )
     except (ValueError, RuntimeError, SessionError) as exc:
         raise typer.BadParameter(str(exc)) from exc
@@ -262,9 +250,13 @@ def timing_calibrate(
     option: OptionList = None, as_json: JsonFlag = False,
 ) -> None:
     """Measure bridge and frame timing on this machine."""
+    from vidyagym.builder.progress import record_workspace_progress
     from vidyagym.gym.calibrate import format_calibration, run_calibration
 
     result, ok = run_calibration(environment, seconds=seconds, write=write, options=parse_options(option))
     emit(result, format_calibration(result), as_json)
+    record_workspace_progress(
+        "timing_calibrated", ok=bool(ok), detail=f"{environment} write={write}"
+    )
     if not ok:
         raise typer.Exit(1)

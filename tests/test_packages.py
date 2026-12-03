@@ -92,9 +92,9 @@ def test_scaffold_passes_check_and_docs_are_generated(tmp_path):
         "tests/test_tasks.py",
         "tests/test_live.py",
         "evidence/traces/.gitkeep",
-        ".vidyagym/NOTES.md",
     ):
         assert (root / name).exists(), name
+    assert not (root / ".vidyagym").exists()
     assert failing(check_package(root, require_qualification=False)) == {}
     assert "qualification" in failing(check_package(root))
 

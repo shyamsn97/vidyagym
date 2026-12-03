@@ -1,5 +1,12 @@
 # Agent Workflow: From Installed Game to Verified Environment
 
+> **Implementation note:** The conceptual stages below are executed in `vidyagym build --staged`
+> by the declarative modular pipeline (`vidyagym/builder/workflows/default.yaml`):
+> `explore -> build -> verify_structural -> solve -> verify_full -> package`.
+> Run `vidyagym init <dir>` to scaffold a workspace with `notes/`, `.vidyagym/workflow.yaml`,
+> skills, and `AGENTS.md`. Working notes live in `<dir>/notes/`; the shippable environment package
+> lives cleanly in `<dir>/vidyagym-<id>/`.
+
 ## Overview
 
 The Builder agent operates as an evidence-gated compiler with experiments in the loop. It may generate code

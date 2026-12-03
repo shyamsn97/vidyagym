@@ -41,11 +41,21 @@ class Checklist:
         self.log = log
         self.only = set(only) if only is not None else None
         self.blocked_by: str | None = None
+        self._current_stage: str | None = None
+        self._current_stage_fail_fast: bool = False
 
     @contextmanager
-    def stage(self, name: str) -> Iterator[None]:
+    def stage(self, name: str, *, fail_fast: bool = False) -> Iterator[None]:
         before = len(self.checks)
-        yield
+        previous_stage = self._current_stage
+        previous_ff = self._current_stage_fail_fast
+        self._current_stage = name
+        self._current_stage_fail_fast = fail_fast
+        try:
+            yield
+        finally:
+            self._current_stage = previous_stage
+            self._current_stage_fail_fast = previous_ff
         failed = any(c.status == CheckStatus.FAILED for c in self.checks[before:])
         if failed and self.blocked_by is None:
             self.blocked_by = name
@@ -96,6 +106,14 @@ class Checklist:
                 metrics=value if isinstance(value, dict) else {},
             )
         self.add(result, time.monotonic() - began)
+        if (
+            self._current_stage_fail_fast
+            and result.status == CheckStatus.FAILED
+            and tier == CheckTier.REQUIRED
+            and self._current_stage is not None
+            and self.blocked_by is None
+        ):
+            self.blocked_by = self._current_stage
         return result.status != CheckStatus.FAILED
 
     def record(
@@ -177,6 +195,7 @@ class CheckSuite:
 
     report_kind: ClassVar[type[Report]] = Report
     log: ClassVar[logging.Logger | None] = None
+    fail_fast_stages: ClassVar[frozenset[str]] = frozenset()
 
     @classmethod
     def specs(cls) -> list[CheckSpec]:
@@ -217,6 +236,9 @@ class CheckSuite:
             names.update(suite.all_check_names())
         return names
 
+    def check_tier(self, spec: CheckSpec) -> CheckTier | None:
+        return spec.tier
+
     def run_on(self, checklist: Checklist) -> None:
         """Run the checks into an existing checklist (after its earlier stages)."""
 
@@ -230,10 +252,14 @@ class CheckSuite:
         self.setup()
         try:
             for stage, items in stages.items():
-                with checklist.stage(stage):
+                with checklist.stage(stage, fail_fast=stage in self.fail_fast_stages):
                     for spec, run in items:
                         checklist.run(
-                            spec.name, run, code=spec.code, fix=spec.fix, tier=spec.tier
+                            spec.name,
+                            run,
+                            code=spec.code,
+                            fix=spec.fix,
+                            tier=self.check_tier(spec),
                         )
             for suite in self.followed_by():
                 suite.run_on(checklist)

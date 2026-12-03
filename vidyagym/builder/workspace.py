@@ -86,47 +86,9 @@ def _format_elapsed(seconds: float) -> str:
 
 def _format_stream_event(event: dict[str, Any]) -> list[str]:
     """Turn one Claude `stream-json` event into concise human-readable log lines."""
-    etype = event.get("type")
-    lines: list[str] = []
-    if etype == "assistant":
-        msg = event.get("message") or {}
-        content = msg.get("content") if isinstance(msg, dict) else None
-        if isinstance(content, list):
-            for block in content:
-                if not isinstance(block, dict):
-                    continue
-                btype = block.get("type")
-                if btype == "tool_use":
-                    name = str(block.get("name") or "tool")
-                    inp = block.get("input") if isinstance(block.get("input"), dict) else {}
-                    if name == "Bash":
-                        cmd = str(inp.get("command") or "").strip().splitlines()
-                        summary = (cmd[0] if cmd else "")[:120]
-                    elif "file_path" in inp:
-                        summary = str(inp["file_path"])
-                    elif "path" in inp:
-                        summary = str(inp["path"])
-                    elif "pattern" in inp:
-                        summary = str(inp["pattern"])[:100]
-                    else:
-                        summary = json.dumps(inp, ensure_ascii=False)[:100] if inp else ""
-                    lines.append(f"{name}: {summary}" if summary else name)
-                elif btype == "text":
-                    text = str(block.get("text") or "").strip()
-                    if text:
-                        first = " ".join(text.splitlines()[0].split())[:160]
-                        lines.append(f"agent: {first}")
-    elif etype == "result":
-        subtype = event.get("subtype") or ("error" if event.get("is_error") else "done")
-        parts = [f"result: {subtype}"]
-        if event.get("num_turns") is not None:
-            parts.append(f"turns={event['num_turns']}")
-        if event.get("total_cost_usd") is not None:
-            parts.append(f"cost=${float(event['total_cost_usd']):.2f}")
-        if event.get("duration_ms") is not None:
-            parts.append(f"duration={float(event['duration_ms']) / 1000:.0f}s")
-        lines.append(" ".join(parts))
-    return lines
+    from vidyagym.builder.telemetry import AgentLogParser
+
+    return AgentLogParser.format_live_event(event)
 
 
 def _run_with_log_trail(
@@ -239,8 +201,14 @@ class WorkspaceBuilder:
         self.harnesses = list(harnesses) if harnesses is not None else resolve_harnesses("all")
         self.bundle = bundle or default_skill_bundle(include_vendor=True)
 
-    def prepare(self, *, interactive: bool = False) -> list[Path]:
-        """Install/sync skills and workspace instructions for every configured harness."""
+    def prepare(
+        self,
+        *,
+        interactive: bool = False,
+        workflow: str | Path | None = None,
+    ) -> list[Path]:
+        """Install/sync skills, workflow snapshot, and workspace instructions for every configured harness."""
+        from vidyagym.builder.workflow import materialize_workflow
 
         self.workspace.mkdir(parents=True, exist_ok=True)
         written: list[Path] = []
@@ -253,13 +221,33 @@ class WorkspaceBuilder:
                 )
                 seen_dirs.add(target)
         agents = self.workspace / "AGENTS.md"
-        write_agents_section(agents, briefing(self.bundle, interactive=interactive))
+        skill_dirs = {h.project_skill_dir for h in self.harnesses}
+        briefing_skill_dir = next(iter(skill_dirs)) if len(skill_dirs) == 1 else ".agents/skills"
+        write_agents_section(
+            agents,
+            briefing(self.bundle, interactive=interactive, skill_dir=briefing_skill_dir),
+        )
         written.append(agents)
         if any(h.name == "claude" for h in self.harnesses):
             claude_md = self.workspace / "CLAUDE.md"
             if not claude_md.exists():
                 claude_md.write_text("@AGENTS.md\n", encoding="utf-8")
                 written.append(claude_md)
+        workflow_path = materialize_workflow(
+            self.workspace, workflow, force=workflow is not None
+        )
+        written.append(workflow_path)
+        notes_dir = self.workspace / "notes"
+        notes_dir.mkdir(parents=True, exist_ok=True)
+        notes_readme = notes_dir / "README.md"
+        if not notes_readme.exists():
+            notes_readme.write_text(
+                "# Build Notes\n\n"
+                "Local exploration, reverse-engineering, and build scratchpads for this workspace.\n"
+                "Never packaged into `vidyagym-<id>/`.\n",
+                encoding="utf-8",
+            )
+            written.append(notes_readme)
         return written
 
     def run_spec(
@@ -269,6 +257,7 @@ class WorkspaceBuilder:
         interactive: bool = True,
         env: dict[str, str] | None = None,
         max_budget_usd: float | None = None,
+        resume_session_id: str | None = None,
     ) -> RunSpec:
         merged_env = dict(env or {})
         if interactive:
@@ -279,6 +268,7 @@ class WorkspaceBuilder:
             interactive=interactive,
             env=merged_env,
             max_budget_usd=max_budget_usd,
+            resume_session_id=resume_session_id,
         )
 
     def command(
@@ -288,11 +278,15 @@ class WorkspaceBuilder:
         prompt: str | None = None,
         interactive: bool = True,
         max_budget_usd: float | None = None,
+        resume_session_id: str | None = None,
     ) -> list[str]:
         harness = get_harness(harness_name)
         return harness.command(
             self.run_spec(
-                prompt=prompt, interactive=interactive, max_budget_usd=max_budget_usd
+                prompt=prompt,
+                interactive=interactive,
+                max_budget_usd=max_budget_usd,
+                resume_session_id=resume_session_id if harness.supports_resume else None,
             )
         )
 
@@ -305,6 +299,8 @@ class WorkspaceBuilder:
         sandbox: bool = False,
         max_budget_usd: float | None = None,
         timeout_s: float | None = None,
+        check_packages: bool = True,
+        resume_session_id: str | None = None,
     ) -> int:
         """Prepare the workspace and invoke the chosen harness (directly or in the sandbox)."""
 
@@ -329,17 +325,27 @@ class WorkspaceBuilder:
             interactive=interactive,
             env=build_env,
             max_budget_usd=max_budget_usd,
+            resume_session_id=resume_session_id if harness.supports_resume else None,
         )
         cmd = harness.command(spec)
         if sandbox:
             from vidyagym.builder.sandbox.run import run_sandbox
 
+            forwarded_env = tuple(
+                key
+                for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY")
+                if key in os.environ
+            )
             return run_sandbox(
                 self.workspace,
                 command=cmd,
-                interactive=interactive,
+                env=forwarded_env,
+                ask_user=interactive,
                 build_run_id=run_id,
                 build_journal=journal,
+                check_packages=check_packages,
+                harnesses=self.harnesses,
+                timeout_s=timeout_s,
             )
         self.prepare(interactive=interactive)
         lib_before = _vidyagym_library_hashes()
@@ -378,7 +384,7 @@ class WorkspaceBuilder:
                 return 1
             failed = (
                 []
-                if code
+                if code or not check_packages
                 else [
                     package.id
                     for package in Package.discover(self.workspace).values()

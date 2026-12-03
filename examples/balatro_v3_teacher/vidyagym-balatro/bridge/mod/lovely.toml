@@ -1,0 +1,12 @@
+# Lovely manifest: append the VidyaGym bridge to the game's main.lua at load time (in memory;
+# no game file is changed).
+[manifest]
+version = "1.0.0"
+dump_lua = true
+priority = 0
+
+[[patches]]
+[patches.copy]
+target = "main.lua"
+position = "append"
+sources = ["vidyagym_bridge.lua"]

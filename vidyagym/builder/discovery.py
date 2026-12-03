@@ -22,7 +22,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from vidyagym.runtime.launch.detect import detect_game
+from vidyagym.runtime.launch.detect import detect_game, is_auxiliary_executable
 from vidyagym.runtime.launch.launchers import LAUNCHERS, MATRIX, host_os
 from vidyagym.schemas import Platform
 
@@ -601,7 +601,11 @@ def main_executable(root: Path, detection: dict[str, Any]) -> str | None:
             for e in detection.get("evidence", [])
             if e["kind"] == KIND.get(platform or "") and not e["launcher"]
         ]
-    candidates = [c for c in candidates if not NOT_THE_GAME.search(Path(c[0]).name)]
+    candidates = [
+        c
+        for c in candidates
+        if not NOT_THE_GAME.search(Path(c[0]).name) and not is_auxiliary_executable(c[0])
+    ]
     if not candidates:
         return None
     folder = _compact(root.stem if root.suffix == ".app" else root.name)

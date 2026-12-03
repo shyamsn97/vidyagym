@@ -19,8 +19,14 @@ from vidyagym.runtime.bridge.poll import observe_until_applied
 from vidyagym.runtime.launch.game import GameHandle
 from vidyagym.runtime.launch.run import CLEAN
 from vidyagym.gym.env import ContractViolation
+from vidyagym.gym.input_space import InputConfig
 from vidyagym.runtime.operations import GameOperations
-from vidyagym.runtime.specs import BridgeSpec, CaptureOptions
+from vidyagym.runtime.specs import (
+    BridgeSpec,
+    CaptureOptions,
+    InputOptions,
+    ReleaseInputOptions,
+)
 from vidyagym.schemas import (
     AdapterConfig,
     CapabilitySet,
@@ -57,6 +63,7 @@ class BridgeAdapter:
         probe_action: Any = None,
         probe_region: tuple[int, int, int, int] | None = None,
         probe_settle: float | None = None,
+        input_config: InputConfig | None = None,
     ):
         self.spec = spec
         self.operations = operations
@@ -76,6 +83,11 @@ class BridgeAdapter:
         self.probe_action = probe_action
         self.probe_region = probe_region
         self.probe_settle = probe_settle
+        self.input_config = input_config or InputConfig.from_dict(
+            spec.input, default_mode="bridge"
+        )
+        self._active_controls_override: tuple[str, ...] | None = None
+        self._needs_focus = self.input_config.focus_on_reset
         self.port = int(config.options.get("port", spec.port))
         self.attach = config.options.get("attach", "auto")
         self.fps_cap = config.timing.get("fps_cap")
@@ -88,11 +100,46 @@ class BridgeAdapter:
         self._seq = -1
         self._epoch: int | None = None
 
+    @property
+    def active_controls(self) -> tuple[str, ...]:
+        """Optional subset of action keys active in this game (for qualification & masking)."""
+
+        return self.input_config.active_controls
+
+    def set_active_controls_override(self, controls: tuple[str, ...] | None) -> None:
+        """Dynamic per-step active controls override from `VidyaEnv` / `task.action_mask`."""
+
+        self._active_controls_override = controls
+
+    def _effective_input_config_dict(self) -> dict[str, Any]:
+        cfg = self.input_config.to_dict()
+        if self._active_controls_override is not None:
+            cfg["active_controls"] = list(self._active_controls_override)
+        return cfg
+
+    def _release_host_input(self) -> None:
+        if self.input_config.mode in ("host", "hybrid") and callable(
+            getattr(self.operations, "release_input", None)
+        ):
+            try:
+                self.operations.release_input(ReleaseInputOptions(port=self.port))
+            except Exception:
+                pass
+
     def reset(
         self, seed: int | None = None, options: dict | None = None
     ) -> ResetResult:
+        self._release_host_input()
         self._ensure_connected()
         reply = self._client().reset(seed, options or {}, timeout=self.spec.reset_timeout_s)
+        self._needs_focus = self.input_config.focus_on_reset
+        speed = float((options or {}).get("speed", 1.0) or 1.0)
+        if speed != 1.0 and self.capabilities is not None and not self.capabilities.timescale:
+            raise BridgeError(
+                f"speed={speed:g} requested but bridge {self.spec.adapter_id!r} does not "
+                "claim capabilities.timescale; implement options['speed'] in reset() and set "
+                '"timescale": true in hello.capabilities, or train at speed=1.0'
+            )
         return self._started(reply)
 
     def snapshot(self) -> str:
@@ -118,8 +165,25 @@ class BridgeAdapter:
 
     def act(self, action: Any, *, ticks: int | None = None) -> int:
         seq = self._seq + 1
+        wire = to_wire(action)
+        mode = self.input_config.mode
+        if mode in ("host", "hybrid"):
+            focus = self._needs_focus
+            self._needs_focus = False
+            try:
+                self.operations.send_input(
+                    InputOptions(
+                        port=self.port,
+                        action=wire if isinstance(wire, dict) else {},
+                        config=self._effective_input_config_dict(),
+                        focus=focus,
+                    )
+                )
+            except Exception as exc:
+                raise BridgeError(f"sending host input: {exc}") from exc
+        bridge_action = {} if mode == "host" else wire
         self._client().act(
-            seq, to_wire(action), ticks=ticks, timeout=self.spec.step_timeout_s
+            seq, bridge_action, ticks=ticks, timeout=self.spec.step_timeout_s
         )
         self._seq = seq
         return seq
@@ -180,6 +244,7 @@ class BridgeAdapter:
         return self._connection.detach() if self._connection is not None else None
 
     def close(self) -> dict[str, Any] | None:
+        self._release_host_input()
         if self._connection is not None:
             result = self._connection.close()
             if result is None or result.get("terminal_state") == CLEAN:

@@ -36,8 +36,9 @@ not a start state.
 - `vidyagym qualify` (`spec_drives_world`) resets with the specs for two seeds: the fingerprints
   must differ and `info.built` must match what was sent.
 - Reset after success, after failure, and mid-episode; the first observation must match each time.
-- If the task defines `start_matches(state)` (returns True, or what differs), `vidyagym trace
-  verify` checks every recorded reset with it, so configurable starts (a deck, a loadout, a
-  level) are proven to have been built as asked.
+- Define `start_matches(state)` on the task (returns `True`, or a string explaining what differs):
+  both `vidyagym qualify` (`reset` check on cold boot) and `vidyagym trace verify` check every
+  reset with it, so unready menus, missing entities, or misconfigured starts (a deck, a loadout,
+  a level) fail immediately.
 - `vidyagym qualify` always runs the fingerprint check. It runs determinism checks only if
   `hello` claims `deterministic: true`, so claim it only if repeated runs really match.

@@ -9,19 +9,21 @@ Timing: `step_hz` 10, `until: ready` (from defaults → manifest). Host: macos a
 
 | Measurement | p50 (ms) | p99 (ms) | steps |
 |---|---|---|---|
-| `inference_duration` | 0.1 | 0.4 | 120 |
-| `join_duration` | 198.9 | 1079.3 | 120 |
-| `send_control_duration` | 2.3 | 7.4 | 120 |
-| `get_obs_duration` | 96.9 | 977.7 | 120 |
-| `step_duration` | 199.4 | 1079.8 | 120 |
-| `time_step_duration` | 199.5 | 1084.2 | 118 |
-| `frame_age` | -13.2 | -10.0 | 120 |
-| `frame_interval` | 4.4 | 6.5 | 120 |
-| `distinct_frames` | 45 | 290.88 | 118 |
-| `obs_age` | 75.5 | 172.1 | 120 |
+| `inference_duration` | 0.1 | 0.2 | 120 |
+| `join_duration` | 210.7 | 2116.6 | 120 |
+| `send_control_duration` | 2.2 | 6.6 | 120 |
+| `get_obs_duration` | 106.5 | 2009.9 | 120 |
+| `step_duration` | 211.2 | 2117.2 | 120 |
+| `time_step_duration` | 211.3 | 2114.2 | 117 |
+| `frame_age` | -13.5 | -10.6 | 120 |
+| `frame_interval` | 4.2 | 6.0 | 120 |
+| `distinct_frames` | 51 | 502.84 | 117 |
+| `obs_age` | 80.9 | 128.7 | 120 |
 
 ## Saved rollouts
 
 | File | Environment | Episodes | Steps | Timing | trace verify |
 |---|---|---|---|---|---|
-| `evidence/traces/random.jsonl` | `balatro/full_run` | 1 | 50 | defaults → manifest | passed |
+| `evidence/runs/balatro-full_run-seed0-2.json` | `balatro/full_run` | 1 | 9 | defaults → manifest | passed |
+| `evidence/runs/balatro-full_run-seed0.json` | `balatro/full_run` | 1 | 1 | defaults → manifest | passed |
+| `evidence/runs/balatro-full_run-seed1.json` | `balatro/full_run` | 1 | 12 | defaults → manifest | passed |

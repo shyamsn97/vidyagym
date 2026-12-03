@@ -6,6 +6,7 @@ ended); wrap the environment in `vidyagym.wrappers.Record` to keep its trace.
 
 from __future__ import annotations
 
+import math
 import struct
 import time
 import zlib
@@ -27,6 +28,8 @@ class Episode:
     fingerprint: str | None = None
     actions: list[Any] = field(default_factory=list)
     rewards: list[float] = field(default_factory=list)
+    reward_term_totals: dict[str, float] = field(default_factory=dict)
+    reward_term_hits: dict[str, int] = field(default_factory=dict)
     progress: list[float] = field(default_factory=list)
     success: bool = False
     terminated: bool = False
@@ -94,12 +97,22 @@ class Rollout:
         reward = float(reward)
         episode.actions.append(action)
         episode.rewards.append(reward)
+        for term, val in (info.get("reward_terms") or {}).items():
+            fval = float(val)
+            episode.reward_term_totals[term] = (
+                episode.reward_term_totals.get(term, 0.0) + fval
+            )
+            if not math.isclose(fval, 0.0):
+                episode.reward_term_hits[term] = episode.reward_term_hits.get(term, 0) + 1
         episode.info = info
         if info.get("progress") is not None:
             episode.progress.append(float(info["progress"]))
         if terminated or truncated:
             episode.terminated, episode.truncated = bool(terminated), bool(truncated)
-            episode.success = bool(terminated and info.get("success"))
+            clean_end = bool(
+                terminated or (truncated and info.get("truncation_reason") == "time_limit")
+            )
+            episode.success = bool(clean_end and info.get("success"))
             episode.reason = info.get("terminal_reason") or info.get("truncation_reason")
             if truncated and info.get("truncation_reason") != "time_limit":
                 episode.error = str(info.get("error", episode.reason))

@@ -18,7 +18,6 @@ from typing import Any
 import gymnasium as gym
 import numpy as np
 
-from vidyagym.integrity import sha256_file
 from vidyagym.gym.codec import to_wire
 from vidyagym.gym.env import ENV_INFO
 from vidyagym.gym.traces.format import frame_hash, frames_path, header, strip_pixels
@@ -283,7 +282,10 @@ class Record(_Forward):
         episode["rewards"].append(float(reward))
         reason = info.get("terminal_reason") or info.get("truncation_reason")
         if terminated or truncated:
-            episode["success"] = bool(terminated and info.get("success"))
+            clean_end = bool(
+                terminated or (truncated and info.get("truncation_reason") == "time_limit")
+            )
+            episode["success"] = bool(clean_end and info.get("success"))
             episode["reason"] = reason
         line = {
             "type": "step",
@@ -356,15 +358,14 @@ class Record(_Forward):
         )
         if frames:
             np.savez_compressed(frames_path(path), **frames)
-        entry = {
-            "file": path.name,
-            "environment": self.environment,
-            "code": self.code,
-            "options": self.options,
-            "sha256": sha256_file(path),
-        }
-        with (path.parent / RUN_LOG).open("a", encoding="utf-8") as log:
-            log.write(json.dumps(entry) + "\n")
+        from vidyagym.gym.evidence import RunStore
+
+        RunStore(path.parent).append(
+            path,
+            environment=self.environment,
+            code=self.code,
+            options=self.options,
+        )
         self.saved.append(path)
         return path
 

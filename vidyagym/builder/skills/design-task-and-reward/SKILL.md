@@ -68,8 +68,9 @@ different worlds (`spec_drives_world`).
 ## Text observation
 
 `describe(state)` turns the state into the `text` observation, next to the `pixels` frame. Say
-what a player needs to act: where they are, what is ahead, how far the goal is. It is what you
-read when you play the task in `vidyagym session`, so if you can't play from it, it's not enough.
+what a player needs to act: where they are, what is ahead, how far the goal is. It is what a
+text/VLM policy (like `--policy jev`) or human debugger reads, so if you can't act from it,
+it's not enough.
 
 ```python
     def describe(self, state):
@@ -118,13 +119,21 @@ from progress so density follows from progress resolution:
 Return named `reward_terms`; the env sums them and reports them in `info`. Set `terminated` for
 success or failure with a `reason`; leave time limits to `max_steps` (truncation).
 
+## Start-state verification (`start_matches`)
+
+Implement `start_matches(state) -> bool | str` on every task so cold-boot unready states (main
+menu, dead player, 0 spawned entities, wrong map/level) fail `reset` immediately with an
+actionable reason instead of silently passing `reset` and failing 5 minutes later in validity
+rollouts. Both `vidyagym qualify` (`reset` check) and `vidyagym trace verify` call
+`start_matches(state)`.
+
 ## Checking it
 
-Play the task yourself with `vidyagym session` and then run `vidyagym qualify` (see
-`vidyagym-qualify-environment`): doing nothing earns nothing, random play sees a dense reward
-without winning too often, and your recorded win out-earns every episode that didn't win. Never
-write a solver or a scripted controller. When a check fails, fix the reward, `describe`, or the
-course at the place it names.
+Run `vidyagym qualify` (see `vidyagym-qualify-environment`): doing nothing earns nothing, and
+random play sees finite varying rewards with **at least some positive reward** (negative
+costs/penalties alone fail `random_signal`). Do NOT hand-code a winning policy or play by hand —
+real RL/VLA training evaluates solvability. When a check fails, fix the reward, `start_matches`,
+`describe`, or reset at the place it names.
 
 Record a short random trace (`vidyagym record <id>/<task> --out evidence/traces/random.jsonl`) so
 `pytest` can replay the task offline.

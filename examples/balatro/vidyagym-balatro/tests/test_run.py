@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from vidyagym_balatro.plugin import ACTION_SPACE, OBSERVATION_SPACE
-from vidyagym_balatro.tasks import FullRun, PHASE_HAND, PHASE_SHOP
+from vidyagym_balatro.tasks import PHASE_BLIND, PHASE_BUSY, PHASE_HAND, PHASE_SHOP, FullRun
 
 
 def test_default_is_a_standard_run():
@@ -56,8 +56,22 @@ def _observation(phase, hand_count=0, **extra):
 
 def test_legal_actions_in_hand_and_shop():
     task = FullRun()
-    moves = task.legal_actions(_observation(PHASE_HAND, hand_count=8))
-    plays = [k for k in moves if k.startswith("play_")]
-    assert len(plays) == 218 and all(moves[k][0] in ACTION_SPACE for k in moves)
+    observation = _observation(PHASE_HAND, hand_count=8)
+    moves = task.legal_actions(observation)
+    assert sorted(k for k in moves if k.startswith("toggle_")) == [f"toggle_{t}" for t in range(8)]
+    assert "play" not in moves and all(moves[k][0] in ACTION_SPACE for k in moves)
+    observation["state"]["hand"][2][14] = 1
+    moves = task.legal_actions(observation)
+    assert moves["toggle_2"][1].startswith("deselect") and "play" in moves and "discard" in moves
     shop = task.legal_actions(_observation(PHASE_SHOP))
     assert "end_shop" in shop
+
+
+def test_start_matches_rejects_unready_states():
+    task = FullRun(dollars=12, jokers=["j_joker"])
+    task.reset_options(0)
+    ready = _observation(PHASE_BLIND, ante=1, win_ante=8, stake=1, dollars=12, joker_count=1, deck_count=52)["state"]
+    assert task.start_matches(ready) is True
+    menu = dict(ready, phase=PHASE_BUSY, joker_count=0, deck_count=0)
+    verdict = task.start_matches(menu)
+    assert isinstance(verdict, str) and "phase" in verdict and "joker_count" in verdict

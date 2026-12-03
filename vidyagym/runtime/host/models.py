@@ -53,6 +53,17 @@ class CaptureReply(HostModel):
     window: dict[str, Any]
 
 
+class InputRequest(PackageRequest):
+    port: int | None = None
+    action: dict[str, Any] = Field(default_factory=dict)
+    config: dict[str, Any] = Field(default_factory=dict)
+    focus: bool = False
+
+
+class ReleaseInputRequest(PackageRequest):
+    port: int | None = None
+
+
 class InstanceRequest(HostModel):
     instance: str
 
@@ -101,6 +112,7 @@ __all__ = [
     "CaptureRequest",
     "EmptyRequest",
     "HostModel",
+    "InputRequest",
     "InstallModRequest",
     "InstanceReply",
     "InstanceRequest",
@@ -110,6 +122,7 @@ __all__ = [
     "LogsRequest",
     "PackageRequest",
     "PathRequest",
+    "ReleaseInputRequest",
     "RuntimeRequest",
     "ScanRequest",
 ]

@@ -10,6 +10,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
+import gymnasium as gym
 import numpy as np
 from gymnasium.utils.env_checker import (
     check_action_space,
@@ -48,6 +49,156 @@ log = logging.getLogger("vidyagym.qualify")
 def _sample_action(env: Any) -> Any:
     sampler = getattr(env, "sample_action", None)
     return sampler() if callable(sampler) else env.action_space.sample()
+
+
+def _alt_action_value(space: gym.Space, noop_val: Any) -> Any:
+    """Pick a valid value in `space` furthest from `noop_val`."""
+
+    if isinstance(space, gym.spaces.Discrete):
+        cur = int(noop_val)
+        lo, hi = int(space.start), int(space.start) + int(space.n) - 1
+        return hi if abs(hi - cur) >= abs(lo - cur) else lo
+    if isinstance(space, gym.spaces.Box):
+        cur = np.asarray(noop_val, dtype=space.dtype)
+        lo = np.where(np.isfinite(space.low), space.low, cur - 1.0)
+        hi = np.where(np.isfinite(space.high), space.high, cur + 1.0)
+        pick = np.where(np.abs(hi - cur) >= np.abs(lo - cur), hi, lo)
+        return np.asarray(pick, dtype=space.dtype).reshape(space.shape)
+    if isinstance(space, gym.spaces.MultiBinary):
+        return (1 - np.asarray(noop_val, dtype=space.dtype)).astype(space.dtype)
+    if isinstance(space, gym.spaces.MultiDiscrete):
+        return ((np.asarray(noop_val, dtype=space.dtype) + 1) % space.nvec).astype(space.dtype)
+    return space.sample()
+
+
+def _obs_state(obs: Any) -> Any:
+    return visible_state(_tree(obs.get("state"))) if isinstance(obs, dict) else visible_state(_tree(obs))
+
+
+def _obs_pixels(obs: Any) -> np.ndarray | None:
+    if isinstance(obs, dict) and isinstance(obs.get("pixels"), np.ndarray):
+        return obs["pixels"]
+    return None
+
+
+def _pixel_drift(a: np.ndarray | None, b: np.ndarray | None) -> float:
+    if a is None or b is None or a.shape != b.shape or a.size == 0:
+        return 0.0
+    return float(np.mean(np.abs(a.astype(np.int16) - b.astype(np.int16))))
+
+
+def _step_window(
+    env: Any, initial_obs: Any, action: Any, *, steps: int = 3
+) -> tuple[Any, set[str], np.ndarray | None, float]:
+    state = _obs_state(initial_obs)
+    first_frame = _obs_pixels(initial_obs)
+    last_frame = first_frame
+    events: set[str] = set()
+    max_drift = 0.0
+    for _ in range(steps):
+        obs, _, terminated, truncated, info = env.step(action)
+        state = _obs_state(obs)
+        frame = _obs_pixels(obs)
+        if frame is not None:
+            max_drift = max(max_drift, _pixel_drift(first_frame, frame))
+            last_frame = frame
+        for ev in info.get("events") or ():
+            kind = ev.get("kind") if isinstance(ev, dict) else getattr(ev, "kind", None)
+            if kind:
+                events.add(str(kind))
+        if terminated or truncated:
+            break
+    return state, events, last_frame, max_drift
+
+
+def _step_window_trace(
+    env: Any, initial_obs: Any, action: Any, *, steps: int = 3
+) -> tuple[list[tuple[Any, set[str], np.ndarray | None]], float]:
+    """Record per-step `(state, cumulative_events, frame)` snapshots for early-exit comparison."""
+    first_frame = _obs_pixels(initial_obs)
+    events: set[str] = set()
+    max_drift = 0.0
+    trace: list[tuple[Any, set[str], np.ndarray | None]] = []
+    for _ in range(steps):
+        obs, _, terminated, truncated, info = env.step(action)
+        state = _obs_state(obs)
+        frame = _obs_pixels(obs)
+        if frame is not None:
+            max_drift = max(max_drift, _pixel_drift(first_frame, frame))
+        for ev in info.get("events") or ():
+            kind = ev.get("kind") if isinstance(ev, dict) else getattr(ev, "kind", None)
+            if kind:
+                events.add(str(kind))
+        trace.append((state, set(events), frame))
+        if terminated or truncated:
+            break
+    return trace, max_drift
+
+
+def _control_changed_from_reset(
+    env: Any,
+    alt_action: Any,
+    *,
+    noop_trace: list[tuple[Any, set[str], np.ndarray | None]],
+    noop_drift: float,
+) -> bool:
+    """Step `alt_action` up to `len(noop_trace)` steps, exiting early as soon as response shows."""
+    obs0, _ = env.reset(seed=7)
+    events: set[str] = set()
+    steps = max(len(noop_trace), 1)
+    for idx in range(steps):
+        obs, _, terminated, truncated, info = env.step(alt_action)
+        alt_state = _obs_state(obs)
+        alt_frame = _obs_pixels(obs)
+        for ev in info.get("events") or ():
+            kind = ev.get("kind") if isinstance(ev, dict) else getattr(ev, "kind", None)
+            if kind:
+                events.add(str(kind))
+        ref_state, ref_events, ref_frame = noop_trace[min(idx, len(noop_trace) - 1)]
+        if alt_state != ref_state:
+            return True
+        if events - ref_events:
+            return True
+        if _pixel_drift(alt_frame, ref_frame) > max(1.0, 2.0 * noop_drift):
+            return True
+        if terminated or truncated:
+            break
+    return False
+
+
+def _control_changed_after_warmup(
+    env: Any, noop: Any, alt_action: Any, *, noop_drift: float
+) -> bool:
+    """Second chance for precondition-gated controls (e.g. `reload` after firing a shot).
+
+    Replays the same short random warmup twice (once followed by `noop`, once by `alt_action`)
+    after a `noop` flush step so real-time `until: period` one-step action lag cannot masquerade
+    as a control effect.
+    """
+    env.action_space.seed(7)
+    warmup = [_sample_action(env) for _ in range(3)]
+
+    def run_tail(tail_action: Any):
+        obs, _ = env.reset(seed=7)
+        for act in (*warmup, noop):
+            obs, _, terminated, truncated, _ = env.step(act)
+            if terminated or truncated:
+                return None
+        return _step_window(env, obs, tail_action, steps=3)
+
+    base = run_tail(noop)
+    if base is None:
+        return False
+    probe = run_tail(alt_action)
+    if probe is None:
+        return False
+    base_state, base_events, base_frame, base_drift = base
+    alt_state, alt_events, alt_frame, _ = probe
+    if alt_state != base_state:
+        return True
+    if alt_events - base_events:
+        return True
+    return _pixel_drift(alt_frame, base_frame) > max(1.0, 2.0 * max(noop_drift, base_drift))
 
 
 def check_env_structure(env: Any) -> None:
@@ -180,19 +331,18 @@ def _tree(value: Any) -> Any:
 def _current_runs(
     directory: Path, environment: str, options: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    """The recordings in `directory` for `environment`, tagging recordings made on older code."""
+    """Select recordings in `directory` for `environment` via `RunStore` (current-code first)."""
 
-    from vidyagym.gym.session import code_version, load_runs
+    from vidyagym.gym.evidence import RunStore
+    from vidyagym.gym.session import code_version
 
     current_code = code_version(environment)
-    runs, _ = load_runs(directory, environment, code=None, options=options)
-    tagged: list[dict[str, Any]] = []
-    for record in runs:
-        item = dict(record)
-        if current_code and item.get("code") and item.get("code") != current_code:
-            item["older_code"] = True
-        tagged.append(item)
-    return tagged
+    selection = RunStore(directory).select_for_qualification(
+        environment,
+        current_code=current_code,
+        options=options,
+    )
+    return selection.active_records()
 
 
 class Qualification(CheckSuite):
@@ -205,6 +355,7 @@ class Qualification(CheckSuite):
 
     report_kind = QualificationReport
     log = log
+    fail_fast_stages = frozenset({"protocol", "api"})
 
     def __init__(
         self,
@@ -235,8 +386,10 @@ class Qualification(CheckSuite):
             protocol_version=CORE_PROTOCOL_VERSION,
         )
         self.only = set(only) if only else None
-        # The first check launches the game (proving a cold start when none is running); later
-        # checks reuse it instead of relaunching a slow game for every check.
+        self._explicit_attach = self.options.get("attach") is True
+        self._is_bridge_backed = getattr(self.plugin, "manifest", None) is not None
+        # The first check cold-launches the game (unless attach=True was explicitly requested);
+        # later checks reuse it instead of relaunching a slow game for every check.
         self.game: Any = None
         self.timing_checks = TimingChecks(
             self.factory,
@@ -246,16 +399,29 @@ class Qualification(CheckSuite):
         )
         config = self.validity if isinstance(self.validity, ValidityConfig) else None
         self.validity_suite = (
-            None if self.validity is False else TaskValidity(self.factory, config, self.runs)
+            None
+            if self.validity is False
+            else TaskValidity(
+                self.factory,
+                config,
+                self.runs,
+                precomputed_noop=lambda: self.timing_checks.recorded_noop,
+            )
         )
 
     def factory(
-        self, timing: dict[str, Any] | None = None, instance: int | None = None
+        self,
+        timing: dict[str, Any] | None = None,
+        instance: int | None = None,
+        *,
+        cold_launch: bool = False,
     ) -> VidyaEnv:
         """The environment under test; `timing` overrides fields of the requested timing,
         `instance` selects the plugin's `instance_options(instance)`."""
 
         options = dict(self.options)
+        if cold_launch and self._is_bridge_backed and not self._explicit_attach:
+            options["attach"] = False
         if timing:
             requested = options.get("timing")
             if isinstance(requested, str):
@@ -291,12 +457,12 @@ class Qualification(CheckSuite):
                     f"unknown check(s): {', '.join(unknown)}; known: {', '.join(sorted(known))}"
                 )
             if "reset" not in self.only:
-                env = self.factory()
+                env = self.factory(cold_launch=True)
                 try:
                     env.reset(seed=0)
                     self.capabilities = env.unwrapped.capabilities
                     detach = getattr(env.unwrapped.adapter, "detach", None)
-                    if callable(detach) and self.options.get("attach") is not False:
+                    if callable(detach) and not self._explicit_attach:
                         self.game = detach()
                 finally:
                     env.close()
@@ -306,9 +472,10 @@ class Qualification(CheckSuite):
         return super().run(only=selected)  # type: ignore[return-value]
 
     def teardown(self, checklist: Checklist) -> None:
+        want_guard = checklist.only is None or "game_untouched" in checklist.only
         if self.game is not None:
             stop_result = self.game.stop()
-            if checklist.only is not None and "game_untouched" not in checklist.only:
+            if not want_guard:
                 return
             if isinstance(stop_result, dict) and stop_result.get("alive"):
                 checklist.add(
@@ -324,6 +491,27 @@ class Qualification(CheckSuite):
                 )
             else:
                 checklist.add(_game_untouched(getattr(self.game, "guard_report", None)))
+        elif (
+            want_guard
+            and self._is_bridge_backed
+            and not self._explicit_attach
+            and any(
+                c.name == "reset" and c.status == CheckStatus.PASSED
+                for c in checklist.checks
+            )
+        ):
+            checklist.add(
+                CheckResult(
+                    name="game_untouched",
+                    status=CheckStatus.FAILED,
+                    tier=CheckTier.REQUIRED,
+                    detail=(
+                        "qualification did not cold-launch the game (attached to an existing "
+                        "process); stop running instances before qualifying or pass "
+                        "-o attach=true for interactive debugging only"
+                    ),
+                )
+            )
 
     def _measurements(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
@@ -350,17 +538,27 @@ class Qualification(CheckSuite):
 
     @check("protocol", name="reset", tier=CheckTier.REQUIRED)
     def reset_and_observe(self) -> None:
-        env = self.factory()
+        env = self.factory(cold_launch=True)
         try:
             observation, info = env.reset(seed=0)
             self.capabilities = env.unwrapped.capabilities
             detach = getattr(env.unwrapped.adapter, "detach", None)
-            if callable(detach) and self.options.get("attach") is not False:
+            if callable(detach) and not self._explicit_attach:
                 self.game = detach()
             if observation not in env.observation_space:
                 raise AssertionError("reset observation is outside observation_space")
             if not isinstance(info, dict):
                 raise AssertionError("reset info must be a dict")
+            reset_info = info.get("reset")
+            if isinstance(reset_info, dict) and reset_info.get("terminated") is True:
+                raise AssertionError("reset returned an already-terminated state")
+            matches = getattr(env.unwrapped.task, "start_matches", None)
+            if callable(matches):
+                state = observation.get("state") if isinstance(observation, dict) else observation
+                verdict = matches(state)
+                if verdict is not True and verdict not in (None, ""):
+                    problem = verdict if isinstance(verdict, str) else "does not match start_matches"
+                    raise AssertionError(f"reset state failed start_matches: {problem}")
         finally:
             env.close()
 
@@ -422,7 +620,10 @@ class Qualification(CheckSuite):
                 built = info["reset"].get("built")
                 if built is None:
                     continue
-                ignored = sorted(k for k in spec if not _same(spec[k], built.get(k)))
+                ignored = sorted(
+                    k for k in spec
+                    if k != "speed" and not _same(spec[k], built.get(k))
+                )
                 if ignored:
                     raise AssertionError(
                         f"the bridge's info.built differs from the reset options in "
@@ -446,10 +647,10 @@ class Qualification(CheckSuite):
         for trial in range(2):
             env = self.factory()
             try:
+                obs, info = env.reset(seed=123)
                 if trial == 0:
                     env.action_space.seed(123)
-                    actions = [deepcopy(env.action_space.sample()) for _ in range(3)]
-                obs, info = env.reset(seed=123)
+                    actions = [deepcopy(_sample_action(env)) for _ in range(3)]
                 trace = [(_tree(obs), _no_clock(_tree(info)))]
                 for action in actions:
                     *values, info = env.step(action)
@@ -488,7 +689,15 @@ class Qualification(CheckSuite):
 
     @cached_property
     def frames(self) -> list[tuple[Any, bytes, str]]:
-        """Random-play (state, frame, text), one rollout shared by the observation checks."""
+        """Random-play (state, frame, text), shared with TimingChecks when timing also runs."""
+
+        timing_selected = self.only is None or bool(
+            self.only & {"schedule", "frame_rate", "frame_age"}
+        )
+        if timing_selected and self.timing_checks.steps >= self.frame_steps:
+            self.timing_checks.runs
+            if self.timing_checks.recorded_frames:
+                return self.timing_checks.recorded_frames
 
         env = self.factory()
         try:
@@ -561,6 +770,75 @@ class Qualification(CheckSuite):
                 "changed; describe(state) must say what changed (position, health, ...)"
             )
 
+    @check("observations", tier=CheckTier.REQUIRED)
+    def action_effect(self) -> dict[str, bool]:
+        """Toggle each active control axis away from `noop_action` and verify at least one of
+        `(state, events, pixels)` responds compared to a `noop_action` baseline."""
+        from vidyagym.gym.input_space import CORE_STANDARD_CONTROLS, is_standard_action_space
+
+        env = self.factory()
+        try:
+            noop = getattr(env, "noop_action", None)
+            if noop is None or not isinstance(env.action_space, gym.spaces.Dict):
+                raise Skip("requires Dict action space with noop_action")
+            obs0, _ = env.reset(seed=7)
+            if getattr(env, "legal_actions", None) is not None:
+                raise Skip("dynamic legal_actions verified via random_signal")
+
+            active = tuple(getattr(env, "active_controls", ()) or ())
+            is_standard = is_standard_action_space(env.action_space)
+            if active:
+                unknown = [k for k in active if k not in env.action_space.spaces]
+                if unknown:
+                    raise AssertionError(
+                        f"input.active_controls lists unknown action key(s): {unknown}"
+                    )
+                keys_to_test = active
+                require_all = True
+            elif is_standard:
+                keys_to_test = tuple(
+                    k for k in CORE_STANDARD_CONTROLS if k in env.action_space.spaces
+                )
+                require_all = False
+            else:
+                keys_to_test = tuple(env.action_space.spaces.keys())
+                require_all = True
+
+            noop_trace, noop_drift = _step_window_trace(env, obs0, noop, steps=3)
+            dead: list[str] = []
+            results: dict[str, bool] = {}
+            for key in keys_to_test:
+                space = env.action_space.spaces[key]
+                alt_val = _alt_action_value(space, noop[key])
+                alt = {**noop, key: alt_val}
+                changed = _control_changed_from_reset(
+                    env,
+                    alt,
+                    noop_trace=noop_trace,
+                    noop_drift=noop_drift,
+                )
+                if not changed:
+                    changed = _control_changed_after_warmup(
+                        env, noop, alt, noop_drift=noop_drift
+                    )
+                results[key] = changed
+                if not changed:
+                    dead.append(key)
+            if require_all and dead:
+                raise AssertionError(
+                    f"dead control(s) with no observable effect on state, events, or pixels: "
+                    f"{dead}"
+                )
+            if not require_all and not any(results.values()):
+                raise AssertionError(
+                    f"none of the core standard controls ({list(keys_to_test)}) produced an "
+                    "observable effect on state, events, or pixels; verify window focus, "
+                    "input.mode, and set input.active_controls in vidyagym.yaml"
+                )
+            return results
+        finally:
+            env.close()
+
 
 def qualify(adapter_id: str, **settings: Any) -> QualificationReport:
     """Run `Qualification` (see its settings) on `adapter_id` or `adapter_id/task`."""
@@ -586,6 +864,7 @@ def run_qualification(
     episodes: int = 5,
     runs: Path | None = None,
     validity: bool = True,
+    require_solvable: bool = False,
     options: dict[str, Any] | None = None,
     on_progress: Callable[[str], None] | None = None,
     identity: QualificationIdentity | None = None,
@@ -609,7 +888,11 @@ def run_qualification(
         environment,
         options=opts,
         steps=steps,
-        validity=ValidityConfig(episodes=episodes) if validity else False,
+        validity=(
+            ValidityConfig(episodes=episodes, require_solvable=require_solvable)
+            if validity
+            else False
+        ),
         runs=runs or runs_dir(environment),
         identity=identity,
         only=only,

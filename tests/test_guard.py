@@ -151,3 +151,23 @@ def test_guard_prioritizes_mutable_configs_over_asset_object_blobs(tmp_path, mon
     assert (game / "options.txt").read_text() == "fov:0.0\n"
     assert report["unrestorable"] == []
 
+
+def test_guard_skips_backing_up_immutable_media_assets_but_detects_mutation(tmp_path, monkeypatch):
+    monkeypatch.setattr(guard_module, "BACKUP_LIMIT", 64)
+    game = tmp_path / "cs2"
+    (game / "content").mkdir(parents=True)
+    for i in range(4):
+        (game / "content" / f"tex_{i}.vtex_c").write_bytes(b"v" * 32)
+        (game / "content" / f"pak_{i}.vpk").write_bytes(b"p" * 32)
+    (game / "gameinfo.gi").write_text("searchpaths { }\n")
+
+    guard = Guard.take(tmp_path / "g", [game], game)
+    assert not (tmp_path / "g" / "backup" / "0" / "content" / "tex_0.vtex_c").exists()
+    os.utime(game / "gameinfo.gi", (1, 1))
+    (game / "gameinfo.gi").write_text("modified\n")
+    (game / "content" / "tex_0.vtex_c").write_bytes(b"changed" * 10)
+
+    report = guard.restore(settle=0)
+    assert (game / "gameinfo.gi").read_text() == "searchpaths { }\n"
+    assert report["unrestorable"] == [str(game / "content" / "tex_0.vtex_c")]
+

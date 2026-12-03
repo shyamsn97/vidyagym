@@ -149,7 +149,6 @@ def test_cli_harnesses_skills_and_build_dry_run(tmp_path):
             str(ws),
             "--harness",
             "pi",
-            "--hands-off",
             "--dry-run",
             "--json",
         ],
@@ -157,4 +156,6 @@ def test_cli_harnesses_skills_and_build_dry_run(tmp_path):
     assert dry.exit_code == 0, dry.stdout
     payload = json.loads(dry.stdout)
     assert payload["harness"] == "pi"
-    assert payload["command"] == ["pi", "-p", prompt]
+    assert payload["workflow"] == "default"
+    assert payload["stages"] == ["build", "audit", "verify", "package"]
+    assert payload["action"] == "create"

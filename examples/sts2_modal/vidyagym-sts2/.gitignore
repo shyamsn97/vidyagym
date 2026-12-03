@@ -1,0 +1,11 @@
+.vidyagym/
+build/
+run/
+.gradle/
+bin/
+obj/
+*.log
+__pycache__/
+*.egg-info/
+.venv/
+bridge/out/

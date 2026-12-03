@@ -1,0 +1,20 @@
+name: with-train
+extends: default
+description: "Default build pipeline plus RL training verification after packaging."
+
+insert_after:
+  package:
+    - id: train
+      uses: train
+      uses_llm: false
+      description: "Verify RL learnability via Stable-Baselines3 `vidyagym train`."
+      config:
+        algo: auto
+        obs_mode: auto
+        arch: auto
+        steps: 2000
+        eval_every: 1000
+        eval_episodes: 3
+        baseline_episodes: 3
+        num_envs: 1
+        require_positive_return: false

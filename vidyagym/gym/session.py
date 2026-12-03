@@ -19,9 +19,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from vidyagym.integrity import sha256_file
 from vidyagym.gym.rollout import Episode, Rollout, write_png
-from vidyagym.gym.wrappers import RUN_LOG, Record, next_record_path
+from vidyagym.gym.wrappers import Record, next_record_path
 
 SESSION_DIR = Path(".vidyagym/session")
 
@@ -73,6 +72,7 @@ class Session:
         options: dict[str, Any],
         directory: str,
         label: str = "session",
+        speed: float | None = None,
     ):
         from vidyagym._version import __version__
 
@@ -81,6 +81,7 @@ class Session:
         self.directory = Path(directory)
         self.recorded_by = f"vidyagym {label} {__version__}"
         self.options = options
+        self.speed = speed
         self.code = code_version(environment)
         self.env = self._make()
         self.rollout = Rollout(self.env)
@@ -90,7 +91,7 @@ class Session:
         from vidyagym.gym.api import make
 
         return Record(
-            make(self.environment, record=False, **self.options),
+            make(self.environment, record=False, speed=self.speed, **self.options),
             self.record.parent,
             environment=self.environment,
             code=self.code,
@@ -281,32 +282,10 @@ def load_runs(
     A run made with other package code or other options (when `code`/`options` are given)
     proves nothing about this environment and is skipped; a missing or changed file is flagged.
     """
+    from vidyagym.gym.evidence import RunStore
 
-    logged: dict[str, dict[str, Any]] = {}
-    path = directory / RUN_LOG
-    if path.is_file():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            entry = json.loads(line)
-            if entry["environment"] == environment:
-                logged[entry["file"]] = entry
-    outdated = [
-        name
-        for name, entry in logged.items()
-        if (code is not None and entry.get("code") != code)
-        or (options is not None and entry.get("options", {}) != options)
-    ]
-    for name in outdated:
-        del logged[name]
-    runs = []
-    for name, entry in logged.items():
-        file = directory / name
-        if not file.is_file():
-            runs.append({"file": name, "problem": "is missing"})
-        elif sha256_file(file) != entry["sha256"]:
-            runs.append({"file": name, "problem": "was changed after it was recorded"})
-        else:
-            runs.append({**json.loads(file.read_text(encoding="utf-8")), "file": name})
-    return runs, len(outdated)
+    loaded, skipped = RunStore(directory).load(environment, code=code, options=options)
+    return [run.to_record() for run in loaded], skipped
 
 
 def serve(config: dict[str, Any]) -> None:
@@ -429,6 +408,7 @@ def play_environment(
     seed: int = 0,
     episodes: int = 1,
     max_steps: int | None = None,
+    speed: float | None = None,
     record: Path | None = None,
     options: dict[str, Any] | None = None,
     echo: Callable[[str], None] = lambda _line: None,
@@ -447,6 +427,7 @@ def play_environment(
         options or {},
         tempfile.mkdtemp(prefix="vidyagym-play-"),
         label="play",
+        speed=speed,
     )
     try:
         if segments is not None:

@@ -181,8 +181,14 @@ VidyaGym's built-in factory is `vidyagym.gym.policies.jev:jev`. It uses Decision
 `JevActionClient` and the TypeSafe SDK:
 
 ```bash
-pip install "jevgym[jev]"
+pip install "vidyagym[jev]"
 vidyagym play sts2/combat --policy jev --seed 3 --episodes 3 --max-steps 500
+```
+
+You can also pass any observation-only Python baseline policy factory (`def make_policy(env): return lambda obs: ...`) with zero extra dependencies:
+
+```bash
+vidyagym play sts2/combat --policy path/to/baseline.py:make_policy --episodes 3
 ```
 
 It's cheaper because each hand-played step is a full Claude Code turn that re-reads the agent's whole

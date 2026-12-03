@@ -119,7 +119,7 @@ end
 
 -- Settings arrive one value per command (the console passes only a few arguments):
 --   vg_set <key> <value>   hero, opponent, difficulty, spawn_x, spawn_y, enemy_spawn_x,
---                          enemy_spawn_y, pregame, remove_neutrals, side_lanes
+--                          enemy_spawn_y, pregame, remove_neutrals, side_lanes, auto_attack
 --   vg_add <key> <value>   list values: abilities (action slots 1..4), build, items
 --   vg_go <tag>            apply them; <tag> is echoed back so the helper can match replies
 local REQUIRED = {"hero", "opponent", "difficulty", "spawn_x", "spawn_y", "enemy_spawn_x", "enemy_spawn_y", "pregame"}
@@ -152,6 +152,7 @@ function VidyaGym:OnGo(tag)
   cfg.enemy_spawn = {cfg.enemy_spawn_x, cfg.enemy_spawn_y}
   cfg.remove_neutrals = cfg.remove_neutrals == "1"
   cfg.side_lanes = cfg.side_lanes == "1"
+  cfg.auto_attack = cfg.auto_attack == "1"
   cfg.tag = tag
   self.config = cfg
   GameRules:GetGameModeEntity():SetCustomGameForceHero(cfg.hero)
@@ -251,6 +252,7 @@ function VidyaGym:StartMatch()
   for _, item in ipairs(cfg.items) do
     if item ~= "none" then hero:AddItemByName(item) end
   end
+  hero:SetIdleAcquire(cfg.auto_attack)
   PlayerResource:SetCameraTarget(0, hero)
   self.events = {}
   self.event_seq = 0

@@ -16,7 +16,7 @@ For each value or event you add to the bridge:
    `vidyagym run` or a short `vidyagym.make()` script that prints `obs["state"]` and
    `info["events"]` per step.
 3. Prefer native events (the game says it happened) over polling deltas. If you derive an event
-   by polling, note it in `.vidyagym/NOTES.md`.
+   by polling, note it in `notes/NOTES.md`.
 4. Add it to `state` (and to `plugin.py`) or emit it as an event with a stable `kind` and a small
    `payload`.
 

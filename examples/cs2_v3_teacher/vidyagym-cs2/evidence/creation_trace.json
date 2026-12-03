@@ -1,0 +1,429 @@
+{
+  "schema_version": 1,
+  "adapter_id": "cs2",
+  "build_run_id": "f3d9e2ae50ba4b3dac42b889179e5663",
+  "prompt": "Build gate failed with:\nIndependent code & contract review found defects:\n- Rule 2 — placement and bot liveness are assumed, not observed.**\n- `bridge/cs2_bridge.py:340-347` (`place_all`) sends `setang…;bot_place` and then sets `placed_ok = (roster count == slots)`.\n- It sets `slot_alive = [ok]*n` from the same check. The roster count comes from `listplayers`, so it shows bots exist but not where they stand or whether they are alive.\n- `state()['bots_alive']` and `['slots_ok']` (lines 237-239) are derived from those flags. `start_matches()` in `tasks.py:62-69` therefore passes on bridge bookkeeping. A failed `bot_place` still passes if the roster count is right.\n- `mark_slot_dead` (lines 154-158) clears whichever live slot is nearest the view. It never reads the killed bot's identity. Slot liveness and kills can drift apart, and so can the teacher's targets.\n- Fix:\n- Read real bot positions and alive state from the game, for example from `listplayers` or a `getpos`-style per-bot query, or a server-side script.\n- Confirm each bot is near its slot position.\n- Raise in `reset()` if any bot is not.\n- Derive `bots_alive` from observed bot health.\n\nFix these issues in bridge/ and tasks.py, run `vidyagym install` and offline `pytest -q -m 'not live'`, and leave the game stopped. Do NOT run `vidyagym qualify` — the pipeline runs cold-boot verify once review approves.\n\nFix the root cause in this same session:\n- For launch/reset/protocol/timing/control/validity failures: fix root cause, run `vidyagym install <pkg>`, offline `pytest -q -m 'not live'`, live `vidyagym bridge check <id>` until `BRIDGE OK`, then `vidyagym host stop --all`.\n- **Do NOT run `vidyagym qualify` inside repair** — the pipeline re-runs verification automatically as soon as you exit. Do NOT delete `evidence/runs/` files.\n",
+  "harness": "claude",
+  "created_at": "2026-12-03T02:24:29+0000",
+  "updated_at": "2026-12-03T02:57:44+0000",
+  "vidyagym_version": "0.1.0a0",
+  "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525",
+  "source_fingerprint": {
+    "schema_version": 1,
+    "sha256": "2a2bbee422977ae8be011b6c21482db4330765b1a84210b1e5f8aad6a892e5d4",
+    "files": [
+      {
+        "path": "bridge/cs2_bridge.py",
+        "sha256": "4e957880118844f6e69f1e01f9379cb3fbb1f2338bf5adc7f3da941875ae599f",
+        "size": 19451
+      },
+      {
+        "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+        "sha256": "679f11b2c60278582e243e5490ebe9f36f4f8a8264d6b04c6334dc06a0cc033f",
+        "size": 523
+      },
+      {
+        "path": "pyproject.toml",
+        "sha256": "51603eb535b96c11bc69eaac5108c5c0fe8091518a20e18b3d1781d4bd2a258b",
+        "size": 512
+      },
+      {
+        "path": "src/vidyagym_cs2/__init__.py",
+        "sha256": "d2f844fa65cc88742af53eaad0944922d01b9b5598d1071b226e1410324ff7d6",
+        "size": 36
+      },
+      {
+        "path": "src/vidyagym_cs2/plugin.py",
+        "sha256": "a51a89aff45cceb66d00cd82bcbb75c5876baaccc5ef1fc61c32f905af09ab97",
+        "size": 1244
+      },
+      {
+        "path": "src/vidyagym_cs2/tasks.py",
+        "sha256": "6b35454b992fc5100c05f4cb791bdaa41ebde8438d858d8176a0f684cfb87e81",
+        "size": 4026
+      },
+      {
+        "path": "src/vidyagym_cs2/teacher.py",
+        "sha256": "68aa383619862815f40e6adaaddd3b06b93be49ef21d73a1836b80fd50bf8239",
+        "size": 2053
+      },
+      {
+        "path": "tests/test_live.py",
+        "sha256": "d265addbb97c30281b450e79c96d98491cda066cd50593b7f2dd66c9aee451f5",
+        "size": 869
+      },
+      {
+        "path": "tests/test_tasks.py",
+        "sha256": "78b0c1aa7d46f125d8fe0cdd0e22792e356a290c5f6ca21253cde1afccbeb9f3",
+        "size": 891
+      },
+      {
+        "path": "vidyagym.yaml",
+        "sha256": "94c154b7e7222e978f0ab38ef118508bb23ed427890695b5b6e82384153ecdee",
+        "size": 3771
+      }
+    ],
+    "vidyagym_version": "0.1.0a0",
+    "vendor_version": "0.2.0",
+    "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525"
+  },
+  "game_fingerprint": {
+    "schema_version": 1,
+    "sha256": "903dc99dc871e15a8bcbc120e6c3d2c4bea95e052ccdcadec74627a32cec82b3",
+    "platform": "linux",
+    "steam_app": 730,
+    "steam_build_id": "0",
+    "executable": {
+      "path": "game/bin/linuxsteamrt64/cs2",
+      "sha256": "a8a299b270218ffc4cfb83eaa6c2037df5837e3bbd93f541801babf33ff5ef13",
+      "size": 155548
+    },
+    "managed_assemblies": []
+  },
+  "steps": [
+    {
+      "stage": "scaffold",
+      "timestamp": "2026-12-03T02:24:29+0000",
+      "ok": true,
+      "summary": "scaffolded cs2 (platform=linux, task=aim_botz)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-03T02:25:21+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{python}",
+        "bridge/probe.py",
+        "{game_dir}",
+        "{width}",
+        "{height}"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T02:25:21+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+          "sha256": "e02b08a6f288e7d163ef14d93b47580b800e4bdecdae5650fde394ecf57511d8",
+          "size": 400
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T02:29:56+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 2)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+          "sha256": "e02b08a6f288e7d163ef14d93b47580b800e4bdecdae5650fde394ecf57511d8",
+          "size": 400
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T02:33:16+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 3)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+          "sha256": "e02b08a6f288e7d163ef14d93b47580b800e4bdecdae5650fde394ecf57511d8",
+          "size": 400
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T02:38:13+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 4)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+          "sha256": "e02b08a6f288e7d163ef14d93b47580b800e4bdecdae5650fde394ecf57511d8",
+          "size": 400
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T02:40:45+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 5)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+          "sha256": "e02b08a6f288e7d163ef14d93b47580b800e4bdecdae5650fde394ecf57511d8",
+          "size": 400
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T02:41:45+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 6)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+          "sha256": "e02b08a6f288e7d163ef14d93b47580b800e4bdecdae5650fde394ecf57511d8",
+          "size": 400
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T02:43:14+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 7)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+          "sha256": "e02b08a6f288e7d163ef14d93b47580b800e4bdecdae5650fde394ecf57511d8",
+          "size": 400
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "rollback",
+      "timestamp": "2026-12-03T02:44:52+0000",
+      "ok": false,
+      "summary": "rolled back provisional install (budget_exhausted: timed out after 1248s)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": "budget_exhausted: timed out after 1248s"
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T02:44:54+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (committed, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+          "sha256": "e02b08a6f288e7d163ef14d93b47580b800e4bdecdae5650fde394ecf57511d8",
+          "size": 400
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T02:45:56+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (committed, gen 2)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+          "sha256": "e02b08a6f288e7d163ef14d93b47580b800e4bdecdae5650fde394ecf57511d8",
+          "size": 400
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-03T02:47:34+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{python}",
+        "bridge/cs2_bridge.py",
+        "--port",
+        "{port}",
+        "--game-dir",
+        "{game_dir}",
+        "--width",
+        "{width}",
+        "--height",
+        "{height}",
+        "--boot-map",
+        "aim_botz"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T02:47:34+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 3)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+          "sha256": "e02b08a6f288e7d163ef14d93b47580b800e4bdecdae5650fde394ecf57511d8",
+          "size": 400
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T02:49:54+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 4)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+          "sha256": "e02b08a6f288e7d163ef14d93b47580b800e4bdecdae5650fde394ecf57511d8",
+          "size": 400
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "rollback",
+      "timestamp": "2026-12-03T02:50:08+0000",
+      "ok": false,
+      "summary": "rolled back provisional install (budget_exhausted: timed out after 180s)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": "budget_exhausted: timed out after 180s"
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-03T02:53:17+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{python}",
+        "bridge/cs2_bridge.py",
+        "--port",
+        "{port}",
+        "--game-dir",
+        "{game_dir}",
+        "--width",
+        "{width}",
+        "--height",
+        "{height}",
+        "--boot-map",
+        "aim_botz"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T02:53:18+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 3)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+          "sha256": "e02b08a6f288e7d163ef14d93b47580b800e4bdecdae5650fde394ecf57511d8",
+          "size": 400
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "rollback",
+      "timestamp": "2026-12-03T02:53:45+0000",
+      "ok": false,
+      "summary": "rolled back provisional install (budget_exhausted: timed out after 180s)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": "budget_exhausted: timed out after 180s"
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-03T02:55:49+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{python}",
+        "bridge/cs2_bridge.py",
+        "--port",
+        "{port}",
+        "--game-dir",
+        "{game_dir}",
+        "--width",
+        "{width}",
+        "--height",
+        "{height}",
+        "--boot-map",
+        "aim_botz"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T02:55:50+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 3)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gsi/gamestate_integration_vidyagym.cfg",
+          "sha256": "679f11b2c60278582e243e5490ebe9f36f4f8a8264d6b04c6334dc06a0cc033f",
+          "size": 523
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "rollback",
+      "timestamp": "2026-12-03T02:57:44+0000",
+      "ok": false,
+      "summary": "rolled back provisional install (budget_exhausted: timed out after 201.1s)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": "budget_exhausted: timed out after 201.1s"
+    }
+  ],
+  "qualification_reports": {}
+}

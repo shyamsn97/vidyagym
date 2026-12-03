@@ -120,11 +120,14 @@ def ensure_native_steam(wait: float = 60) -> None:
     exe = native_steam_exe()
     if exe is None:
         raise SetupError("Steam is not installed on this machine")
-    command = (
-        ["open", "-g", "-a", str(Path(exe).parents[2])]
-        if host_os() is Platform.MACOS
-        else [exe, "-silent"]
-    )
+    import os
+
+    if host_os() is Platform.MACOS:
+        command = ["open", "-g", "-a", str(Path(exe).parents[2])]
+    elif os.environ.get("VIDYAGYM_STEAM_OFFLINE") == "1":
+        command = [exe, "-silent", "-offline", "-no-browser", "-nofriendsui", "-nochatui"]
+    else:
+        command = [exe, "-silent"]
     with (logs_dir() / "steam-native.log").open("ab") as out:
         subprocess.Popen(
             command,
@@ -145,3 +148,17 @@ def steam_games() -> list[dict[str, Any]]:
 
     scan = importlib.import_module("vidyagym.vendor.universal_modder.um.scan")
     return [g for g in scan.steam_games() if g.get("store") == "steam"]
+
+
+def find_steam_game_dir(steam_app: int | None) -> Path | None:
+    """Locate an installed Steam game's directory on this machine from its app id."""
+
+    if steam_app is None:
+        return None
+    app_id = str(steam_app)
+    for game in steam_games():
+        if str(game.get("appid") or "") == app_id and game.get("path"):
+            path = Path(game["path"]).expanduser()
+            if path.is_dir():
+                return path
+    return None

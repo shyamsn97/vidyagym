@@ -38,8 +38,8 @@ game_writes: [game/dota/console.log]
 # settings_dirs: []
 # Seconds: game boot to bridge listening; longest reset; longest step (a slower step ends the
 # episode as step_timeout).
-ready_timeout_s: 180
-reset_timeout_s: 120
+ready_timeout_s: 240
+reset_timeout_s: 300
 step_timeout_s: 30
 # The decision clock (docs/REAL_TIME_STEPPING.md). The game always runs live. Real-time games:
 # step_hz decisions per second (the game's tick rate or less). Turn-based or animated games:
@@ -53,8 +53,13 @@ timing:
 #   spacing: mu_law     # or uniform
 #   axes: {yaw: {bins: 15}, pitch: {bins: 7, low: -5, high: 5}}
 tasks:
-  sf_mid_1v1: TODO one-line description of the task.
+  sf_mid_1v1: Shadow Fiend (Radiant) against a hard Shadow Fiend bot in the middle lane only (no side-lane creeps, empty jungle); win with 2 kills or the enemy tier-1 middle tower, lose with 2 deaths or your own.
 # Known limitations, shown in README.md and INSTALLATION.md.
-notes: []
+notes:
+  - "Runs as a local custom game (bridge/addon, placed in game/dota_addons/vidyagym_dota2) on the stock dota map, offline against a Valve bot; nothing touches matchmaking. The custom game removes side-lane lane creeps and neutral camps (task options side_lanes, remove_neutrals)."
+  - "One unit order per step through the game's own order system: 0 nothing new, 1 stop, 2..9 move 300 units in one of 8 compass directions, 10..25 attack row k of state['units'] (deny an ally creep under half HP), 26..29 cast Shadowraze near/medium/far and Requiem of Souls. legal_actions(observation) lists the applicable ones. Skills level automatically from the task's build; no item shop."
+  - "Reset reloads the custom game map (about 40-60 s); a 10-minute episode is 6000 steps at 10 Hz."
+  - "While the game runs, its console listens on TCP port+1 (7798) on all network interfaces (Dota's -netconport has no address or password option); keep the macOS firewall on or run on a trusted network."
 # Extra "symptom": "fix" entries for INSTALLATION.md.
-troubleshooting: {}
+troubleshooting:
+  "No game window found / game time stuck at pre-game": "Dota must run windowed on the current desktop. Never add -noborder: with the in-game 'borderless window' setting it becomes a fullscreen Space that cannot be captured and stalls the game."

@@ -38,15 +38,23 @@ When you run inside the builder sandbox (`$VIDYAGYM_IN_SANDBOX` is set):
   yourself: `vidyagym host launch <id> [--via <method>] [-- <game args>]` does it.
 - Bridge ports on the host are reachable as `host.docker.internal` (`VIDYAGYM_BRIDGE_HOST` is
   set), so `vidyagym.make`, `bridge check`, and `qualify` work from here.
+- Keep local exploration and build scratchpads in `notes/` at the workspace root (never inside
+  `vidyagym-<id>/`, which is the clean deliverable package).
 - Run builds, installs, and `qualify` in the foreground and read their result before moving on;
-  raise your shell tool's timeout rather than backgrounding them. Finish only when
-  `vidyagym package check` prints `OK`: after a headless run the sandbox checks every package and
-  reports the ones that aren't done.
+  raise your shell tool's timeout rather than backgrounding them. In a single-shot run, finish
+  when `vidyagym package check` prints `OK`; in a `--staged` pipeline run, follow the current
+  stage's scope (for example, stop after install + offline tests + smoke check in `build` rather
+  than running full `qualify` prematurely).
 - **Never edit VidyaGym itself.** Only edit files inside the workspace / package directory. If
-  you hit a bug in VidyaGym, record it under `## VidyaGym issues` in `.vidyagym/NOTES.md` and
+  you hit a bug in VidyaGym, record it under `## VidyaGym issues` in `notes/NOTES.md` and
   report it; VidyaGym checks its own files after every build and fails runs that modify it.
 - **Circuit breaker:** if the same failure repeats 3 times, stop retrying the same thing. Write
-  down what you know in `.vidyagym/NOTES.md`, then change approach or stop and report it.
+  down what you know in `notes/NOTES.md`, then change approach or stop and report it.
+- **Anti-stall & verbatim launch logs:** never write multi-minute `sleep` loops (never sleep >30s
+  in a single command). When diagnosing a game launch, never `grep -v` away `dlopen`/`error`/`failed`
+  or truncate log lines with `cut` — always inspect `vidyagym host logs <instance> --lines 40`
+  verbatim. If log line count does not grow for 20–30s and CPU is `<5%` with a blank window, treat
+  the process as hung immediately and stop it with `vidyagym host stop --all`.
 
 {mode}
 
@@ -66,7 +74,7 @@ HANDS_OFF = """\
 Nobody is watching this run and nobody can answer a question. Never ask the user anything and
 never end with a question or a menu of options. Make every choice yourself (route, loader,
 versions, observation, actions, task, reward), write it and your reasoning in
-`.vidyagym/NOTES.md`, and keep building. If a launch fails, inspect its log and use at most one
+`notes/NOTES.md`, and keep building. If a launch fails, inspect its log and use at most one
 materially different launch method; never repeat an identical attempt, and never retry after
 `STOP_FAILED` or `REBOOT_REQUIRED`. Long build and test loops against a cleanly launched game
 are the job, not a reason to stop. The only other things that end a run
@@ -159,6 +167,7 @@ class RunSpec:
     interactive: bool = True
     env: Mapping[str, str] = field(default_factory=dict)
     max_budget_usd: float | None = None
+    resume_session_id: str | None = None
 
 
 class AgentHarness(Protocol):
@@ -168,6 +177,7 @@ class AgentHarness(Protocol):
     binary: str | None
     project_skill_dir: str
     global_skill_dir: str
+    supports_resume: bool
 
     def available(self) -> bool: ...
 
@@ -278,6 +288,8 @@ class BaseHarness:
     binary: str | None = None
     project_skill_dir: str = ".agents/skills"
     global_skill_dir: str = "~/.agents/skills"
+    supports_resume: bool = False
+    supports_resume: bool = False
 
     def available(self) -> bool:
         return bool(self.binary and shutil.which(self.binary))

@@ -60,6 +60,7 @@ CAPABILITIES = {
     "headless": True,
     "ready": True,
     "frame_times": True,
+    "timescale": True,
 }
 
 FAKE_WINDOWS = "VIDYAGYM_FAKE_WINDOWS"

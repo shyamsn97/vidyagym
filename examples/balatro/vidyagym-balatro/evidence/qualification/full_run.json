@@ -92,15 +92,24 @@
       "fix": null
     },
     {
+      "name": "action_effect",
+      "status": "skipped",
+      "tier": "required",
+      "detail": "dynamic legal_actions verified via random_signal",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
       "name": "schedule",
       "status": "passed",
       "tier": "required",
       "detail": null,
       "metrics": {
         "noop_late_fraction": 0.0,
-        "noop_mean_period_ms": 207.26677542373537,
+        "noop_mean_period_ms": 206.01077683041095,
         "random_late_fraction": 0.0,
-        "random_mean_period_ms": 292.22328461018753
+        "random_mean_period_ms": 471.11089008605376
       },
       "code": null,
       "fix": null
@@ -111,7 +120,7 @@
       "tier": "claimed",
       "detail": null,
       "metrics": {
-        "fps": 224.46423333595774
+        "fps": 237.02453150570557
       },
       "code": null,
       "fix": null
@@ -122,7 +131,7 @@
       "tier": "claimed",
       "detail": null,
       "metrics": {
-        "frame_age_p99_ms": -10.04282039732061
+        "frame_age_p99_ms": -10.56840734934667
       },
       "code": null,
       "fix": null
@@ -169,8 +178,8 @@
       "tier": "required",
       "detail": null,
       "metrics": {
-        "random_mean_return": -0.8512222222222222,
-        "steps_per_s": 0.47740383107156414
+        "random_mean_return": -0.9167777777777777,
+        "steps_per_s": 1.68922254241373
       },
       "code": null,
       "fix": null
@@ -181,7 +190,8 @@
       "tier": "advisory",
       "detail": null,
       "metrics": {
-        "nonzero_share": 0.4444444444444444
+        "nonzero_share": 0.10989010989010989,
+        "positive_share": 0.08241758241758242
       },
       "code": null,
       "fix": null
@@ -208,7 +218,7 @@
       "name": "game_untouched",
       "status": "passed",
       "tier": "required",
-      "detail": "2 runtime change(s) undone",
+      "detail": "1 runtime change(s) undone",
       "metrics": {},
       "code": null,
       "fix": null
@@ -222,11 +232,11 @@
     "schema_version": 2,
     "vidyagym_version": "0.1.0a0",
     "protocol_version": "3",
-    "install_id": "46be85755afe451fbf9919c01887c0f6",
+    "install_id": "9b26def3f53b41759bdae07329bbf4c5",
     "generation": 2,
     "source_fingerprint": {
       "schema_version": 1,
-      "sha256": "cef635ef8b2f5254a9ae8c78cf2f37cc0b92bd58bd50ee95ca5ec122dd281401",
+      "sha256": "989747b8835ecef0f7f9d68d844fe82278094832d643f27358ffa868f6110293",
       "files": [
         {
           "path": "bridge/build.sh",
@@ -245,8 +255,8 @@
         },
         {
           "path": "bridge/mod/vidyagym_bridge.lua",
-          "sha256": "c97bbe9be9b4d7ba242d86c104a11bf5bfeee62479194ffe3738c908d65f5f6f",
-          "size": 53297
+          "sha256": "3145aae0b64316fdb8f2b344f8d301b34dc62cf8fb0c4f9ed8aff94ba6b24033",
+          "size": 55218
         },
         {
           "path": "pyproject.toml",
@@ -265,23 +275,23 @@
         },
         {
           "path": "src/vidyagym_balatro/plugin.py",
-          "sha256": "7bb0ca2846a5f1d2e687ec96b825c1f304b8f02449ec9481bb1d4b3c8a08b358",
-          "size": 6134
+          "sha256": "105babb28bf124a14a9cd0ddce195c5911f6b1d6d39cdf70af5ec3f990476325",
+          "size": 6227
         },
         {
           "path": "src/vidyagym_balatro/tasks.py",
-          "sha256": "85704b6f7285c5750a6b63b06dd83b923b362884d2a7c30ce47236287aece02d",
-          "size": 28736
+          "sha256": "166ef63fb3ac803913d2a255c14ee911296063b903920a1c6b6da88ebcaf2c45",
+          "size": 31458
         },
         {
           "path": "tests/test_live.py",
-          "sha256": "c97e03ac50242e655f5a93bdc34d36c2aacd6aa19ba7c7605b6825e8b379f381",
-          "size": 2226
+          "sha256": "0da9dc56fc250b0e1bc34c9d6bd84b33b14e7863c8da7a4c779793e42d7e2920",
+          "size": 873
         },
         {
           "path": "tests/test_run.py",
-          "sha256": "a4c0767661e70026bc3865965b805066937cef72e543a233cd7596ccbff21fba",
-          "size": 3011
+          "sha256": "8ac481e778f5c189874e063d018b7494c6955e6d1a8c9e79961659560fa61896",
+          "size": 3786
         },
         {
           "path": "tests/test_tasks.py",
@@ -290,8 +300,8 @@
         },
         {
           "path": "vidyagym.yaml",
-          "sha256": "6f357626d3fef66cf0dc44ec7dfdf8d94de6217f606e2d58a14c41fb725833f5",
-          "size": 5681
+          "sha256": "17c5720cc3f305f256554abc112b2fcba253d0e758bfc1e46b56ad074130b0ed",
+          "size": 5841
         }
       ],
       "vidyagym_version": "0.1.0a0",
@@ -355,53 +365,53 @@
     ],
     "measured": {
       "inference_duration": {
-        "p50": 8.402100138482638e-05,
-        "p99": 0.0003755185397676542,
+        "p50": 7.833300333004445e-05,
+        "p99": 0.00020724449597764763,
         "n": 120.0
       },
       "join_duration": {
-        "p50": 0.19894916649900551,
-        "p99": 1.0793022939586814,
+        "p50": 0.21067516700713895,
+        "p99": 2.116593058777071,
         "n": 120.0
       },
       "send_control_duration": {
-        "p50": 0.0022946459994273027,
-        "p99": 0.007380104439034768,
+        "p50": 0.002244208000774961,
+        "p99": 0.006598978213587544,
         "n": 120.0
       },
       "get_obs_duration": {
-        "p50": 0.09687454149934638,
-        "p99": 0.9776824709985891,
+        "p50": 0.10645802099315915,
+        "p99": 2.0099006675615967,
         "n": 120.0
       },
       "step_duration": {
-        "p50": 0.19935216649901122,
-        "p99": 1.0797896592305192,
+        "p50": 0.2112058335042093,
+        "p99": 2.117242957025301,
         "n": 120.0
       },
       "time_step_duration": {
-        "p50": 0.19945872950120247,
-        "p99": 1.0842287887505515,
-        "n": 118.0
+        "p50": 0.21128591599699575,
+        "p99": 2.1141527597198735,
+        "n": 117.0
       },
       "frame_age": {
-        "p50": -0.013198416749219177,
-        "p99": -0.01004282039732061,
+        "p50": -0.013475927262334153,
+        "p99": -0.01056840734934667,
         "n": 120.0
       },
       "frame_interval": {
-        "p50": 0.004368645,
-        "p99": 0.0065061007000000014,
+        "p50": 0.0041692100000000005,
+        "p99": 0.0059588275,
         "n": 120.0
       },
       "distinct_frames": {
-        "p50": 45.0,
-        "p99": 290.87999999999977,
-        "n": 118.0
+        "p50": 51.0,
+        "p99": 502.84000000000003,
+        "n": 117.0
       },
       "obs_age": {
-        "p50": 0.07548727050016169,
-        "p99": 0.17207353677124052,
+        "p50": 0.08085535424470436,
+        "p99": 0.12870425561515733,
         "n": 120.0
       }
     },
@@ -417,9 +427,14 @@
   "measurements": {
     "do_nothing_return": 0.0,
     "random_wins": "0/5",
-    "random_mean_return": -0.8512,
-    "steps_per_s": 0.5,
-    "observe_p99_ms": 977.7,
+    "random_mean_return": -0.9168,
+    "positive_reward_steps": 15,
+    "reward_term_hits": {
+      "loss": 5,
+      "score": 15
+    },
+    "steps_per_s": 1.7,
+    "observe_p99_ms": 2009.9,
     "seeded_resets": true
   }
 }

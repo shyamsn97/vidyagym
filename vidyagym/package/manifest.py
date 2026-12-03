@@ -33,6 +33,13 @@ class InstallStep(BaseModel):
     to: str = Field(
         description="Destination directory, relative to the game directory."
     )
+    platform: Platform | None = Field(
+        default=None,
+        description="Optional host platform filter (macos, linux, windows, or any).",
+    )
+
+    def applies_to(self, target: Platform) -> bool:
+        return self.platform in (None, Platform.ANY, target)
 
 
 class Manifest(BaseModel):
@@ -150,27 +157,42 @@ class Manifest(BaseModel):
         ),
     )
     ready_timeout_s: float = Field(
-        default=180, gt=0, description="How long to wait for the bridge after launch."
+        default=180,
+        gt=0,
+        le=600,
+        description=(
+            "How long to wait for cold game boot and the bridge listening after launch "
+            "(max 600s; use this for slow cold boots, not reset_timeout_s)."
+        ),
     )
     reset_timeout_s: float = Field(
-        default=120, gt=0, description="Longest a reset may take before it fails."
+        default=120,
+        gt=0,
+        le=300,
+        description=(
+            "Longest a single in-game reset may take once the bridge is listening "
+            "(max 300s; keep tight, typically 30–120s, so a hung reset fails fast)."
+        ),
     )
     step_timeout_s: float = Field(
         default=30,
         gt=0,
+        le=120,
         description=(
             "Longest a bridge request may take (with timing until: ready, the wait for the "
-            "game to accept input); a slower one ends the episode."
+            "game to accept input; max 120s); a slower one ends the episode."
         ),
     )
     timing: dict[str, Any] = Field(
         default_factory=dict,
         description=(
             "Decision-clock settings the game needs, over VidyaGym's defaults (see "
-            "docs/REAL_TIME_STEPPING.md): step_hz, capture_at, max_overrun, until ('period' "
-            "for real time, 'ready' for turn-based or animated games: a step returns once the "
-            "game accepts input again), action_buffer, frame_stack, wait_on_done, fps_cap, "
-            "latency_ms, benchmark, smoothing, limits, on_violation. The host file "
+            "docs/REAL_TIME_STEPPING.md): step_hz, speed (game-speed multiplier; 1.0 = "
+            "faithful real time, requires capabilities.timescale when not 1.0), capture_at, "
+            "max_overrun, until ('period' for real time, 'ready' for turn-based or animated "
+            "games: a step returns once the game accepts input again, 'lockstep' for frozen "
+            "tick stepping), ticks_per_step, action_buffer, frame_stack, wait_on_done, "
+            "fps_cap, latency_ms, benchmark, smoothing, limits, on_violation. The host file "
             "~/.vidyagym/timing.yaml and make(..., timing=...) override it."
         ),
     )
@@ -181,6 +203,16 @@ class Manifest(BaseModel):
             "(default true), bins (11), spacing (mu_law or uniform), mu (5.0), and axes: "
             "per-action-key overrides of bins, spacing, mu, low, high, or explicit values. "
             "make(..., actions=...) overrides it."
+        ),
+    )
+    input: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "How actions reach the game: mode ('host' for VidyaGym's built-in OS keyboard + "
+            "relative mouse yaw/pitch driver, default with STANDARD_ACTION_SPACE; 'bridge' "
+            "to forward custom actions to the game bridge; 'hybrid' for both), "
+            "active_controls (list of controls active in this game for qualification), "
+            "mouse_counts_per_deg, invert_yaw, invert_pitch, focus_on_reset, center_cursor."
         ),
     )
     fps_cap_args: list[str] | None = Field(
@@ -200,6 +232,17 @@ class Manifest(BaseModel):
         try:
             ActionConfig.from_dict(value)
         except (ActionConfigError, TypeError) as exc:
+            raise ValueError(str(exc)) from None
+        return value
+
+    @field_validator("input")
+    @classmethod
+    def _input(cls, value: dict[str, Any]) -> dict[str, Any]:
+        from vidyagym.gym.input_space import InputConfig, InputConfigError
+
+        try:
+            InputConfig.from_dict(value)
+        except (InputConfigError, TypeError) as exc:
             raise ValueError(str(exc)) from None
         return value
 
@@ -266,6 +309,10 @@ class Manifest(BaseModel):
         for candidate in self.game_dir_candidates():
             if candidate.is_dir():
                 return candidate
+        if self.steam_app is not None:
+            from vidyagym.runtime.launch.runtime import find_steam_game_dir
+
+            return find_steam_game_dir(self.steam_app)
         return None
 
     def bridge_spec(self) -> BridgeSpec:
@@ -278,6 +325,7 @@ class Manifest(BaseModel):
             reset_timeout_s=self.reset_timeout_s,
             step_timeout_s=self.step_timeout_s,
             frame=parse_resolution(self.frame) if self.frame else None,
+            input=dict(self.input),
         )
 
     def launch_spec(self) -> LaunchSpec:

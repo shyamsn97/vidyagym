@@ -1,0 +1,310 @@
+{
+  "schema_version": 1,
+  "adapter_id": "cs2",
+  "build_run_id": "80c2c96e417e4573b8903288bb98bd6f",
+  "prompt": "Cold-boot qualification (`vidyagym qualify`) failed with:\nReward signal / solvability defect:\n- random_signal: no positive reward occurred across random play or recorded runs (max step reward 0; non-zero terms: ['ammo']); negative penalties/costs alone do not verify reward mechanics — verify positive progress/hit/win events fire or record a successful run with `vidyagym play`\n\nFix the root cause in this same session:\n- For launch/reset/protocol/timing/control/validity failures: fix root cause, run `vidyagym install <pkg>`, offline `pytest -q -m 'not live'`, live `vidyagym bridge check <id>` until `BRIDGE OK`, then `vidyagym host stop --all`.\n- **Do NOT run `vidyagym qualify` inside repair** — the pipeline re-runs verification automatically as soon as you exit. Do NOT delete `evidence/runs/` files.\n",
+  "harness": "claude",
+  "created_at": "2026-12-02T23:43:43+0000",
+  "updated_at": "2026-12-03T00:23:14+0000",
+  "vidyagym_version": "0.1.0a0",
+  "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525",
+  "source_fingerprint": {
+    "schema_version": 1,
+    "sha256": "e3d2d3516cc25144b305456d5891a026e0bbf4458970357a13f18de1e3097b86",
+    "files": [
+      {
+        "path": "bridge/cs2_bridge.py",
+        "sha256": "a1238b8b0f9d2044eab4bcd81ef2d87d5d47878a322e9b268d16d43bc6d43bbc",
+        "size": 15496
+      },
+      {
+        "path": "pyproject.toml",
+        "sha256": "51603eb535b96c11bc69eaac5108c5c0fe8091518a20e18b3d1781d4bd2a258b",
+        "size": 512
+      },
+      {
+        "path": "src/vidyagym_cs2/__init__.py",
+        "sha256": "d2f844fa65cc88742af53eaad0944922d01b9b5598d1071b226e1410324ff7d6",
+        "size": 36
+      },
+      {
+        "path": "src/vidyagym_cs2/plugin.py",
+        "sha256": "c60ac7a419e546c72341de92b6a89dbf212af508945577e399195e1ff4fe4467",
+        "size": 2742
+      },
+      {
+        "path": "src/vidyagym_cs2/tasks.py",
+        "sha256": "d6728aa31c93af73e733d900581da1ee181cc7e87f0952073a0267a8078482cc",
+        "size": 5314
+      },
+      {
+        "path": "tests/test_live.py",
+        "sha256": "d265addbb97c30281b450e79c96d98491cda066cd50593b7f2dd66c9aee451f5",
+        "size": 869
+      },
+      {
+        "path": "tests/test_tasks.py",
+        "sha256": "7fe2cf8d5062696a7a79252edc40188bcdeba3d4b4dd796c289835a9a611426f",
+        "size": 2529
+      },
+      {
+        "path": "vidyagym.yaml",
+        "sha256": "b2be76b20d5be17f3126cddeb6cb482c04d7a8cea69050eba5e8fbe9c5d61981",
+        "size": 3754
+      }
+    ],
+    "vidyagym_version": "0.1.0a0",
+    "vendor_version": "0.2.0",
+    "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525"
+  },
+  "game_fingerprint": {
+    "schema_version": 1,
+    "sha256": "903dc99dc871e15a8bcbc120e6c3d2c4bea95e052ccdcadec74627a32cec82b3",
+    "platform": "linux",
+    "steam_app": 730,
+    "steam_build_id": "0",
+    "executable": {
+      "path": "game/bin/linuxsteamrt64/cs2",
+      "sha256": "a8a299b270218ffc4cfb83eaa6c2037df5837e3bbd93f541801babf33ff5ef13",
+      "size": 155548
+    },
+    "managed_assemblies": []
+  },
+  "steps": [
+    {
+      "stage": "scaffold",
+      "timestamp": "2026-12-02T23:43:43+0000",
+      "ok": true,
+      "summary": "scaffolded cs2 (platform=linux, task=aim)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-02T23:50:21+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{python}",
+        "bridge/cs2_bridge.py",
+        "--port",
+        "{port}",
+        "--game-dir",
+        "{game_dir}",
+        "--width",
+        "{width}",
+        "--height",
+        "{height}"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-02T23:50:22+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-02T23:53:49+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 2)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-02T23:55:06+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 3)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "commit",
+      "timestamp": "2026-12-02T23:56:40+0000",
+      "ok": true,
+      "summary": "committed provisional install generation 3",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-03T00:03:19+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{python}",
+        "bridge/cs2_bridge.py",
+        "--port",
+        "{port}",
+        "--game-dir",
+        "{game_dir}",
+        "--width",
+        "{width}",
+        "--height",
+        "{height}"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T00:03:19+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 4)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T00:05:56+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 5)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T00:08:33+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 6)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "rollback",
+      "timestamp": "2026-12-03T00:08:34+0000",
+      "ok": false,
+      "summary": "rolled back provisional install (budget_exhausted: timed out after 440.4s)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": "budget_exhausted: timed out after 440.4s"
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-03T00:11:02+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{python}",
+        "bridge/cs2_bridge.py",
+        "--port",
+        "{port}",
+        "--game-dir",
+        "{game_dir}",
+        "--width",
+        "{width}",
+        "--height",
+        "{height}"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T00:11:02+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 4)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "commit",
+      "timestamp": "2026-12-03T00:12:11+0000",
+      "ok": true,
+      "summary": "committed provisional install generation 4",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-03T00:17:00+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{python}",
+        "bridge/cs2_bridge.py",
+        "--port",
+        "{port}",
+        "--game-dir",
+        "{game_dir}",
+        "--width",
+        "{width}",
+        "--height",
+        "{height}"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T00:17:00+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 5)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T00:18:14+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 6)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T00:20:10+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 7)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "rollback",
+      "timestamp": "2026-12-03T00:23:14+0000",
+      "ok": false,
+      "summary": "rolled back provisional install (budget_exhausted: timed out after 406.1s)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": "budget_exhausted: timed out after 406.1s"
+    }
+  ],
+  "qualification_reports": {}
+}

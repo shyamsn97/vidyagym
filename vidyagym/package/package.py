@@ -127,9 +127,24 @@ class Package:
         return plugin() if isinstance(plugin, type) else plugin
 
     def receipt(self) -> dict[str, Any] | None:
-        from vidyagym.package.install import read_receipt
+        from vidyagym.package.receipts import read_receipt
 
         return read_receipt(self.id)
+
+    def typed_receipt(self) -> Any:
+        from vidyagym.package.receipts import read_typed_receipt
+
+        return read_typed_receipt(self.id)
+
+    def freshness(self) -> Any:
+        from vidyagym.package.freshness import QualificationFreshness
+
+        return QualificationFreshness(self)
+
+    def run_store(self) -> Any:
+        from vidyagym.gym.evidence import RunStore
+
+        return RunStore(self.root / "evidence" / "runs")
 
     def game_dir(self, override: str | Path | None = None) -> Path | None:
         """Where the game is installed: `override`, else the install receipt's directory if it

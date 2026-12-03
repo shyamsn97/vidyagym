@@ -8,4 +8,4 @@ GAME_DIR="$1"; PORT="${VIDYAGYM_BRIDGE_PORT:-$2}"; WIDTH="$3"; HEIGHT="$4"; PYTH
 NETCON=$((PORT + 1))
 "$PYTHON" bridge/server.py --port "$PORT" --netcon "$NETCON" --game-dir "$GAME_DIR" &
 exec "$GAME_DIR/game/bin/osx64/dota2.app/Contents/MacOS/dota2" \
-  -novid -windowed -noborder -w "$WIDTH" -h "$HEIGHT" -insecure -nosound -condebug -netconport "$NETCON"
+  -novid -windowed -w "$WIDTH" -h "$HEIGHT" -insecure -nosound -condebug -netconport "$NETCON"

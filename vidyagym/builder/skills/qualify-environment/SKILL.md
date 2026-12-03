@@ -20,36 +20,33 @@ anything else. It prints a `[qualify]` line per check. Before qualifying on a ne
 `vidyagym timing calibrate <id>/<task>`: if the declared `step_hz` doesn't fit, lower it in
 `vidyagym.yaml` (or `--write` it for this host only) rather than letting steps run late.
 
-## Optional solvability evidence (never hand-play)
+## Smoke-testing & optional agent runs
 
-Do not hand-play the task in `vidyagym session` to prove solvability. Missing win evidence is
-only an advisory warning (`WARN agent_runs`). If you want to record solvability evidence, run:
-
-```bash
-vidyagym play <id>/<task> --policy jev --episodes 3
-```
-
-You can also re-record an existing recording in one command with
-`vidyagym play <id>/<task> --plan evidence/runs/<file>.json`. Never edit a recording or write
-one by hand.
+Do NOT hand-code a winning solver or hand-play the task during environment construction —
+`agent_runs` is purely advisory (`WARN`) and never blocks qualification or packaging. Actual
+RL/VLA training or external agents evaluate solvability via `vidyagym play <id>/<task>`.
 
 ## Check tiers
 
 Checks are split into three tiers plus non-gating measurements:
 
 - **Required** (must pass for `package check` to print `OK`):
-  `reset`, `gymnasium_api` (includes distinct observation/info buffer check), `close_idempotent`,
-  `random_signal` (finite rewards, episodes end, reward varies), `frames_change` (when pixels
-  are provided), `schedule` (with `until: period`), and `game_untouched`.
+  `reset` (cold launch unless `-o attach=true`, plus `task.start_matches(state)` when defined),
+  `gymnasium_api` (includes distinct observation/info buffer check), `close_idempotent`,
+  `action_effect` (every control axis in a `Dict` action space responds vs `noop_action`),
+  `random_signal` (finite rewards, episodes end, reward varies, and positive reward occurs —
+  negative costs/penalties alone fail), `frames_change` (when pixels are provided), `schedule`
+  (with `until: period`), and `game_untouched` (mandatory on cold launch).
 - **Claimed** (run only when the adapter/plugin declares the capability, and then must pass):
   `reset_fingerprint` (`seeded_reset` or `deterministic`), `deterministic_trace`,
   `reset_observation`, `frame_rate`, `frame_age`, `latency`, `lockstep`,
   `fps_dependent_physics`, `parallel`, and plugin `qualification_checks`.
-- **Advisory** (reported as `WARN`, never blocks):
+- **Advisory** (reported as `WARN`, never blocks unless `--require-solvable` is passed):
   `spec_drives_world`, `frames_follow_state`, `text_follows_state`, `dense_reward`,
   `agent_runs`, `decisions_matter`.
 - **Measurements** (numbers only, no pass/fail):
-  do-nothing return, random wins, random mean return, observe p99 ms, steps/s, seeded resets.
+  do-nothing return, random wins, random mean return, positive reward steps, reward term hits,
+  agent best return, observe p99 ms, steps/s, seeded resets.
 
 ## When a required or claimed check fails
 

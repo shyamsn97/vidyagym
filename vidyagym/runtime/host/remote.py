@@ -16,10 +16,12 @@ from vidyagym.runtime.host.protocol import HOST_TOKEN_ENV, HOST_URL_ENV, HostErr
 from vidyagym.runtime.host.models import (
     CaptureReply,
     CaptureRequest,
+    InputRequest,
     InstallModRequest,
     InstanceRequest,
     LaunchReply,
     LaunchRequest,
+    ReleaseInputRequest,
     RuntimeRequest,
 )
 from vidyagym.schemas import Report
@@ -149,6 +151,41 @@ class RemoteHost:
             received - reply.age_ms / 1000,
             reply.window,
         )
+
+    def send_input(
+        self,
+        package: PackageRef,
+        *,
+        port: int | None = None,
+        action: dict[str, Any] | None = None,
+        config: dict[str, Any] | None = None,
+        focus: bool = False,
+    ) -> dict[str, Any]:
+        return self.send_input_request(
+            InputRequest(
+                package=_id(package),
+                port=port,
+                action=action or {},
+                config=config or {},
+                focus=focus,
+            )
+        )
+
+    def send_input_request(self, request: InputRequest) -> dict[str, Any]:
+        return self.call("POST", "/input", request.model_dump(mode="json"), timeout=10)
+
+    def release_input(
+        self,
+        package: PackageRef,
+        *,
+        port: int | None = None,
+    ) -> dict[str, Any]:
+        return self.release_input_request(
+            ReleaseInputRequest(package=_id(package), port=port)
+        )
+
+    def release_input_request(self, request: ReleaseInputRequest) -> dict[str, Any]:
+        return self.call("POST", "/input/release", request.model_dump(mode="json"), timeout=10)
 
     def methods(self, package: PackageRef) -> dict[str, Any]:
         return self.call("GET", f"/methods/{_id(package)}")

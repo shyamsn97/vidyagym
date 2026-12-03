@@ -23,7 +23,7 @@ Use `obs_mode="pixels"` or `obs_mode="state"` to get only one part of the observ
 
 | Environment id | Description |
 |---|---|
-| `dota2/sf_mid_1v1` | TODO one-line description of the task. |
+| `dota2/sf_mid_1v1` | Shadow Fiend (Radiant) against a hard Shadow Fiend bot in the middle lane only (no side-lane creeps, empty jungle); win with 2 kills or the enemy tier-1 middle tower, lose with 2 deaths or your own. |
 
 ## Capabilities and qualification
 
@@ -33,7 +33,10 @@ Use `obs_mode="pixels"` or `obs_mode="state"` to get only one part of the observ
 
 ## Limitations
 
-None recorded.
+- Runs as a local custom game (bridge/addon, placed in game/dota_addons/vidyagym_dota2) on the stock dota map, offline against a Valve bot; nothing touches matchmaking. The custom game removes side-lane lane creeps and neutral camps (task options side_lanes, remove_neutrals).
+- One unit order per step through the game's own order system: 0 nothing new, 1 stop, 2..9 move 300 units in one of 8 compass directions, 10..25 attack row k of state['units'] (deny an ally creep under half HP), 26..29 cast Shadowraze near/medium/far and Requiem of Souls. legal_actions(observation) lists the applicable ones. Skills level automatically from the task's build; no item shop.
+- Reset reloads the custom game map (about 40-60 s); a 10-minute episode is 6000 steps at 10 Hz.
+- While the game runs, its console listens on TCP port+1 (7798) on all network interfaces (Dota's -netconport has no address or password option); keep the macOS firewall on or run on a trusted network.
 
 ## Uninstall
 

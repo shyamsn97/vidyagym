@@ -296,6 +296,9 @@ def test_new_from_game_fills_the_manifest(steam_library, steam_here, tmp_path, m
     assert result.exit_code == 0, result.stdout
     m = load_manifest(root)
     assert m.steam_app == 4242 and m.platform is Platform.MACOS
+    assert m.game_dir == []
+    assert m.find_game_dir() == steam_library
+    assert Game(m).game_dir == steam_library
     assert m.launch == ["{game_dir}/FakeGame2.app/Contents/MacOS/Fake Game 2"]
     assert m.settings_dirs == ["~/Library/Application Support/FakeGame2"]
     assert m.launch_via == "native-steam" and m.display_name == "Fake Game 2"
@@ -309,6 +312,35 @@ def test_known_games_skip_sequels():
     assert um_scan.known_game("slay the spire 2") != um_scan.known_game("slay the spire")
     assert um_scan.known_game("slay the spire 3") is None
     assert um_scan.known_game("terraria: journey's end") is not None
+
+
+def test_symlinked_steam_root_stays_portable(tmp_path, monkeypatch):
+    from vidyagym.package.scaffold import portable_path
+
+    vol_steam = tmp_path / "modal_volume" / "Steam"
+    (vol_steam / "steamapps" / "common" / "CS2").mkdir(parents=True)
+    home = tmp_path / "home"
+    (home / ".local" / "share").mkdir(parents=True)
+    (home / ".steam").mkdir(parents=True)
+    (home / ".local" / "share" / "Steam").symlink_to(vol_steam)
+    (home / ".steam" / "steam").symlink_to(vol_steam)
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(um_scan, "is_windows", lambda: False)
+    monkeypatch.setattr(um_scan, "is_wsl", lambda: False)
+    monkeypatch.setattr(um_scan, "is_mac", lambda: False)
+    monkeypatch.setattr(um_scan, "steam_registry_root", lambda: None)
+
+    roots = um_scan.steam_roots()
+    assert roots == [home / ".local" / "share" / "Steam"]
+    assert (
+        portable_path(str(roots[0] / "steamapps" / "common" / "CS2"))
+        == "~/.local/share/Steam/steamapps/common/CS2"
+    )
+    assert (
+        portable_path(str(vol_steam / "steamapps" / "common" / "CS2"))
+        == "~/.local/share/Steam/steamapps/common/CS2"
+    )
 
 
 def test_local_game_context_manager_cleans_up_on_error(tmp_path):
@@ -493,4 +525,90 @@ def test_platform_aware_discovery_linux_and_windows_minecraft_paths(
     assert len(hits) == 1
     assert hits[0]["store"] == "minecraft"
     assert Path(hits[0]["path"]) == mc
+
+
+def test_game_processes_ignores_agents_shells_and_ancestors_but_matches_real_games(
+    tmp_path, monkeypatch
+):
+    import os
+
+    from vidyagym.runtime.launch import methods as methods_mod
+
+    game_dir = tmp_path / "Counter-Strike Global Offensive"
+    game_dir.mkdir()
+    my_pid = os.getpid()
+    parent_pid = 4000
+    grandparent_pid = 3000
+
+    fake_rows = [
+        # Ancestor chain (e.g. coding agent whose prompt contains the full game_dir path)
+        (grandparent_pid, 1, f"claude -p 'fix {game_dir}/game/bin/cs2'", "/usr/local/bin/claude"),
+        (parent_pid, grandparent_pid, f"bash -c 'ls {game_dir}'", "/bin/bash"),
+        (my_pid, parent_pid, "python -m pytest", "/usr/bin/python3"),
+        # Unrelated non-game processes that happen to mention game_dir in argv
+        (5001, 1, f"claude -p 'Loaded {game_dir}/game/bin/linuxsteamrt64/libengine2.so'", "/root/.local/bin/claude"),
+        (5002, 1, f"grep -rn foo {game_dir}/game/csgo", "/usr/bin/grep"),
+        (5003, 1, f"steam -applaunch 730 {game_dir}", "/usr/bin/steam"),
+        (5004, 1, f"/bin/bash -c 'ls {game_dir}/game'", "/bin/bash"),
+        # Real native game binary (matched via exe_path and/or unquoted command with spaces)
+        (6001, 1, f"{game_dir}/game/bin/linuxsteamrt64/cs2 -insecure +map de_dust2", f"{game_dir}/game/bin/linuxsteamrt64/cs2"),
+        # Real native game binary on macOS where exe_path is None and path has spaces
+        (6002, 1, f"{game_dir}/Game.app/Contents/MacOS/Game -windowed", None),
+        # Real Wine/Proton game launched via runtime wrapper with Windows Z:\ path
+        (6003, 1, f"wine64 Z:{str(game_dir).replace('/', chr(92))}\\Game.exe -windowed", "/usr/bin/wine64"),
+        # Real Java game launched via runtime wrapper
+        (6004, 1, f"java -jar {game_dir}/desktop-1.0.jar", "/usr/bin/java"),
+        # Real shell launcher script inside game_dir (e.g. cs2.sh)
+        (6005, 1, f"/bin/sh {game_dir}/game/cs2.sh -windowed", "/bin/sh"),
+    ]
+    monkeypatch.setattr(methods_mod, "_list_processes", lambda: fake_rows)
+
+    found = methods_mod.game_processes(game_dir)
+    assert found == [6001, 6002, 6003, 6004, 6005]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process-group test")
+def test_stop_pid_kills_surviving_child_in_process_group_after_leader_exits(tmp_path):
+    import os
+    import signal
+    import subprocess
+    import time
+
+    from vidyagym.runtime.launch import game as game_mod
+
+    child_pid_file = tmp_path / "child.pid"
+    # Session leader exits immediately on SIGTERM, while its child ignores SIGTERM.
+    script = f"""
+import os, signal, subprocess, sys, time
+child = subprocess.Popen([
+    sys.executable, "-c",
+    "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"
+])
+open({str(child_pid_file)!r}, "w").write(str(child.pid))
+signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+time.sleep(60)
+"""
+    leader = subprocess.Popen(
+        [sys.executable, "-c", script],
+        start_new_session=True,
+    )
+    deadline = time.monotonic() + 5.0
+    while not child_pid_file.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert child_pid_file.exists()
+    child_pid = int(child_pid_file.read_text().strip())
+
+    try:
+        # _stop_pid must escalate to SIGKILL for the whole process group even after leader dies.
+        assert game_mod._stop_pid(leader.pid, adopted=False, timeout=0.3) is True
+        leader.wait(timeout=2)
+        with pytest.raises(ProcessLookupError):
+            os.kill(child_pid, 0)
+    finally:
+        for p in (child_pid, leader.pid):
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
+
 

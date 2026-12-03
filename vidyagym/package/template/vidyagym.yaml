@@ -44,12 +44,21 @@ step_timeout_s: 30
 # `until: ready`, so a step returns once the game accepts input again (one step, one decision).
 timing:
   step_hz: 10
+  # speed: 1.0   # game-speed multiplier for training; requires the bridge to claim timescale
+  until: period
   until: period
 # Continuous (Box) actions become Discrete choices of values; make(..., actions=...) overrides.
 # actions:
 #   bins: 11            # values per axis
 #   spacing: mu_law     # or uniform
 #   axes: {yaw: {bins: 15}, pitch: {bins: 7, low: -5, high: 5}}
+# Universal host keyboard + relative mouse (yaw/pitch) input (default when plugin omits
+# action_space). Declare `active_controls` so qualification verifies every control this game uses.
+# For turn-based/card/UI games with a custom action_space, set `mode: bridge`.
+input:
+  mode: host
+  # active_controls: [w, a, s, d, space, mouse_left, yaw, pitch]
+  mouse_counts_per_deg: 15.0
 tasks:
   template-task: TODO one-line description of the task.
 # Known limitations, shown in README.md and INSTALLATION.md.

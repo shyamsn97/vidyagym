@@ -57,26 +57,39 @@ class BridgeConnection:
             client.close()
             raise BridgeError(
                 f"a game is already running on {host}:{port}, launched without "
-                f"fps_cap={fps_cap:g}; stop it (vidyagym host stop) so VidyaGym can relaunch it"
+                f"fps_cap={fps_cap:g}; stop it (`vidyagym host stop --all`) so VidyaGym can relaunch it"
             )
         with ExitStack() as cleanup:
             if not (attach in ("auto", True) and client.try_connect()):
-                if attach is True:
-                    raise BridgeError(f"no bridge listening on {host}:{port} and attach=True")
-                game = operations.launch(
-                    LaunchOptions(
-                        port=port,
-                        via=via,
-                        window=window,
-                        fps_cap=fps_cap,
+                is_running = getattr(operations, "is_running", None)
+                already_running = callable(is_running) and bool(is_running(port))
+                if attach in ("auto", True) and already_running:
+                    if fps_cap is not None:
+                        raise BridgeError(
+                            f"a game is already starting/running on {host}:{port}, launched without "
+                            f"fps_cap={fps_cap:g}; stop it (`vidyagym host stop --all`) so VidyaGym can relaunch it"
+                        )
+                    client.connect(
+                        spec.ready_timeout_s,
+                        alive=lambda: bool(is_running(port)),
                     )
-                )
-                cleanup.callback(_stop_cleanly, game)
-                try:
-                    client.connect(spec.ready_timeout_s, alive=game.alive)
-                except BridgeError as exc:
-                    log = game.log_tail()
-                    raise BridgeError(f"{exc}\n--- game log tail ---\n{log}") from exc
+                else:
+                    if attach is True:
+                        raise BridgeError(f"no bridge listening on {host}:{port} and attach=True")
+                    game = operations.launch(
+                        LaunchOptions(
+                            port=port,
+                            via=via,
+                            window=window,
+                            fps_cap=fps_cap,
+                        )
+                    )
+                    cleanup.callback(_stop_cleanly, game)
+                    try:
+                        client.connect(spec.ready_timeout_s, alive=game.alive)
+                    except BridgeError as exc:
+                        log = game.log_tail()
+                        raise BridgeError(f"{exc}\n--- game log tail ---\n{log}") from exc
             cleanup.callback(client.close)
             hello = client.hello()
             cleanup.pop_all()

@@ -1,0 +1,55 @@
+name: staged
+description: "Opt-in 6-step workflow (Explore -> Build -> Structural Verify -> Solve -> Full Verify -> Package) sharing one agent session, useful for human review with --pause-after explore."
+cleanup_between_steps: true
+
+steps:
+  - id: explore
+    uses: explore
+    uses_llm: true
+    budget_share: 0.15
+    timeout_share: 0.15
+    description: "Inspect native game binary, engine playbook/hooks, stepping capability, and training speed options."
+
+  - id: build
+    uses: build
+    uses_llm: true
+    budget_share: 0.45
+    timeout_share: 0.40
+    description: "Author package, reusable bridge, tasks with start_matches, offline tests, calibrate timing, and install."
+    config:
+      check_bridge: false
+    repair:
+      max_attempts: 2
+      budget_share: 0.12
+      timeout_share: 0.15
+
+  - id: verify_structural
+    uses: verify_structural
+    uses_llm: false
+    description: "Cold-boot structural & timing qualification (--no-validity) with bounded repair."
+    repair:
+      max_attempts: 3
+      budget_share: 0.15
+      timeout_share: 0.15
+
+  - id: solve
+    uses: solve
+    uses_llm: true
+    when: require_solvable
+    budget_share: 0.15
+    timeout_share: 0.15
+    description: "Record verified winning runs via an observation-only baseline policy or --policy jev."
+
+  - id: verify_full
+    uses: verify_full
+    uses_llm: false
+    description: "Full cold-boot qualification (including task validity and solvability; reuses structural checks when package fingerprints are unchanged)."
+    repair:
+      max_attempts: 2
+      budget_share: 0.10
+      timeout_share: 0.15
+
+  - id: package
+    uses: package
+    uses_llm: false
+    description: "Regenerate package docs and run `vidyagym package check`."

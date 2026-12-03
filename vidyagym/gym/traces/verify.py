@@ -320,7 +320,7 @@ class TraceVerify(CheckSuite):
         adapter_id, task_id = environment.split("/", 1)
         try:
             plugin = get_plugin(adapter_id)
-        except AdapterNotFound as exc:
+        except (AdapterNotFound, ModuleNotFoundError) as exc:
             raise Skip(f"{adapter_id} is not installed: {exc}") from None
         kwargs = (self.head or {}).get("task_kwargs") or {}
         space = self.observation_space

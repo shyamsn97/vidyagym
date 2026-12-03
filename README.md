@@ -83,30 +83,49 @@ Re-running `vidyagym skills install` automatically refreshes skills whenever `vi
 vendored revision updates (`--force` to overwrite immediately). Then open `pi`, Cursor, or your
 agent and give your plain-English prompt.
 
-### 4. One-Command CLI (`vidyagym build`)
+### 4. Workspace Init & Staged Build CLI (`vidyagym init` + `vidyagym build`)
 
-Prepares the workspace (syncs skills + `AGENTS.md` / `CLAUDE.md`) and launches your chosen harness
-with your exact plain-English prompt:
+Initialize a clean builder workspace (`notes/`, `.vidyagym/workflow.yaml`, skills, `AGENTS.md`),
+then run a checkpointed, verification-gated `--staged` build (`explore -> build ->
+verify_structural -> solve -> verify_full -> package`) or a single-shot run:
 
 ```bash
-# Interactive with Claude Code (default)
+# 1. Initialize a workspace (creates notes/, .vidyagym/workflow.yaml, skills, AGENTS.md)
+vidyagym init ~/vidyagym-envs/sts2
+# Optionally edit ~/vidyagym-envs/sts2/.vidyagym/workflow.yaml to customize steps/budgets
+
+# 2. Run the gated modular staged pipeline with checkpoints & bounded repair
 vidyagym build \
   "make a slay the spire 2 environment where we face a random boss with a random deck of cards" \
-  --dir ~/vidyagym-envs/sts2
+  --dir ~/vidyagym-envs/sts2 \
+  --staged \
+  --max-budget-usd 15 \
+  --timeout 45m
 
-# Use Pi or Codex instead
+# Pause after exploration, resume later, or jump straight to a step
+vidyagym build "..." --dir ~/vidyagym-envs/sts2 --staged --pause-after explore
+vidyagym build --dir ~/vidyagym-envs/sts2 --staged --resume
+vidyagym build "..." --dir ~/vidyagym-envs/sts2 --staged --from-stage verify_structural
+
+# Use a preset or custom YAML workflow (e.g. default, with-train, or path/to/workflow.yaml)
+vidyagym build "..." --dir ~/vidyagym-envs/sts2 --workflow with-train
+
+# Single-shot interactive or hands-off builds (with Claude, Pi, or Codex)
+vidyagym build "make a slay the spire 2 boss fight environment" --dir ~/vidyagym-envs/sts2
 vidyagym build "make a slay the spire 2 boss fight environment" --dir ~/vidyagym-envs/sts2 --harness pi
 vidyagym build "make a slay the spire 2 boss fight environment" --dir ~/vidyagym-envs/sts2 --harness codex
-
-# Non-interactive (hands-off)
 vidyagym build "make a slay the spire 2 boss fight environment" --dir ~/vidyagym-envs/sts2 --hands-off
 
-# Inside the Docker safety sandbox
-vidyagym build "make a slay the spire 2 boss fight environment" --dir ~/vidyagym-envs/sts2 --sandbox
+# Inside the Docker safety sandbox (Tier 1 JVM/.NET/C++/Lua RE + build toolchains included)
+vidyagym build "make a slay the spire 2 boss fight environment" --dir ~/vidyagym-envs/sts2 --staged --sandbox
 
-# Preview workspace setup and exact command without launching
-vidyagym build "make a slay the spire 2 boss fight environment" --dir ~/vidyagym-envs/sts2 --dry-run
+# Preview workspace setup and exact pipeline without launching
+vidyagym build "make a slay the spire 2 boss fight environment" --dir ~/vidyagym-envs/sts2 --staged --dry-run
 ```
+
+Every build keeps local scratchpads and pipeline artifacts at the workspace root (`notes/`,
+`.vidyagym/workflow.yaml`, `.vidyagym/build-runs/`), leaving the generated package
+(`vidyagym-<id>/`) completely clean and ready to `pip install`, `package check`, or publish.
 
 See [`examples/sts2/build.sh`](examples/sts2/build.sh) for a ready-to-run script.
 
@@ -153,8 +172,11 @@ finally:
 ### CLI Commands
 
 ```bash
-# Install / uninstall an environment package and its game bridge
+# Install / uninstall / inspect / attach / detach an environment package and its game bridge
 vidyagym install ./vidyagym-minecraft
+vidyagym inspect ./vidyagym-minecraft
+vidyagym attach ./vidyagym-minecraft
+vidyagym detach minecraft
 vidyagym uninstall minecraft
 
 # Discover installed games, adapters, and host platform support
@@ -163,15 +185,15 @@ vidyagym games scan "Slay the Spire 2"
 vidyagym adapters list
 vidyagym platform
 
-# Smoke-run, play with a policy, or step interactively
+# Smoke-run or play with built-in / custom observation-only policies
 vidyagym run minecraft/parkour --episodes 2 --max-steps 200
 vidyagym play minecraft/parkour --policy legal
-vidyagym session start minecraft/parkour --seed 0 --record
+vidyagym play minecraft/parkour --policy ./baseline.py:make_policy --episodes 3
 
 # Verify live bridge, package hygiene, and full qualification
 vidyagym bridge check minecraft
 vidyagym package check ./vidyagym-minecraft
-vidyagym qualify minecraft/parkour
+vidyagym qualify minecraft/parkour --require-solvable
 
 # Inspect, render, and verify recorded episode traces
 vidyagym trace show trace.jsonl --stats

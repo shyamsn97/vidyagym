@@ -19,7 +19,6 @@ starting jokers, and a random game seed derived from the reset seed. Every param
 
 from __future__ import annotations
 
-import itertools
 import random
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -34,7 +33,7 @@ from . import catalog
 # Action kinds, in the order of plugin.ACTION_KINDS.
 (NOOP, SELECT_BLIND, SKIP_BLIND, REROLL_BOSS, PLAY, DISCARD, USE, SELL_JOKER, SELL_CONSUMABLE,
  MOVE_JOKER, MOVE_HAND, CASH_OUT, BUY, BUY_AND_USE, REDEEM, OPEN, REROLL, END_SHOP, PICK,
- SKIP_PACK) = range(20)
+ SKIP_PACK, TOGGLE) = range(21)
 MAX_HAND = 24
 (PHASE_BUSY, PHASE_BLIND, PHASE_HAND, PHASE_ROUND_EVAL, PHASE_SHOP, PHASE_PACK, PHASE_LOST,
  PHASE_WON) = range(8)
@@ -402,8 +401,43 @@ class FullRun:
         self.run = self.make_run(seed or 0)
         return asdict(self.run)
 
+    def start_matches(self, state: Mapping[str, Any]) -> bool | str:
+        """True when `state` is the run reset_options() asked for, at its first blind choice.
+
+        A cold boot that answers before the run is built (main menu, splash, a run still dealing)
+        fails here, and begin() turns that into a failed reset instead of a bad episode.
+        """
+        run = self.run
+        problems = []
+        if int(state["phase"]) != PHASE_BLIND:
+            problems.append(f"phase {int(state['phase'])} is not blind select ({PHASE_BLIND})")
+        if int(state["won"]) or int(state["lost"]):
+            problems.append("the run is already over")
+        expect = {"ante": run.ante, "win_ante": run.win_ante, "stake": run.stake, "round": 0,
+                  "hand_count": 0, "joker_count": len(run.jokers),
+                  "consumable_count": len(run.consumables)}
+        # Starting tags (e.g. Economy) change money and negative cards add slots, so those values
+        # are only exact without them.
+        if "dollars" in run.modifiers and not run.tags:
+            expect["dollars"] = int(run.modifiers["dollars"])
+        if not any(c.get("edition") == "negative" for c in run.jokers + run.consumables):
+            for key in ("joker_slots", "consumable_slots"):
+                if key in run.modifiers:
+                    expect[key] = int(run.modifiers[key])
+        if run.deck_cards is not None:
+            expect["deck_count"] = len(run.deck_cards)
+        for key, want in expect.items():
+            if int(state[key]) != want:
+                problems.append(f"{key} is {int(state[key])}, expected {want}")
+        if int(state["deck_count"]) <= 0:
+            problems.append("the deck is empty")
+        return "; ".join(problems) or True
+
     def begin(self, initial: ResetResult) -> None:
         state = initial.observation["state"]
+        verdict = self.start_matches(state)
+        if verdict is not True:
+            raise RuntimeError(f"reset did not reach the configured start state: {verdict}")
         self.start_ante = int(state["ante"]) or 1
         self.blinds_total = max(1, 3 * (int(state["win_ante"]) - self.start_ante + 1))
         self.blinds_beaten = 0
@@ -420,7 +454,13 @@ class FullRun:
             back = catalog.centers()[run.deck]["name"]
             head = (f"Goal: beat the ante {int(state['win_ante']) or run.win_ante} boss blind. {back}, "
                     f"{STAKE_NAMES[run.stake - 1].capitalize()} Stake, seed {run.seed}.")
-        return f"{head}\n{state['summary']}"[:8192]
+        how = ""
+        if int(state["phase"]) == PHASE_HAND:
+            picked = sum(int(row[14]) for row in np.asarray(state["hand"])[: int(state["hand_count"])])
+            how = (f"\nTo play or discard, first select up to 5 hand cards one at a time with toggle "
+                   f"({picked} selected now); play/discard then acts on the selection. A poker hand "
+                   f"of several cards scores far more than a single card.")
+        return f"{head}{how}\n{state['summary']}"[:8192]
 
     def legal_actions(self, observation: Mapping[str, Any]) -> dict[str, tuple[dict[str, Any], str]]:
         """Every decision a player could make now, one game button (or card selection) each."""
@@ -444,14 +484,25 @@ class FullRun:
                 return rank + "SHCD"[int(row[3]) - 1] if 1 <= int(row[3]) <= 4 else rank
             return catalog.name_of("centers", ident)
 
+        selected = [t for t in range(n_hand) if int(hand[t][14])]
+        chosen = " ".join(card_name(hand[t]) for t in selected)
+
+        def toggles():
+            """Select or deselect one hand card; play, discard and targeted cards use the selection."""
+
+            for t in range(n_hand):
+                verb = "deselect" if t in selected else "select"
+                if t in selected or len(selected) < 5:
+                    moves[f"toggle_{t}"] = (act(TOGGLE, target=t), f"{verb} {card_name(hand[t])}")
+
         def targeted(rows, i: int, kind: int, base: str, label: str):
-            """A consumable use, with single-card targets when the card needs them."""
+            """A consumable use; cards that need targets act on the selected hand cards."""
 
             key = catalog.key_of("centers", int(rows[i][1])) or ""
             need = catalog.centers().get(key, {}).get("max_highlighted")
             if need and n_hand > 0:
-                for t in range(n_hand):
-                    moves[f"{base}_{i}_on_{t}"] = (act(kind, i, 0, [t]), f"{label} on {card_name(hand[t])}")
+                if 0 < len(selected) <= int(need):
+                    moves[f"{base}_{i}"] = (act(kind, i), f"{label} on {chosen}")
             elif int(rows[i][15]) or phase == PHASE_PACK:
                 moves[f"{base}_{i}"] = (act(kind, i), label)
 
@@ -477,14 +528,11 @@ class FullRun:
                 moves["reroll_boss"] = (act(REROLL_BOSS), "reroll the boss blind for $10")
             own_cards()
         elif phase == PHASE_HAND:
-            cards = range(n_hand)
-            for size in range(1, min(5, n_hand) + 1):
-                for combo in itertools.combinations(cards, size):
-                    names = " ".join(card_name(hand[c]) for c in combo)
-                    tag = "_".join(map(str, combo))
-                    moves[f"play_{tag}"] = (act(PLAY, cards=combo), f"play {names}")
-                    if int(state["discards_left"]) > 0:
-                        moves[f"discard_{tag}"] = (act(DISCARD, cards=combo), f"discard {names}")
+            toggles()
+            if 1 <= len(selected) <= 5:
+                moves["play"] = (act(PLAY), f"play the {len(selected)} selected card(s): {chosen}")
+                if int(state["discards_left"]) > 0:
+                    moves["discard"] = (act(DISCARD), f"discard the {len(selected)} selected card(s): {chosen}")
             own_cards()
         elif phase == PHASE_ROUND_EVAL:
             moves["cash_out"] = (act(CASH_OUT), "cash out and go to the shop")
@@ -515,6 +563,7 @@ class FullRun:
                     targeted(pack, i, PICK, "pick", label)
                 elif pack[i][15]:
                     moves[f"pick_{i}"] = (act(PICK, i), label)
+            toggles()
             moves["skip_pack"] = (act(SKIP_PACK), "skip the rest of the pack")
             own_cards()
         else:

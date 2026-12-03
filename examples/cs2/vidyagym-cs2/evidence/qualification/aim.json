@@ -1,0 +1,440 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "name": "reset",
+      "status": "passed",
+      "tier": "required",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "gymnasium_api",
+      "status": "passed",
+      "tier": "required",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "reset_fingerprint",
+      "status": "skipped",
+      "tier": "claimed",
+      "detail": "adapter does not claim seeded_reset",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "spec_drives_world",
+      "status": "passed",
+      "tier": "advisory",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "deterministic_trace",
+      "status": "skipped",
+      "tier": "claimed",
+      "detail": "adapter does not claim determinism",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "reset_observation",
+      "status": "skipped",
+      "tier": "claimed",
+      "detail": "adapter does not claim determinism",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "close_idempotent",
+      "status": "passed",
+      "tier": "required",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "frames_change",
+      "status": "passed",
+      "tier": "required",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "frames_follow_state",
+      "status": "passed",
+      "tier": "advisory",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "text_follows_state",
+      "status": "passed",
+      "tier": "advisory",
+      "detail": null,
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "action_effect",
+      "status": "passed",
+      "tier": "required",
+      "detail": null,
+      "metrics": {
+        "mouse_left": 1.0,
+        "yaw": 1.0,
+        "pitch": 1.0
+      },
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "schedule",
+      "status": "passed",
+      "tier": "required",
+      "detail": null,
+      "metrics": {
+        "noop_late_fraction": 0.0,
+        "noop_mean_period_ms": 251.94534059322032,
+        "random_late_fraction": 0.0,
+        "random_mean_period_ms": 251.94176142372848
+      },
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "frame_rate",
+      "status": "skipped",
+      "tier": "claimed",
+      "detail": "the game reports no frame interval (claim frame_times to check it)",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "frame_age",
+      "status": "passed",
+      "tier": "claimed",
+      "detail": null,
+      "metrics": {
+        "frame_age_p99_ms": -5.7356590550242
+      },
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "latency",
+      "status": "skipped",
+      "tier": "claimed",
+      "detail": "the plugin declares no probe_action (or the probe never showed)",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "lockstep",
+      "status": "skipped",
+      "tier": "claimed",
+      "detail": "adapter does not claim lockstep",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "timescale",
+      "status": "skipped",
+      "tier": "claimed",
+      "detail": "adapter does not claim timescale",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "fps_dependent_physics",
+      "status": "skipped",
+      "tier": "claimed",
+      "detail": "the plugin declares no physics_probe(env)",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "parallel",
+      "status": "skipped",
+      "tier": "claimed",
+      "detail": "pass parallel=N (N >= 2) to check N environments at once",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "random_signal",
+      "status": "passed",
+      "tier": "required",
+      "detail": null,
+      "metrics": {
+        "random_mean_return": 18.840589342394328,
+        "steps_per_s": 3.3704578100250293
+      },
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "dense_reward",
+      "status": "passed",
+      "tier": "advisory",
+      "detail": null,
+      "metrics": {
+        "nonzero_share": 0.19161676646706588,
+        "positive_share": 0.19161676646706588
+      },
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "agent_runs",
+      "status": "warned",
+      "tier": "advisory",
+      "detail": "solvability not verified (run `vidyagym play <env> --policy <baseline.py:fn>` or `--policy jev` to record a win)",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "decisions_matter",
+      "status": "skipped",
+      "tier": "advisory",
+      "detail": "no recorded agent runs",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    },
+    {
+      "name": "game_untouched",
+      "status": "passed",
+      "tier": "required",
+      "detail": "40 runtime change(s) undone",
+      "metrics": {},
+      "code": null,
+      "fix": null
+    }
+  ],
+  "adapter_id": "cs2",
+  "task": "aim",
+  "vidyagym_version": "0.1.0a0",
+  "qualification_schema_version": 2,
+  "identity": {
+    "schema_version": 2,
+    "vidyagym_version": "0.1.0a0",
+    "protocol_version": "3",
+    "install_id": "bbf1166b226a49229b858881c94572dd",
+    "generation": 1,
+    "source_fingerprint": {
+      "schema_version": 1,
+      "sha256": "0e7a8856e065da4250ac1a5a53f0081572f70cd4e30ca9ad1f363fdab809088a",
+      "files": [
+        {
+          "path": "bridge/cs2_bridge.py",
+          "sha256": "d4f3e36d5e2c7ebb9db513d60e6f619a032aece2384d776fb842eb60cbfb5806",
+          "size": 24634
+        },
+        {
+          "path": "bridge/gamestate_integration_vidyagym.cfg",
+          "sha256": "11f4aae9c7f88bbb27c0c5bdd8ed8405287c733e7185c9c3eaa8b2bdda5cc165",
+          "size": 455
+        },
+        {
+          "path": "pyproject.toml",
+          "sha256": "51603eb535b96c11bc69eaac5108c5c0fe8091518a20e18b3d1781d4bd2a258b",
+          "size": 512
+        },
+        {
+          "path": "src/vidyagym_cs2/__init__.py",
+          "sha256": "d2f844fa65cc88742af53eaad0944922d01b9b5598d1071b226e1410324ff7d6",
+          "size": 36
+        },
+        {
+          "path": "src/vidyagym_cs2/plugin.py",
+          "sha256": "b4569194cd79214006bebb7f3063490be726f9a750191f236aee5f5c0d504cb8",
+          "size": 1182
+        },
+        {
+          "path": "src/vidyagym_cs2/tasks.py",
+          "sha256": "ee41a1f0c798cc316faf18da624e0f9b66076541ce7129b4d92d2bab6f700d82",
+          "size": 7663
+        },
+        {
+          "path": "tests/test_aim_offline.py",
+          "sha256": "d1f8266e5e935b378811cd7a3fab1e678696bc1ebb8375348561e6c3070684c3",
+          "size": 2978
+        },
+        {
+          "path": "tests/test_live.py",
+          "sha256": "d265addbb97c30281b450e79c96d98491cda066cd50593b7f2dd66c9aee451f5",
+          "size": 869
+        },
+        {
+          "path": "tests/test_tasks.py",
+          "sha256": "78b0c1aa7d46f125d8fe0cdd0e22792e356a290c5f6ca21253cde1afccbeb9f3",
+          "size": 891
+        },
+        {
+          "path": "vidyagym.yaml",
+          "sha256": "291637062c1c325b542204183283add4c7f91ae996065a9733ea8cbdda62e399",
+          "size": 3902
+        }
+      ],
+      "vidyagym_version": "0.1.0a0",
+      "vendor_version": "0.2.0",
+      "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525"
+    },
+    "game_fingerprint": {
+      "schema_version": 1,
+      "sha256": "903dc99dc871e15a8bcbc120e6c3d2c4bea95e052ccdcadec74627a32cec82b3",
+      "platform": "linux",
+      "steam_app": 730,
+      "steam_build_id": "0",
+      "executable": {
+        "path": "game/bin/linuxsteamrt64/cs2",
+        "sha256": "a8a299b270218ffc4cfb83eaa6c2037df5837e3bbd93f541801babf33ff5ef13",
+        "size": 155548
+      },
+      "managed_assemblies": []
+    },
+    "artifacts": [
+      {
+        "path": "bridge/gamestate_integration_vidyagym.cfg",
+        "sha256": "11f4aae9c7f88bbb27c0c5bdd8ed8405287c733e7185c9c3eaa8b2bdda5cc165",
+        "size": 455
+      }
+    ]
+  },
+  "capabilities": {
+    "reset": "construct",
+    "events_lossless": false,
+    "deterministic": false,
+    "snapshot": false,
+    "headless": false,
+    "ready": false,
+    "frame_times": false,
+    "seeded_reset": false,
+    "lockstep": false,
+    "timescale": true
+  },
+  "timing_profile": {
+    "timing": {
+      "step_hz": 4,
+      "speed": 1.0,
+      "capture_at": 1.0,
+      "max_overrun": 1.0,
+      "until": "period",
+      "ticks_per_step": 1,
+      "action_buffer": 1,
+      "reset_action_buffer": true,
+      "frame_stack": 1,
+      "wait_on_done": true,
+      "fps_cap": null,
+      "latency_ms": null,
+      "benchmark": "summary",
+      "smoothing": 0.2,
+      "limits": {
+        "window": 200,
+        "max_late_fraction": 0.01,
+        "max_inference_ms": null,
+        "min_fps": null,
+        "max_frame_age_ms": null,
+        "max_latency_ms": null
+      },
+      "on_violation": "flag"
+    },
+    "sources": [
+      "defaults",
+      "manifest"
+    ],
+    "measured": {
+      "inference_duration": {
+        "p50": 0.0008954789999933155,
+        "p99": 0.001636686259993497,
+        "n": 120.0
+      },
+      "join_duration": {
+        "p50": 0.2470062490000089,
+        "p99": 0.3416116558799976,
+        "n": 120.0
+      },
+      "send_control_duration": {
+        "p50": 0.016684346499985736,
+        "p99": 0.06613758610998657,
+        "n": 120.0
+      },
+      "get_obs_duration": {
+        "p50": 0.03800823349999405,
+        "p99": 0.04693433738998294,
+        "n": 120.0
+      },
+      "step_duration": {
+        "p50": 0.2477294454999992,
+        "p99": 0.34221986738998844,
+        "n": 120.0
+      },
+      "time_step_duration": {
+        "p50": 0.2498094845000054,
+        "p99": 0.3466796303200028,
+        "n": 118.0
+      },
+      "frame_age": {
+        "p50": -0.006487750000019332,
+        "p99": -0.0057356590550242,
+        "n": 120.0
+      },
+      "distinct_frames": {
+        "p50": 1.0,
+        "p99": 1.0,
+        "n": 118.0
+      },
+      "obs_age": {
+        "p50": 0.031782524499988085,
+        "p99": 0.03920631825998868,
+        "n": 120.0
+      }
+    },
+    "latency_probe_ms": [],
+    "host": {
+      "os": "linux",
+      "arch": "x86_64",
+      "cpu": "unknown",
+      "python": "3.11.5",
+      "vidyagym": "0.1.0a0"
+    }
+  },
+  "measurements": {
+    "do_nothing_return": 0.0,
+    "random_wins": "1/3",
+    "random_mean_return": 18.8406,
+    "positive_reward_steps": 64,
+    "reward_term_hits": {
+      "aim": 16,
+      "kill": 54,
+      "success": 1
+    },
+    "steps_per_s": 3.4,
+    "observe_p99_ms": 46.9,
+    "seeded_resets": false
+  }
+}

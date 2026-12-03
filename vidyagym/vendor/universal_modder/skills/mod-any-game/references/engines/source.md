@@ -17,12 +17,22 @@
 - **Browse:** GCFScape / VPKEdit to open VPKs; Crowbar for models; BSPSource to decompile maps.
 
 ## Source 2 (CS2, Dota 2, Half-Life: Alyx, Deadlock)
-**Identify.** `game/bin/win64/engine2.dll` and `game/<mod>/gameinfo.gi`.
+**Identify.** `game/bin/win64/engine2.dll` (or `game/bin/linuxsteamrt64/libengine2.so`) and `game/<mod>/gameinfo.gi`.
 - **Official tools:** the Workshop Tools DLC (Hammer 2, Material Editor, ModelDoc, Particle Editor). Addons
   go in `game/<mod>_addons/<addon>/`, and `-tools` launches the editors.
   - Half-Life: Alyx: VScript Lua.
   - CS2: map workshop and VScript successors. Check the current state; Valve changes it.
   - Dota 2: custom games (Lua + Panorama UI).
+- **Linux native launches:** Source 2 Linux binaries live under `game/bin/linuxsteamrt64/` and bundle
+  their own shared libraries inside `game/bin/linuxsteamrt64/` and `game/<mod>/bin/linuxsteamrt64/`.
+  Launch the binary directly with `LD_LIBRARY_PATH` prepending those bundled library directories (rather
+  than installing system packages or relying on shell wrappers), and strip `LD_LIBRARY_PATH`/`LD_PRELOAD`
+  when spawning helper subprocesses.
+- **Automation & telemetry:**
+  - `-netconport <port>` opens Source 2's built-in loopback TCP developer console on local `-insecure`
+    listen servers.
+  - **Game State Integration (GSI):** `cfg/gamestate_integration_<name>.cfg` posts live JSON game state
+    to a local HTTP listener.
 - **Read assets:** Source 2 Viewer / ValveResourceFormat (VRF) decompiles `_c` resources: models, maps,
   textures, even collision. `um`'s authors used VRF to export CS2 map collision for a movement clone.
   Derived data stays out of git.

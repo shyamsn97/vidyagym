@@ -41,7 +41,7 @@ Run:
 vidyagym install . --json
 ```
 
-This installs this Python package in editable mode, and records a receipt so uninstall removes exactly what was added.
+This installs this Python package in editable mode, copies `bridge/addon/addoninfo.txt` into `<game_dir>/game/dota_addons/vidyagym_dota2`, copies `bridge/addon/scripts/vscripts/addon_game_mode.lua` into `<game_dir>/game/dota_addons/vidyagym_dota2/scripts/vscripts`, and records a receipt so uninstall removes exactly what was added.
 The first build can take several minutes while dependencies download.
 
 Success: the JSON output has `"ok": true`.
@@ -63,7 +63,7 @@ Success: `"ok": true`. If not: each failing check has a `code`; see Troubleshoot
 
 ### Step 5: Run a short rollout
 
-This starts the game, so it can take up to 180 seconds before the first step.
+This starts the game, so it can take up to 240 seconds before the first step.
 
 Run:
 
@@ -159,6 +159,10 @@ Fix: Run `vidyagym install <package-dir>` first.
 The bridge artifacts could not be installed transactionally.
 
 Fix: Fix the reported filesystem error and rerun the install.
+
+### No game window found / game time stuck at pre-game
+
+Fix: Dota must run windowed on the current desktop. Never add -noborder: with the in-game 'borderless window' setting it becomes a fullscreen Space that cannot be captured and stalls the game.
 
 ## Uninstall
 

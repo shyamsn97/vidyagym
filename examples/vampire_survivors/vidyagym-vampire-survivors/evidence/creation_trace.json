@@ -1,0 +1,371 @@
+{
+  "schema_version": 1,
+  "adapter_id": "vampire-survivors",
+  "build_run_id": "e7ef4e1a58024659911d46c8c0032c7c",
+  "prompt": "make a Vampire Survivors environment for surviving and clearing a stage (defaulting to Mad Forest with Antonio, configurable stage/character via task_kwargs)",
+  "harness": "claude",
+  "created_at": "2026-11-28T00:21:12-0800",
+  "updated_at": "2026-11-28T08:43:39-0800",
+  "vidyagym_version": "0.1.0a0",
+  "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525",
+  "source_fingerprint": {
+    "schema_version": 1,
+    "sha256": "3d38e391bd313139d3137a63cd625c053de6791d29b96cbfe6797f9d0df371e9",
+    "files": [
+      {
+        "path": "bridge/build.sh",
+        "sha256": "f96df59f1dc7d3e223d6fbc4de3eb95d884180cca195e4422d3306994fe6ead0",
+        "size": 2278
+      },
+      {
+        "path": "bridge/launch.sh",
+        "sha256": "56ccdc2267267824c11d0f270244e9061e2d9a3f5493324f2fc24a285c184139",
+        "size": 2389
+      },
+      {
+        "path": "bridge/mod/Game.cs",
+        "sha256": "4f06d3dec8fc0383f06c07a1bff602ade499cfee8a82a31e131b5e3a90df165e",
+        "size": 30593
+      },
+      {
+        "path": "bridge/mod/Plugin.cs",
+        "sha256": "ea96c5b3cc3f3b04f14eea9877165ef345c9173c63add519a65cf37f81060000",
+        "size": 6817
+      },
+      {
+        "path": "bridge/mod/Server.cs",
+        "sha256": "1ef46ac9949ffca9e72eb5c5692d0dd96fa3a26cbdcef1cd137c9b6043a5b1d2",
+        "size": 10550
+      },
+      {
+        "path": "bridge/mod/VidyagymVS.csproj",
+        "sha256": "af5e7729a202c16bd0c31b220dbd47ef223d0b45b5804dea5dd59a89a98442df",
+        "size": 1790
+      },
+      {
+        "path": "pyproject.toml",
+        "sha256": "35548996f4c385148e6eacaaaf1247ff9d4e3f012025bb7f234aeafb7a71800c",
+        "size": 568
+      },
+      {
+        "path": "src/vidyagym_vampire_survivors/__init__.py",
+        "sha256": "d2f844fa65cc88742af53eaad0944922d01b9b5598d1071b226e1410324ff7d6",
+        "size": 36
+      },
+      {
+        "path": "src/vidyagym_vampire_survivors/plugin.py",
+        "sha256": "b840a290122c5ac8f16c00fd095c883e2183543d5de7c0b25dfed44e69b3c5e1",
+        "size": 2907
+      },
+      {
+        "path": "src/vidyagym_vampire_survivors/tasks.py",
+        "sha256": "8eca77787eadf44920249b9801ac90c8ded18f45a54302b52dde0c92c31619e9",
+        "size": 8710
+      },
+      {
+        "path": "tests/test_live.py",
+        "sha256": "eec392b98f96e7740d2d036b77c71edb1bcaf6204007927fffb64dd732653bb5",
+        "size": 883
+      },
+      {
+        "path": "tests/test_tasks.py",
+        "sha256": "3d28c7c24503e074f87ce5e0d98f3ad7a2f4f33fc3872cbce70472246135a48b",
+        "size": 919
+      },
+      {
+        "path": "vidyagym.yaml",
+        "sha256": "e7a19d297b84ac5f00e0ed8ddbac1a9dafbcf2b01f1f5dd6d2e97063ac560a7d",
+        "size": 3240
+      }
+    ],
+    "vidyagym_version": "0.1.0a0",
+    "vendor_version": "0.2.0",
+    "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525"
+  },
+  "game_fingerprint": {
+    "schema_version": 1,
+    "sha256": "9dcc1f46d24ecf1151b28d3e241f1a2ad6828ce8e6aaee003ee30504dcba61e4",
+    "platform": "macos",
+    "steam_app": 1794680,
+    "steam_build_id": "25984009",
+    "executable": {
+      "path": "Vampire_Survivors.app/Contents/Resources/Data/StreamingAssets/replication-server",
+      "sha256": "0627680f3d7a6265491c7b30d1b19f72634d2364360a5134875ff20b7098a54d",
+      "size": 54950896
+    },
+    "managed_assemblies": []
+  },
+  "steps": [
+    {
+      "stage": "scaffold",
+      "timestamp": "2026-11-28T00:21:12-0800",
+      "ok": true,
+      "summary": "scaffolded vampire-survivors (platform=macos, task=survive_stage)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-28T00:36:03-0800",
+      "ok": false,
+      "summary": "bridge build failed",
+      "command": [
+        "sh",
+        "bridge/build.sh",
+        "{game_dir}"
+      ],
+      "duration_s": 0.008,
+      "artifacts": [],
+      "error": "`sh bridge/build.sh {game_dir}` exited 1:\nVampireSurvivors.Runtime.dll not found under {game_dir}/Vampire_Survivors.app/Contents/Resources/Data/Managed"
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-28T00:36:22-0800",
+      "ok": true,
+      "summary": "built 0 bridge artifact(s)",
+      "command": [
+        "sh",
+        "bridge/build.sh"
+      ],
+      "duration_s": 1.193,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-11-28T00:36:32-0800",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "sh",
+        "bridge/launch.sh",
+        "{game_dir}",
+        "{port}",
+        "{width}",
+        "{height}"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-28T00:36:33-0800",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-28T00:38:27-0800",
+      "ok": true,
+      "summary": "built 0 bridge artifact(s)",
+      "command": [
+        "sh",
+        "bridge/build.sh"
+      ],
+      "duration_s": 1.76,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-28T00:38:32-0800",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 2)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-28T00:42:01-0800",
+      "ok": true,
+      "summary": "built 0 bridge artifact(s)",
+      "command": [
+        "sh",
+        "bridge/build.sh"
+      ],
+      "duration_s": 2.001,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-28T00:42:07-0800",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 3)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-28T00:45:14-0800",
+      "ok": true,
+      "summary": "built 0 bridge artifact(s)",
+      "command": [
+        "sh",
+        "bridge/build.sh"
+      ],
+      "duration_s": 2.023,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-28T00:45:14-0800",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 4)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-28T00:45:59-0800",
+      "ok": true,
+      "summary": "built 0 bridge artifact(s)",
+      "command": [
+        "sh",
+        "bridge/build.sh"
+      ],
+      "duration_s": 1.469,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-28T00:46:00-0800",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 5)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-28T00:48:51-0800",
+      "ok": true,
+      "summary": "built 0 bridge artifact(s)",
+      "command": [
+        "sh",
+        "bridge/build.sh"
+      ],
+      "duration_s": 1.362,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-28T00:48:51-0800",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 6)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-28T00:51:45-0800",
+      "ok": true,
+      "summary": "built 0 bridge artifact(s)",
+      "command": [
+        "sh",
+        "bridge/build.sh"
+      ],
+      "duration_s": 1.535,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-28T00:51:45-0800",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 7)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-28T00:54:45-0800",
+      "ok": true,
+      "summary": "built 0 bridge artifact(s)",
+      "command": [
+        "sh",
+        "bridge/build.sh"
+      ],
+      "duration_s": 1.532,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-28T00:54:45-0800",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 8)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "qualify",
+      "timestamp": "2026-11-28T01:03:14-0800",
+      "ok": true,
+      "summary": "qualification passed for survive_stage",
+      "command": [],
+      "duration_s": 144.615,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "rollback",
+      "timestamp": "2026-11-28T01:05:10-0800",
+      "ok": false,
+      "summary": "rolled back provisional install (budget_exhausted: timed out after 2700s)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": "budget_exhausted: timed out after 2700s"
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-11-28T08:43:39-0800",
+      "ok": true,
+      "summary": "built 0 bridge artifact(s)",
+      "command": [
+        "sh",
+        "bridge/build.sh"
+      ],
+      "duration_s": 3.04,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-11-28T08:43:39-0800",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (committed, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    }
+  ],
+  "qualification_reports": {
+    "survive_stage": "evidence/qualification/survive_stage.json"
+  }
+}

@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- VidyaGym bridge for Vampire Survivors: a BepInEx 5 plugin compiled against the installed
+       game's own assemblies. Build: bridge/build.sh (passes VSManagedDir and BepInExCoreDir). -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <OutputType>Library</OutputType>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>vidyagym_vampire_survivors</AssemblyName>
+    <RootNamespace>VidyagymVS</RootNamespace>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <NoStdLib>true</NoStdLib>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>CS0618;CS0612;CS0649;CS0169;CS8632</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <GameRef Include="netstandard;mscorlib;System;System.Core;UnityEngine;UnityEngine.CoreModule;UnityEngine.UI;UnityEngine.UIModule;UnityEngine.AudioModule;Unity.Mathematics;Unity.TextMeshPro;PauseSystem;Zenject;Newtonsoft.Json;VampireSurvivors.Runtime;PhaserPort;Facepunch.Steamworks.Posix;Rewired_Core" />
+    <Reference Include="@(GameRef)">
+      <HintPath>$(VSManagedDir)/%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx">
+      <HintPath>$(BepInExCoreDir)/BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(BepInExCoreDir)/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

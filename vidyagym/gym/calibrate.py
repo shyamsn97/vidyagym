@@ -188,4 +188,9 @@ def format_calibration(result: dict[str, Any]) -> list[str]:
         lines.append("TOO SLOW: no step_hz of 1 Hz or more fits this machine")
     else:
         lines.append(f"SUGGEST: step_hz {suggestion['suggested_step_hz']:g}")
+    if result.get("written"):
+        lines.append(
+            f"WROTE: {result['written']} "
+            "(host override; update timing.step_hz in vidyagym.yaml for package default)"
+        )
     return lines

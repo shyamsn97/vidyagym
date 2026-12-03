@@ -1,0 +1,48 @@
+name: default
+description: "Build (explore -> build -> calibrate -> smoke-test in one session) -> Review (fast code + start-frame contract check) -> Verify (cold-boot qualify once) -> Package"
+cleanup_between_steps: true
+
+steps:
+  - id: build
+    uses: build
+    uses_llm: true
+    budget_share: 0.52
+    timeout_share: 0.52
+    description: "Inspect game (or existing package in modify/extend mode), author reusable bridge & tasks against the Shared Contract, calibrate timing, and run a short random smoke test."
+    config:
+      include_explore: true
+      include_solve: false
+      check_bridge: false
+    repair:
+      max_attempts: 2
+      budget_share: 0.14
+      timeout_share: 0.14
+
+  - id: audit
+    uses: audit
+    when: audit
+    uses_llm: true
+    budget_share: 0.08
+    timeout_share: 0.08
+    description: "Fast zero-context contract review (static wiring check + code & start-frame review) BEFORE cold-boot qualification (opt out with --no-audit)."
+    config:
+      strict: true
+      allow_edits: false
+    repair:
+      max_attempts: 3
+      budget_share: 0.09
+      timeout_share: 0.09
+
+  - id: verify
+    uses: verify_full
+    uses_llm: false
+    description: "Cold-boot qualification (structural, timing, and task validity) across all stale/missing tasks with bounded repair."
+    repair:
+      max_attempts: 3
+      budget_share: 0.17
+      timeout_share: 0.17
+
+  - id: package
+    uses: package
+    uses_llm: false
+    description: "Regenerate package docs and run `vidyagym package check`."

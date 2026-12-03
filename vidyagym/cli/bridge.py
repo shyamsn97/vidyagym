@@ -41,6 +41,9 @@ def bridge_check(
         fail(str(exc), code=2)
     except (BridgeError, BridgeProtocolError) as exc:
         fail(str(exc))
+    from vidyagym.builder.progress import record_workspace_progress
+
+    record_workspace_progress("bridge_check", ok=bool(report.passed), detail=str(adapter or ""))
     print_report(report, as_json, ("BRIDGE OK", "BRIDGE FAILED"))
 
 
@@ -66,6 +69,10 @@ def bridge_send(
         raise typer.BadParameter(str(exc)) from exc
     except (ValueError, BridgeError, BridgeProtocolError, HostError) as exc:
         fail(str(exc))
+    if frame is not None and frame.is_file():
+        from vidyagym.builder.progress import record_workspace_progress
+
+        record_workspace_progress("start_frame", ok=True, detail=str(frame))
 
 
 @bridge_app.command("fake")

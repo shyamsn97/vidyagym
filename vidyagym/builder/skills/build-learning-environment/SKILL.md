@@ -29,14 +29,23 @@ A package directory `vidyagym-<id>/` in the workspace such that, from a fresh pr
 3. `pytest -m live` passes.
 4. `INSTALLATION.md` (generated) is enough for another agent to install it on a fresh machine.
 
-Never play the task by hand in `vidyagym session` to prove solvability. If you want solvability
-evidence, run `vidyagym play <id>/<task> --policy jev --episodes 3` (or replay an existing
-recording with `--plan <recording.json>`). Missing win evidence is only an advisory warning.
+Do NOT hand-code a winning solver/policy or play the task by hand — actual RL/VLA training
+evaluates solvability. Instead, verify the environment works via `vidyagym bridge check`, visual
+start-frame inspection, `vidyagym timing calibrate --write`, and a quick random smoke test
+(`vidyagym run <id>/<task> --max-steps 30`) confirming observations, events, and rewards fire
+as expected.
+
+When running inside a `--staged` pipeline (default: `build -> verify -> package`), follow the
+current step's instructions: stop after `vidyagym install`, offline `pytest`, `vidyagym bridge
+check` (`BRIDGE OK`), `vidyagym timing calibrate --write`, and a 30-step random smoke test — do
+NOT run full `vidyagym qualify` or `vidyagym package check` yourself; the next deterministic
+`verify` and `package` steps run them automatically.
 
 No LLM is involved at runtime: everything the environment needs lives in the package.
 
 Other skills are named `vidyagym-<name>` below. If your agent has no skill loader, read
-`.agents/skills/<name>/SKILL.md` instead (same name without the `vidyagym-` prefix).
+`.agents/skills/<name>/SKILL.md` (or `.claude/skills/<name>/SKILL.md` under Claude Code) instead
+(same name without the `vidyagym-` prefix).
 
 ## Where things run
 
@@ -82,7 +91,7 @@ Outside the sandbox the same commands run the game locally.
    with `vidyagym host launch <id> [-- <game args>]` and stop it with `vidyagym host stop
    <instance>` (`--all` for every instance; logs: `vidyagym host logs <instance>`). Never run
    the game binary or kill it yourself. Record findings, including the platform evidence and launch method, in
-   `.vidyagym/NOTES.md`.
+   `notes/NOTES.md`.
 4. **Bridge.** Load `vidyagym-build-game-bridge`. Read `vidyagym bridge spec` in full. Write the
    bridge under `bridge/`, then fill `build`, `install`, `launch`, and `requires` in
    `vidyagym.yaml`. Keep `port` unique.
@@ -98,13 +107,15 @@ Outside the sandbox the same commands run the game locally.
    no retry after `STOP_FAILED` or `REBOOT_REQUIRED`.
    To try one command by hand use `vidyagym bridge send <id> '<json>' [--frame f.png]`, and
    `--watch 5` to see whether frames keep coming; don't write your own socket client.
-6. **Plugin and spaces.** Load `vidyagym-author-adapter-plugin`. Make `plugin.py` spaces match
-   exactly what the bridge sends. The default interface is `pixels` plus discrete keyboard and
-   mouse (`make()` discretizes continuous mouse axes automatically). Add optional extras only
-   when the game supports them: `legal_actions(observation)` for turn-based move lists,
-   `launch_headless` in `vidyagym.yaml` for cheap text/state runs, `lockstep` in `hello`
-   capabilities when the bridge can freeze between steps, or action macros when raw controls
-   are too low-level.
+6. **Plugin and spaces.** Load `vidyagym-author-adapter-plugin`. Make `plugin.py` observation
+   spaces match exactly what the bridge sends. By default, omit `action_space` in
+   `plugin_from_manifest(...)` so every environment inherits VidyaGym's canonical
+   `STANDARD_ACTION_SPACE` (keyboard + mouse buttons + discretized `yaw`/`pitch`) driven by
+   VidyaGym's built-in host input driver (`input.mode: host` + `input.active_controls` in
+   `vidyagym.yaml`). Opt into a custom `action_space` (`input.mode: bridge`) and/or extra custom
+   observation keys (`Text`, structured hand/choices) only when the game genuinely needs them
+   (e.g. turn-based card/strategy/UI games with `legal_actions(observation)`, `launch_headless`
+   for cheap text/state runs, or `lockstep` in `hello` capabilities).
 7. **Reset and signals.** Load `vidyagym-construct-and-verify-reset` and
    `vidyagym-discover-game-signals`; make reset construct the task's start state.
 8. **Task.** Load `vidyagym-design-task-and-reward`; write `tasks.py` and the task description in
@@ -112,13 +123,12 @@ Outside the sandbox the same commands run the game locally.
    rewards train more easily. Smoke it with `vidyagym run <id>/<task> --episodes 2 --max-steps 200`.
 9. **Validate.** Load `vidyagym-qualify-environment`. Run `vidyagym qualify <id>/<task>` and
    use `vidyagym qualify <id>/<task> --only <check>` while fixing a single failing check.
-   Optionally run `vidyagym play <id>/<task> --policy jev --episodes 3` to record solvability
-   evidence (never play by hand).
+   Do NOT waste time writing a hand-coded winning solver.
 10. **Qualify and package.** Run the full `vidyagym qualify` with `--output`, then load
    `vidyagym-package-environment-bundle`. Finish with `vidyagym package check` printing `OK`
    (`vidyagym docs --check` says whether the generated docs are current).
 11. **Leave notes.** Record the route that worked, traps, timings, and verified findings in
-   `.vidyagym/NOTES.md` and summarize them in your final report (`vidyagym um kb` is a read-only
+   `notes/NOTES.md` and summarize them in your final report (`vidyagym um kb` is a read-only
    vendored prior-art archive).
 
 ## Rules
@@ -155,9 +165,9 @@ Outside the sandbox the same commands run the game locally.
   that aren't done.
 - **Never edit VidyaGym itself.** Only edit files inside the workspace / package directory. If
   a VidyaGym command or library function is broken, record it under `## VidyaGym issues` in
-  `.vidyagym/NOTES.md` and report it instead of patching VidyaGym or hand-making files.
+  `notes/NOTES.md` and report it instead of patching VidyaGym or hand-making files.
 - **Circuit breaker:** if the same failure repeats 3 times, stop retrying the same thing. Write
-  down what you know in `.vidyagym/NOTES.md`, then change approach or stop and report it.
+  down what you know in `notes/NOTES.md`, then change approach or stop and report it.
 
 ## Final report
 

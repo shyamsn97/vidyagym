@@ -9,7 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from vidyagym.runtime.host.protocol import HostError, PackageRef
-from vidyagym.runtime.host.models import CaptureRequest, LaunchReply, LaunchRequest
+from vidyagym.runtime.host.models import (
+    CaptureRequest,
+    InputRequest,
+    LaunchReply,
+    LaunchRequest,
+    ReleaseInputRequest,
+)
 from vidyagym.runtime.launch.detect import detect_game, host_info
 from vidyagym.runtime.launch.game import (
     Game,
@@ -161,6 +167,65 @@ class LocalHost:
             window=request.window,
         )
 
+    def send_input(
+        self,
+        package: PackageRef,
+        *,
+        port: int | None = None,
+        action: dict[str, Any] | None = None,
+        config: dict[str, Any] | None = None,
+        focus: bool = False,
+    ) -> dict[str, Any]:
+        """Inject standard keyboard + mouse input into the package's game window."""
+
+        from vidyagym.gym.input_space import InputConfig
+        from vidyagym.runtime.input import InputError, create_input_driver
+
+        manifest = self.package(package)
+        port = port or manifest.port
+        key = (manifest.id, port)
+        try:
+            driver = _INPUT_DRIVERS.get(key)
+            if driver is None:
+                driver = _INPUT_DRIVERS[key] = create_input_driver()
+            input_cfg = InputConfig.from_dict(config or manifest.input, default_mode="host")
+            driver.apply(
+                action or {},
+                pids=_game_pids(manifest, port),
+                config=input_cfg,
+                focus=focus,
+            )
+        except InputError as exc:
+            raise HostError(503, str(exc)) from None
+        return {"ok": True}
+
+    def send_input_request(self, request: InputRequest) -> dict[str, Any]:
+        return self.send_input(
+            request.package,
+            port=request.port,
+            action=request.action,
+            config=request.config,
+            focus=request.focus,
+        )
+
+    def release_input(
+        self,
+        package: PackageRef,
+        *,
+        port: int | None = None,
+    ) -> dict[str, Any]:
+        """Release all held keyboard keys and mouse buttons for one game instance."""
+
+        manifest = self.package(package)
+        port = port or manifest.port
+        driver = _INPUT_DRIVERS.get((manifest.id, port))
+        if driver is not None:
+            driver.release_all()
+        return {"ok": True}
+
+    def release_input_request(self, request: ReleaseInputRequest) -> dict[str, Any]:
+        return self.release_input(request.package, port=request.port)
+
     def methods(self, package: PackageRef) -> dict[str, Any]:
         from vidyagym.runtime.launch.methods import methods_json
 
@@ -212,6 +277,9 @@ class LocalHost:
 
     def stop(self, instance: str) -> dict[str, Any]:
         adapter_id, port = _split(instance)
+        driver = _INPUT_DRIVERS.pop((adapter_id, port), None)
+        if driver is not None:
+            driver.release_all()
         result = stop_local(adapter_id, port)
         return {"instance": instance, **result}
 
@@ -235,10 +303,17 @@ class LocalHost:
 
     def game_dirs(self, package: PackageRef) -> dict[str, Any]:
         manifest = self.package(package)
+        candidates = list(manifest.game_dir_candidates())
+        if manifest.steam_app is not None:
+            from vidyagym.runtime.launch.runtime import find_steam_game_dir
+
+            steam_dir = find_steam_game_dir(manifest.steam_app)
+            if steam_dir is not None and steam_dir not in candidates:
+                candidates.append(steam_dir)
         return {
             "id": manifest.id,
             "candidates": [
-                {"path": str(p), "exists": p.is_dir()} for p in manifest.game_dir_candidates()
+                {"path": str(p), "exists": p.is_dir()} for p in candidates
             ],
         }
 
@@ -278,6 +353,9 @@ class LocalHost:
 
 _CAPTURES: dict[tuple[str, int], Any] = {}
 """One `WindowCapture` per instance, so the window is looked up once, not every frame."""
+
+_INPUT_DRIVERS: dict[tuple[str, int], Any] = {}
+"""One `InputDriver` per instance, tracking held keyboard/mouse state cleanly."""
 
 
 def _game_pids(manifest: Any, port: int) -> list[int]:

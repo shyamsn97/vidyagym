@@ -2,7 +2,7 @@
 # Slay the Spire 2 for VidyaGym
 
 A Gymnasium learning environment for Slay the Spire 2, built on the VidyaGym bridge protocol.
-macOS only; runs natively.
+Runs natively on macOS, Linux, and Windows.
 
 ## Quickstart
 

@@ -27,6 +27,7 @@ macOS only; runs natively.
 VidyaGym looks for the game in these places, in order:
 
 - `~/Library/Application Support/Steam/steamapps/common/Balatro`
+- Auto-discovered from your local Steam library (app `2379780`)
 
 Success: one of them exists. If not: note where the game is installed and pass
 `--game-dir /path/to/game` in the install step.

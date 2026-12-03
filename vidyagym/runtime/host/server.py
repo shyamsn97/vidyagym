@@ -27,10 +27,12 @@ from vidyagym.checks import report_json
 from vidyagym.runtime.host.local import LocalHost
 from vidyagym.runtime.host.models import (
     CaptureRequest,
+    InputRequest,
     InstallModRequest,
     InstanceRequest,
     LaunchRequest,
     LogsRequest,
+    ReleaseInputRequest,
     RuntimeRequest,
     ScanRequest,
 )
@@ -118,6 +120,12 @@ class HostServer:
             ),
             ("POST", "capture"): lambda r: self.capture_request(
                 CaptureRequest.model_validate(r.body)
+            ),
+            ("POST", "input"): lambda r: self.input_request(
+                InputRequest.model_validate(r.body)
+            ),
+            ("POST", "input/release"): lambda r: self.release_input_request(
+                ReleaseInputRequest.model_validate(r.body)
             ),
             ("POST", "stop"): lambda r: self.stop_request(
                 InstanceRequest.model_validate(r.body)
@@ -269,6 +277,21 @@ class HostServer:
             request.port,
             list(request.shape) if request.shape else None,
             request.window,
+        )
+
+    def input_request(self, request: InputRequest) -> dict[str, Any]:
+        return self.local.send_input(
+            self.package(request.package),
+            port=request.port,
+            action=request.action,
+            config=request.config,
+            focus=request.focus,
+        )
+
+    def release_input_request(self, request: ReleaseInputRequest) -> dict[str, Any]:
+        return self.local.release_input(
+            self.package(request.package),
+            port=request.port,
         )
 
     def _instance(self, instance: str) -> LocalGame:

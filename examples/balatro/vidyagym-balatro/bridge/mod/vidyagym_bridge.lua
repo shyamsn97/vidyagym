@@ -17,7 +17,7 @@ local PROTOCOL = 3
 local KINDS = {
   "noop", "select_blind", "skip_blind", "reroll_boss", "play", "discard", "use",
   "sell_joker", "sell_consumable", "move_joker", "move_hand", "cash_out", "buy",
-  "buy_and_use", "redeem", "open", "reroll", "end_shop", "pick", "skip_pack",
+  "buy_and_use", "redeem", "open", "reroll", "end_shop", "pick", "skip_pack", "toggle",
 }
 
 -- Layout limits, mirrored by plugin.py.
@@ -30,6 +30,8 @@ local MAX_SUMMARY = 8000
 local PHASE = { busy = 0, blind_select = 1, hand = 2, round_eval = 3, shop = 4, pack = 5, lost = 6, won = 7 }
 
 local STABLE_FRAMES = 6  -- frames the game must look idle before `ready` is reported
+local LIVE_FRAMES = 30   -- main-menu frames before the TCP port opens (the game loop is live)
+local OBSERVE_WAIT_S = 5 -- how long observe waits for a pending act to be applied (frame hitch)
 
 ---------------------------------------------------------------------------------------------
 -- JSON (small, strict enough for the protocol)
@@ -664,14 +666,17 @@ local function release_inputs()
   end
 end
 
+-- A mask with any card set replaces the selection; an all-zero mask keeps the cards already
+-- selected with `toggle`.
 local function select_cards(mask)
-  G.hand:unhighlight_all()
   local picked = {}
   if type(mask) == 'table' then
     for i = 1, math.min(#mask, #G.hand.cards) do
       if num(mask[i]) ~= 0 then picked[#picked + 1] = G.hand.cards[i] end
     end
   end
+  if #picked == 0 then return #G.hand.highlighted end
+  G.hand:unhighlight_all()
   for _, card in ipairs(picked) do G.hand:add_to_highlighted(card, true) end
   return #picked
 end
@@ -844,6 +849,17 @@ function ACT.pick(a)
   end
   if card.ability.consumeable then return use_consumable(card, a) end
   G.FUNCS.use_card({ config = { ref_table = card } })
+  return true
+end
+
+function ACT.toggle(a)
+  local phase = current_phase()
+  if phase ~= PHASE.hand and phase ~= PHASE.pack then return false, 'no hand to select from' end
+  local card = nth(G.hand, a.target)
+  if not card then return false, 'no card in that hand slot' end
+  if card.highlighted then G.hand:remove_from_highlighted(card); return true end
+  if #G.hand.highlighted >= (G.hand.config.highlighted_limit or 5) then return false, 'the selection is full' end
+  G.hand:add_to_highlighted(card, true)
   return true
 end
 
@@ -1133,7 +1149,12 @@ end
 local function dispatch(req)
   local cmd = req.cmd
   if cmd == 'hello' then return hello() end
-  if cmd == 'observe' then return observe() end
+  if cmd == 'observe' then
+    -- An act still waiting for the next frame (a hitch): reply once it is applied, so the
+    -- observation is never stale. update() flushes the deferred reply.
+    if VG.pending then VG.observe_until = now() + OBSERVE_WAIT_S; return nil end
+    return observe()
+  end
   if cmd == 'act' then
     if type(req.action) ~= 'table' then return { error = 'act needs an action object' } end
     VG.pending = { seq = req.seq, action = req.action }
@@ -1195,7 +1216,7 @@ local function serve()
       log('client connected')
     end
   end
-  while VG.client and not VG.job do
+  while VG.client and not VG.job and not VG.observe_until do
     local line, err, partial = VG.client:receive('*l')
     if line then
       handle_line(VG.buf .. line)
@@ -1206,6 +1227,7 @@ local function serve()
         log('client disconnected')
         VG.client:close()
         VG.client = nil
+        VG.observe_until = nil
         release_inputs()
       end
       break
@@ -1242,7 +1264,24 @@ local function after_start_up()
                                    highdpi = love.system.getOS() == 'OS X', centered = true })
     love.resize(love.graphics.getWidth(), love.graphics.getHeight())
   end
-  start_server()
+  -- The port opens from love.update once the main menu has been up for LIVE_FRAMES frames, so
+  -- nothing connects (or resets) while the game is still booting.
+  VG.want_server, VG.live_frames = true, 0
+end
+
+local function open_when_live()
+  if VG.server or not VG.want_server then return end
+  local live = G.STAGE == G.STAGES.MAIN_MENU and G.STATE == G.STATES.MENU and G.MAIN_MENU_UI and not G.screenwipe
+  VG.live_frames = live and VG.live_frames + 1 or 0
+  if VG.live_frames >= LIVE_FRAMES then start_server() end
+end
+
+local function flush_observe()
+  if not VG.observe_until then return end
+  if VG.pending == nil or now() > VG.observe_until then
+    VG.observe_until = nil
+    send(observe())
+  end
 end
 
 local orig_start_up = Game.start_up
@@ -1258,10 +1297,12 @@ function love.update(dt)
   VG.frames = VG.frames + 1
   VG.frame_ms = VG.frame_ms * 0.9 + dt * 1000 * 0.1
   local ok, err = pcall(function()
+    open_when_live()
     run_job()
     apply_pending()
     watch()
     update_ready()
+    flush_observe()
     serve()
   end)
   if not ok then log('update hook error: ' .. tostring(err)) end

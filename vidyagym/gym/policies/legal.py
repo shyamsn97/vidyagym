@@ -38,7 +38,8 @@ def legal_policy(env: gym.Env, seed: int | None = None) -> Policy:
     def act(observation: Any) -> Any:
         moves = legal_actions(env, observation)
         if not moves:
-            return env.action_space.sample()
+            sampler = getattr(env, "sample_action", None)
+            return sampler() if callable(sampler) else env.action_space.sample()
         return moves[chooser.choice(sorted(moves))][0]
 
     return act

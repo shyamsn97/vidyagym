@@ -67,4 +67,31 @@ docs/internal/*
 **/evidence/traces/
 examples/*/.claude/
 
+# Agent scratch notes & decompiled game dumps
+examples/*/notes/decomp/
+examples/*/notes/*.png
+examples/*/notes/catalog_raw.txt
+
+# Training outputs & model checkpoints
+examples/*/train_*/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+best_model.zip
+last_model.zip
+
+# Demo recordings & run logs
+examples/*/*_demo/
+*.gif
+*.mp4
+*.webm
+*.log
+claude_stream.jsonl
+
+# Defensive build artifacts (in case a subpackage lacks its own .gitignore)
+.gradle/
+**/bridge/build/
+
 .DS_Store

@@ -2,17 +2,21 @@
 id: sts2
 display_name: Slay the Spire 2
 # What the game binary is (windows | macos | linux | any); picks native or Proton.
-platform: macos
+platform: any
 # Host tools checked by install, e.g. ["java>=21"].
 requires: []
 # Candidate game install dirs, first existing wins; ~ and $VARS expand.
-game_dir: [~/Library/Application Support/Steam/steamapps/common/Slay the Spire 2]
+game_dir:
+  - ~/Library/Application Support/Steam/steamapps/common/Slay the Spire 2
+  - ~/.local/share/Steam/steamapps/common/Slay the Spire 2
 # Builds the bridge, run in this directory, e.g. ["./gradlew", "build"].
 build: [sh, bridge/build.sh]
 # Copies built files into game_dir: one {from: bridge/build/libs/*.jar, to: mods/}, or a list.
 install:
-  - {from: bridge/build/vidyagym_sts2/vidyagym_sts2.dll, to: SlayTheSpire2.app/Contents/MacOS/mods/vidyagym_sts2}
-  - {from: bridge/build/vidyagym_sts2/vidyagym_sts2.json, to: SlayTheSpire2.app/Contents/MacOS/mods/vidyagym_sts2}
+  - {from: bridge/build/vidyagym_sts2/vidyagym_sts2.dll, to: SlayTheSpire2.app/Contents/MacOS/mods/vidyagym_sts2, platform: macos}
+  - {from: bridge/build/vidyagym_sts2/vidyagym_sts2.json, to: SlayTheSpire2.app/Contents/MacOS/mods/vidyagym_sts2, platform: macos}
+  - {from: bridge/build/vidyagym_sts2/vidyagym_sts2.dll, to: mods/vidyagym_sts2, platform: linux}
+  - {from: bridge/build/vidyagym_sts2/vidyagym_sts2.json, to: mods/vidyagym_sts2, platform: linux}
 # Starts game + bridge, run in this directory. Expands {port}, {game_dir}, {python}, {steam},
 # and {width} {height} from window. `vidyagym new --game` fills in the game's executable.
 launch: [sh, bridge/launch.sh, '{game_dir}', '{port}', '{width}', '{height}', '{python}']
@@ -35,7 +39,9 @@ compatibility:
 # The game install, its Steam userdata, and settings_dirs are snapshotted before each launch and
 # restored after it. List here only paths under game_dir the game may keep changing, e.g. logs/*.
 # game_writes: []
-settings_dirs: [~/Library/Application Support/SlaytheSpire2]
+settings_dirs:
+  - ~/Library/Application Support/SlaytheSpire2
+  - ~/.local/share/SlayTheSpire2
 # Seconds: game boot to bridge listening; longest reset; longest step (a slower step ends the
 # episode as step_timeout).
 ready_timeout_s: 180

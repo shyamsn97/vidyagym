@@ -80,12 +80,112 @@ def harnesses(as_json: JsonFlag = False) -> None:
     )
 
 
+def init_workspace(
+    directory: Annotated[
+        Path,
+        typer.Argument(help="Workspace directory to initialize (created if needed)."),
+    ] = Path("."),
+    workflow: Annotated[
+        str | None,
+        typer.Option(
+            "--workflow",
+            help="Write a specific workflow preset (default, staged, with-train) or custom YAML path.",
+        ),
+    ] = None,
+    harness: Annotated[
+        str,
+        typer.Option(
+            "--harness",
+            help="Target harness(es) for skills & briefing (all, claude, codex, pi, cursor).",
+        ),
+    ] = "all",
+    as_json: JsonFlag = False,
+) -> None:
+    """Initialize or refresh a VidyaGym builder workspace (skills, AGENTS.md, workflow snapshot)."""
+    from vidyagym.builder.harnesses import HarnessNotFound, resolve_harnesses
+    from vidyagym.builder.workflow import load_workflow
+    from vidyagym.builder.workspace import WorkspaceBuilder
+
+    root = directory.expanduser().resolve()
+    selected = run_guarded(resolve_harnesses, harness, errors=(HarnessNotFound,))
+    if workflow is not None:
+        run_guarded(
+            load_workflow,
+            workflow,
+            workspace=root,
+            errors=(FileNotFoundError, ValueError),
+        )
+    builder = WorkspaceBuilder(root, harnesses=selected)
+    written = builder.prepare(interactive=False, workflow=workflow)
+    wf_path = root / ".vidyagym" / "workflow.yaml"
+    wf_spec = load_workflow(wf_path)
+    notes_dir = root / "notes"
+    payload = {
+        "workspace": str(root),
+        "notes_dir": str(notes_dir),
+        "workflow": wf_spec.name,
+        "workflow_path": str(wf_path),
+        "steps": wf_spec.step_ids(),
+        "harnesses": [h.name for h in selected],
+        "written": len(written),
+    }
+    emit(
+        payload,
+        [
+            f"initialized workspace: {root}",
+            f"notes:    {notes_dir}",
+            f"workflow: {wf_path} ({' -> '.join(wf_spec.step_ids())})",
+            f"next:     vidyagym build \"<prompt>\" --dir {root}",
+        ],
+        as_json,
+    )
+
+
 def build_environment(
-    prompt: Annotated[str, typer.Argument(help="Plain-English instruction for what environment to build.")],
+    prompt: Annotated[
+        str | None,
+        typer.Argument(help="Plain-English goal for what environment to build or modify."),
+    ] = None,
     directory: Annotated[Path, typer.Option("--dir", help="Builder workspace directory.")] = Path("."),
     harness: Annotated[str, typer.Option("--harness", help="Coding agent harness (claude, codex, pi).")] = "claude",
     sandbox: Annotated[bool, typer.Option("--sandbox", help="Run the agent inside the Docker builder sandbox.")] = False,
-    hands_off: Annotated[bool, typer.Option("--hands-off", help="Run non-interactively.")] = False,
+    workflow: Annotated[
+        str | None,
+        typer.Option(
+            "--workflow",
+            help="Workflow preset name (default, staged, with-train) or custom workflow YAML path.",
+        ),
+    ] = None,
+    resume: Annotated[
+        bool,
+        typer.Option("--resume", help="Resume the latest pipeline checkpoint in `--dir`."),
+    ] = False,
+    from_stage: Annotated[
+        str | None,
+        typer.Option("--from-stage", help="Start pipeline at a step id (e.g. build, verify, package)."),
+    ] = None,
+    pause_after: Annotated[
+        str | None,
+        typer.Option("--pause-after", help="Pause pipeline after a step id for human review."),
+    ] = None,
+    max_repairs: Annotated[
+        int,
+        typer.Option("--max-repairs", help="Max repair iterations per failing step."),
+    ] = 3,
+    require_solvable: Annotated[
+        bool,
+        typer.Option(
+            "--require-solvable/--no-require-solvable",
+            help="Require verified winning `agent_runs` during verification (opt-in).",
+        ),
+    ] = False,
+    audit: Annotated[
+        bool,
+        typer.Option(
+            "--audit/--no-audit",
+            help="Run fresh-context visual critic after verification (pass --no-audit to opt out).",
+        ),
+    ] = True,
     max_budget_usd: Annotated[
         float | None,
         typer.Option("--max-budget-usd", help="Max API spend in USD (passed to Claude Code)."),
@@ -94,48 +194,97 @@ def build_environment(
         str | None,
         typer.Option("--timeout", help="Wall-clock budget, e.g. '30m', '1h', '900s'."),
     ] = None,
-    dry_run: Annotated[bool, typer.Option("--dry-run", help="Prepare workspace and print command without launching.")] = False,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Inspect workspace and print pipeline plan without launching.")] = False,
+    # Hidden backwards-compat flags (there is now only one build path).
+    staged: Annotated[bool, typer.Option("--staged", hidden=True)] = True,
+    hands_off: Annotated[bool, typer.Option("--hands-off", hidden=True)] = True,
     as_json: JsonFlag = False,
 ) -> None:
-    """Sync workspace skills and launch a coding agent with your plain-English prompt."""
-    from vidyagym.builder.harnesses import HarnessNotFound, get_harness
-    from vidyagym.builder.workspace import WorkspaceBuilder, parse_timeout
+    """Build or modify an environment through the single gated pipeline (build -> verify -> audit -> package)."""
+    from dataclasses import asdict
 
+    from vidyagym.builder.harnesses import HarnessNotFound, get_harness
+    from vidyagym.builder.pipeline import load_workflow, resolve_step_alias
+    from vidyagym.builder.workspace import parse_timeout
+    from vidyagym.builder.workspace_state import WorkspaceInspector
+    from vidyagym.run import build as run_build
+
+    del staged, hands_off  # single unified path
     selected = run_guarded(get_harness, harness, errors=(HarnessNotFound,))
     timeout_s = run_guarded(parse_timeout, timeout, errors=(ValueError,))
-    builder = WorkspaceBuilder(directory, harnesses=[selected])
-    interactive = not hands_off
-    cmd = run_guarded(
-        builder.command,
-        selected.name,
-        prompt=prompt,
-        interactive=interactive,
-        max_budget_usd=max_budget_usd,
-        errors=(RuntimeError,),
+    root = directory.expanduser().resolve()
+    wf_spec = run_guarded(
+        load_workflow,
+        workflow,
+        workspace=root,
+        errors=(FileNotFoundError, ValueError),
     )
+    step_ids = wf_spec.step_ids()
+    resolved_from = resolve_step_alias(from_stage, wf_spec)
+    resolved_pause = resolve_step_alias(pause_after, wf_spec)
+    for flag, value in (("--from-stage", resolved_from), ("--pause-after", resolved_pause)):
+        if value is not None and value not in step_ids:
+            raise typer.BadParameter(
+                f"{flag} must be one of {', '.join(step_ids)}, got {value!r}"
+            )
+    if not resume and not prompt:
+        raise typer.BadParameter("pass a prompt, or pass --resume to continue a previous build")
     if dry_run:
-        written = builder.prepare(interactive=interactive)
+        snapshot = WorkspaceInspector().inspect(root)
+        active_stages = [
+            s.id
+            for s in wf_spec.steps
+            if not (s.when == "audit" and not audit)
+            and not (s.when == "require_solvable" and not require_solvable)
+        ]
         payload = {
-            "workspace": str(builder.workspace),
+            "mode": "staged",
+            "action": "modify" if snapshot.is_modify_or_extend else "create",
+            "existing_package": snapshot.existing.id if snapshot.existing else None,
+            "workflow": wf_spec.name,
+            "workspace": str(root),
             "harness": selected.name,
-            "sandbox": sandbox,
+            "stages": active_stages,
+            "from_stage": resolved_from,
+            "pause_after": resolved_pause,
+            "resume": resume,
+            "max_repairs": max_repairs,
+            "require_solvable": require_solvable,
+            "audit": audit,
             "max_budget_usd": max_budget_usd,
             "timeout_s": timeout_s,
-            "command": cmd,
-            "written": len(written),
         }
-        emit(payload, [f"workspace: {builder.workspace}", f"command: {' '.join(cmd)}"], as_json)
+        emit(
+            payload,
+            [
+                f"pipeline [{wf_spec.name}] ({' -> '.join(active_stages)}) [{payload['action']}]",
+                f"workspace: {payload['workspace']}",
+            ],
+            as_json,
+        )
         return
-    code = builder.launch(
-        selected.name,
-        prompt=prompt,
-        interactive=interactive,
+    state = run_guarded(
+        run_build,
+        prompt or "",
+        workspace=root,
+        harness=selected.name,
         sandbox=sandbox,
         max_budget_usd=max_budget_usd,
         timeout_s=timeout_s,
+        require_solvable=require_solvable,
+        audit=audit,
+        max_repairs=max_repairs,
+        workflow=workflow,
+        from_stage=resolved_from,
+        pause_after=resolved_pause,
+        resume=resume,
+        log=typer.echo,
+        errors=(FileNotFoundError, ValueError, RuntimeError),
     )
-    if code:
-        raise typer.Exit(code)
+    if as_json:
+        typer.echo(dump(asdict(state)))
+    if state.status == "failed":
+        raise typer.Exit(1)
 
 
 def new_package(

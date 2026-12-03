@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import os
 import platform as _platform
+import re
+import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +17,7 @@ from vidyagym.runtime.launch.launchers import LAUNCHERS, host_os
 
 MAX_DEPTH = 6
 MAX_FILES = 20000
+MAX_SCAN_S = 15.0
 SKIP_DIRS = {
     ".git",
     "__pycache__",
@@ -21,8 +25,37 @@ SKIP_DIRS = {
     "logs",
     "crash-reports",
     "screenshots",
+    "shadercache",
+    "htmlcache",
+    "materials",
+    "textures",
+    "sounds",
+    "audio",
+    "movies",
+    "videos",
+    "locales",
+    "localization",
+    "translations",
 }
 LIBRARY_SUFFIXES = {".dll", ".dylib", ".jnilib", ".so", ".bundle", ".node"}
+# Known non-executable asset/text/archive extensions skipped before opening files for magic bytes.
+NON_EXECUTABLE_SUFFIXES = {
+    ".vpk", ".pak", ".uasset", ".umap", ".uexp", ".ubulk",
+    ".tga", ".png", ".jpg", ".jpeg", ".dds", ".bmp", ".webp", ".svg", ".ico", ".icns",
+    ".wav", ".mp3", ".ogg", ".flac", ".m4a", ".aac", ".wma",
+    ".mp4", ".webm", ".bik", ".bik2", ".avi", ".mov", ".mkv",
+    ".ttf", ".otf", ".woff", ".woff2",
+    ".txt", ".cfg", ".vcfg", ".ini", ".json", ".yaml", ".yml", ".toml", ".xml",
+    ".html", ".htm", ".css", ".js", ".ts", ".md", ".rst", ".log", ".csv",
+    ".vdf", ".acf", ".gi", ".res", ".kv", ".kv3", ".lmp", ".bsp", ".nav", ".ain", ".dem",
+    ".lua", ".py", ".cs", ".c", ".h", ".cpp", ".hpp", ".java", ".class", ".nut", ".gnut",
+    ".sh", ".bat", ".cmd", ".ps1", ".vbs",
+    ".zip", ".gz", ".bz2", ".xz", ".7z", ".tar", ".rar",
+    ".shader", ".hlsl", ".glsl", ".spv", ".pdb", ".dbg", ".map", ".plist", ".strings",
+    ".vmat", ".vtex", ".vmdl", ".vsnd", ".vmesh", ".vpcf", ".vcd", ".vfont", ".pcf",
+    ".sav", ".dat", ".db", ".sqlite", ".sqlite3", ".cache", ".bak", ".tmp", ".lock",
+    ".a", ".lib", ".o", ".obj", ".exp", ".ilk", ".pch", ".csproj", ".sln", ".nupkg",
+}
 
 MACHO_THIN = {
     b"\xfe\xed\xfa\xce": ">",
@@ -60,7 +93,11 @@ def classify_file(path: Path) -> str | None:
     suffix = path.suffix.lower()
     if suffix == ".jar":
         return "jar"
-    if suffix in LIBRARY_SUFFIXES:
+    if (
+        suffix in LIBRARY_SUFFIXES
+        or suffix in NON_EXECUTABLE_SUFFIXES
+        or suffix.endswith("_c")
+    ):
         return None
     try:
         with path.open("rb") as handle:
@@ -92,8 +129,22 @@ KIND_PLATFORM = {
     "linux-exe": "linux",
     "jar": "any",
 }
-# Store/launcher apps often sit next to the game; they count for a tenth of their size.
-LAUNCHER_WEIGHT = 0.1
+# Store launchers, crash reporters, redistributables, and SDK importers sitting next to the game
+# should not outweigh the real game binary.
+AUXILIARY_WEIGHT = 0.05
+AUXILIARY_EXECUTABLE = re.compile(
+    r"launcher|crashhandler|crashreporter|crashpad|unins|redist|vcredist|dxweb|"
+    r"setup|updater|source1import|importer|anticheat|beservice|prereq",
+    re.I,
+)
+
+
+def is_auxiliary_executable(relative: str) -> bool:
+    """True when `relative` is a launcher, crash reporter, installer, or SDK import tool."""
+
+    return "launcher" in relative.lower() or bool(
+        AUXILIARY_EXECUTABLE.search(Path(relative).name)
+    )
 
 
 def _engine_hints(path: Path, names: set[str]) -> set[str]:
@@ -108,6 +159,11 @@ def _engine_hints(path: Path, names: set[str]) -> set[str]:
         hints.add("godot")
     if "Terraria.exe" in names or "tModLoader.dll" in names:
         hints.add("xna/fna")
+    if (
+        {"libengine2.so", "engine2.dll", "libengine2.dylib", "cs2", "dota2"} & names
+        or path.name == "linuxsteamrt64"
+    ):
+        hints.add("source2")
     return hints
 
 
@@ -124,8 +180,15 @@ def detect_game(path: str | Path) -> dict[str, Any]:
     def add(file: Path, kind: str, size: int) -> None:
         relative = str(file.relative_to(root)) if file != root else file.name
         launcher = "launcher" in relative.lower()
+        auxiliary = is_auxiliary_executable(relative)
         evidence.append(
-            {"path": relative, "kind": kind, "size": size, "launcher": launcher}
+            {
+                "path": relative,
+                "kind": kind,
+                "size": size,
+                "launcher": launcher,
+                "auxiliary": auxiliary,
+            }
         )
 
     def size_of(file: Path) -> int:
@@ -139,41 +202,76 @@ def detect_game(path: str | Path) -> dict[str, Any]:
         if kind:
             add(root, kind, size_of(root))
     else:
-        for current, dirs, files in os.walk(root):
-            here = Path(current)
-            depth = len(here.relative_to(root).parts)
-            names = set(files) | set(dirs)
+        deadline = time.monotonic() + MAX_SCAN_S
+        queue: deque[tuple[Path, int]] = deque([(root, 0)])
+        while queue and scanned < MAX_FILES and time.monotonic() <= deadline:
+            here, depth = queue.popleft()
+            try:
+                entries = sorted(os.scandir(here), key=lambda e: e.name)
+            except OSError:
+                continue
+            names: set[str] = set()
+            subdirs: list[Path] = []
+            files: list[os.DirEntry[str]] = []
+            for entry in entries:
+                names.add(entry.name)
+                try:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        if entry.name.lower() not in SKIP_DIRS and depth < MAX_DEPTH:
+                            subdirs.append(Path(entry.path))
+                    else:
+                        files.append(entry)
+                except OSError:
+                    continue
             hints |= _engine_hints(here, names)
-            dirs[:] = [
-                d for d in sorted(dirs) if d not in SKIP_DIRS and depth < MAX_DEPTH
-            ]
-            for name in sorted(files):
+            for subdir in subdirs:
+                queue.append((subdir, depth + 1))
+            for entry in files:
                 scanned += 1
                 if scanned > MAX_FILES:
                     break
-                file = here / name
-                if file.is_symlink():
-                    continue
+                file = Path(entry.path)
                 kind = classify_file(file)
                 if kind:
-                    add(file, kind, size_of(file))
-            if scanned > MAX_FILES:
-                break
+                    try:
+                        size = entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        size = 0
+                    add(file, kind, size)
 
+    native_platform = host_os().value
     weights: dict[str, float] = {}
     for item in evidence:
         platform = KIND_PLATFORM[item["kind"]]
-        weight = max(item["size"], 1) * (LAUNCHER_WEIGHT if item["launcher"] else 1)
+        weight = max(item["size"], 1) * (AUXILIARY_WEIGHT if item["auxiliary"] else 1.0)
         weights[platform] = weights.get(platform, 0) + weight
     total = sum(weights.values())
     candidates = sorted(weights.items(), key=lambda kv: kv[1], reverse=True)
+    has_native_game = any(
+        KIND_PLATFORM[item["kind"]] == native_platform and not item["auxiliary"]
+        for item in evidence
+    )
     if not candidates:
         chosen, confidence = None, "none"
+    elif has_native_game:
+        chosen = native_platform
+        share = weights.get(native_platform, 0.0) / total
+        confidence = "high" if share >= 0.5 else "medium"
     else:
         chosen = candidates[0][0]
         share = candidates[0][1] / total
         confidence = "high" if share >= 0.8 else "medium" if share >= 0.5 else "low"
-    evidence.sort(key=lambda item: item["size"], reverse=True)
+    evidence.sort(
+        key=lambda item: (
+            chosen is not None
+            and KIND_PLATFORM[item["kind"]] == chosen
+            and not item["auxiliary"],
+            item["size"],
+        ),
+        reverse=True,
+    )
     return {
         "path": str(root),
         "platform": chosen,
@@ -205,4 +303,10 @@ def format_platform(result: dict[str, Any]) -> list[str]:
     return lines
 
 
-__all__ = ["classify_file", "detect_game", "format_platform", "host_info"]
+__all__ = [
+    "classify_file",
+    "detect_game",
+    "format_platform",
+    "host_info",
+    "is_auxiliary_executable",
+]

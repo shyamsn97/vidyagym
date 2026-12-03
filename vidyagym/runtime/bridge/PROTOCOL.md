@@ -13,6 +13,9 @@ implementation in Python is `vidyagym/bridge/fake.py` (`python -m vidyagym.bridg
 - TCP. The bridge listens; VidyaGym connects. Listen on `127.0.0.1` and the port from
   `vidyagym.yaml`. If the environment variable `VIDYAGYM_BRIDGE_PORT` is set when the game starts,
   use that port instead.
+- Do **not** open or accept TCP connections (or gate `hello`/`reset`) until the game's main loop
+  and world are actually ticking; opening the socket before map/scene load causes cold-boot
+  `reset` timeouts.
 - Each message is one UTF-8 JSON object followed by `\n`. One request, then one reply, in order.
   VidyaGym never pipelines requests.
 - Bridges never send images. VidyaGym captures the game's window itself for the `pixels`
@@ -24,9 +27,19 @@ implementation in Python is `vidyagym/bridge/fake.py` (`python -m vidyagym.bridg
 
 ## Time
 
-The game runs at its own speed and the bridge never pauses, slows, or advances it. VidyaGym owns
-the decision clock: it sends `act` at the start of each period and `observe` near its end. The
-bridge only applies inputs and reports what the game shows, with how old it is.
+The game runs at its own speed by default and the bridge never pauses, slows, or advances it
+unless explicitly told to. VidyaGym owns the decision clock: it sends `act` at the start of each
+period and `observe` near its end. The bridge only applies inputs and reports what the game
+shows, with how old it is.
+
+**Configurable training speedup.** `reset` options may include `"speed"` (a positive float,
+default `1.0`). When the engine exposes a speed lever (`host_timescale`, `Time.timeScale`,
+`Engine.time_scale`, animation speed, tickrate), apply `options.get("speed", 1.0)` on every
+`reset` and claim `"timescale": true` in `hello.capabilities`. VidyaGym injects `speed`
+automatically from `make(..., speed=N)` / `vidyagym play --speed N` and, for `until: period`
+games, scales its decision clock by the same factor, so training episodes run N× faster in
+wall-clock time while decisions per game-second stay constant. Bridges without a speed lever
+omit the claim; requesting `speed != 1.0` from them is an error.
 
 - `act` changes the held input. Keep applying it (keys down, stick deflected) until the next
   `act` replaces it. Apply it on the game's next frame or update, not later.
@@ -62,6 +75,7 @@ then reads the observation. Report `ready: true` only when the game accepts inpu
 | `snapshot` | bool | the optional `snapshot` and `restore` commands are supported |
 | `ready` | bool | `observe` replies carry `ready` |
 | `frame_times` | bool | `observe` replies carry `frame_interval_ms` |
+| `timescale` | bool | `reset` honors `options.speed` (training speedup; `1.0` default) |
 
 ### `reset`
 
@@ -72,10 +86,15 @@ then reads the observation. Report `ready: true` only when the game accepts inpu
    "info": {"built": {"course": {...}, "start_x": 0.5}}}
 ```
 
-- `options` are the full spec of the start state, from the task's `reset_options()`. The task
-  owns all task data (layout, spawn, goal, parameters); the bridge holds none and builds exactly
-  what it is sent. Unknown options should produce an error, not be ignored silently.
-- Release every held input. Reply once the start state is built and shown.
+- `options` are the full spec of the start state, from the task's `reset_options()` plus
+  `speed` injected by VidyaGym when `make(..., speed=N)` / `vidyagym play --speed N` is used.
+  The task owns all task data (layout, spawn, goal, parameters); the bridge holds none and
+  builds exactly what it is sent. Unknown options should produce an error, not be ignored
+  silently. `speed` (default `1.0`) is the one framework-owned option: apply it through the
+  engine's speed lever and claim `timescale` when the engine supports one.
+- Release every held input. Reply only once the start state is genuinely playable (map loaded,
+  player spawned, required entities/bots present, and ready for actions — never while still on a
+  loading screen or with zero spawned entities).
 - `info.built` (recommended) echoes the options the bridge applied, as it applied them.
   Qualification compares it to what the task sent.
 - `epoch` increases by at least one on every reset.
@@ -108,7 +127,9 @@ then reads the observation. Report `ready: true` only when the game accepts inpu
 
 - `seq` is the newest action the game had applied when this state was read (`null` before the
   first). VidyaGym checks that it is the action it sent last: an older one means the
-  observation is stale.
+  observation is stale. If an `act(seq)` is still pending on a brief engine frame hitch, wait
+  briefly (up to `step_timeout_s`) for the game tick to apply it before replying so a single
+  hitch does not trigger a spurious `ContractViolation`.
 - `events` are facts that happened since the previous `observe` (or reset), never rewards; each
   is reported once. Each event has a `seq` that strictly increases across the episode
   (restarting after reset), a `kind`, `age_ms`, an optional `tick`, and an optional `payload`.

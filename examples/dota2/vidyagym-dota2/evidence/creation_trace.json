@@ -5,12 +5,12 @@
   "prompt": "make a Dota 2 1v1 Shadow Fiend environment vs a hard bot with only one lane in the middle",
   "harness": "claude",
   "created_at": "2026-11-27T23:35:52-0800",
-  "updated_at": "2026-11-27T23:53:44-0800",
+  "updated_at": "2026-11-28T00:06:57-0800",
   "vidyagym_version": "0.1.0a0",
   "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525",
   "source_fingerprint": {
     "schema_version": 1,
-    "sha256": "42ac151a16411656d889a533f75e9f052241d70dcebccb48690e4aa6341abc49",
+    "sha256": "c681858dfde3a5eb3290cab8eb0294a2183d9207188ca0e5f9e6624e65000b7d",
     "files": [
       {
         "path": "bridge/addon/addoninfo.txt",
@@ -19,18 +19,18 @@
       },
       {
         "path": "bridge/addon/scripts/vscripts/addon_game_mode.lua",
-        "sha256": "b5e4da86f5d092c80701218f5173c7906077b897537e54a4ab97efb7a010a206",
-        "size": 16936
+        "sha256": "a3997a41c59facc76b03bc6557673fc54ffbb3ae725d8a3bc9f0c9c1bc984667",
+        "size": 17031
       },
       {
         "path": "bridge/launch.sh",
-        "sha256": "4a5e6c1f80d9a7fc350369bc5bbd4fbca99f6516e67ebc79de5e00f9897ca4f6",
-        "size": 722
+        "sha256": "58357a970164c7e2e31d3d34a5a979881a1d8a8b308475d88fe338798baf7813",
+        "size": 712
       },
       {
         "path": "bridge/server.py",
-        "sha256": "4a1d69770c0254285a709db4b5233ade1da4fe252e6cf9be2cef80a044991f3d",
-        "size": 17135
+        "sha256": "73685f6b6836c1eedcdc49bcbda08266a9318cd2726580537d37e8c2b092d461",
+        "size": 17229
       },
       {
         "path": "pyproject.toml",
@@ -44,13 +44,18 @@
       },
       {
         "path": "src/vidyagym_dota2/plugin.py",
-        "sha256": "56b4b2bd419517fceefb71494f3ac4f0457da666036d0e5225204a12a5bdada0",
-        "size": 1596
+        "sha256": "9324a9160f601646c8d94efd9c56756999ba344212113f3299d4c26b42101c7a",
+        "size": 4688
       },
       {
         "path": "src/vidyagym_dota2/tasks.py",
-        "sha256": "14bb03e00cb5c5645ead31320e9c5cb2a85c51ffc60a921ba1e89b268dc51636",
-        "size": 3008
+        "sha256": "9e27aa9e85c30c5cf0e3467d6e331ed6d6b4e188acfa243e6c7e831a269d1b95",
+        "size": 11164
+      },
+      {
+        "path": "tests/test_bridge_decode.py",
+        "sha256": "2bad5820be85f77e2b8b3c1f5ec2f2f1f55022a6d589828a410c42d991996f0d",
+        "size": 4291
       },
       {
         "path": "tests/test_live.py",
@@ -64,8 +69,8 @@
       },
       {
         "path": "vidyagym.yaml",
-        "sha256": "5187894a888949d5caa2dd2915f655e3b75916cb120a118fa0dd397483e55b2f",
-        "size": 3159
+        "sha256": "8a55cf1ac96f08ba6e3956d168ae8c8e6b79134b6ca11e8573a00660dc8355cc",
+        "size": 4542
       }
     ],
     "vidyagym_version": "0.1.0a0",
@@ -191,6 +196,16 @@
         }
       ],
       "error": null
+    },
+    {
+      "stage": "rollback",
+      "timestamp": "2026-11-28T00:06:57-0800",
+      "ok": false,
+      "summary": "rolled back provisional install (package checks failed: dota2)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": "package checks failed: dota2"
     }
   ],
   "qualification_reports": {}

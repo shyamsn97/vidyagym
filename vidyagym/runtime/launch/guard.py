@@ -59,19 +59,41 @@ def protected_dirs(
     return unique
 
 
+IMMUTABLE_ASSET_SUFFIXES = {
+    ".vpk", ".pak", ".uasset", ".umap", ".uexp", ".ubulk",
+    ".tga", ".dds", ".png", ".jpg", ".jpeg", ".bmp", ".webp",
+    ".wav", ".mp3", ".ogg", ".flac",
+    ".mp4", ".webm", ".bik", ".bik2",
+    ".ttf", ".otf", ".woff", ".woff2",
+}
+
+
 def _scan(root: Path) -> tuple[dict[str, list[int]], list[str]]:
     files: dict[str, list[int]] = {}
     dirs: list[str] = []
-    for current, subdirs, names in os.walk(root):
-        rel_dir = Path(current).relative_to(root)
-        dirs += [(rel_dir / d).as_posix() for d in subdirs]
-        for name in names:
-            path = Path(current) / name
-            try:
-                stat = path.lstat()
-            except OSError:
-                continue
-            files[(rel_dir / name).as_posix()] = [stat.st_size, stat.st_mtime_ns]
+    stack: list[tuple[Path, str]] = [(root, "")]
+    while stack:
+        current, rel_prefix = stack.pop()
+        try:
+            entries = os.scandir(current)
+        except OSError:
+            continue
+        with entries:
+            for entry in entries:
+                rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+                try:
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                except OSError:
+                    continue
+                if is_dir:
+                    dirs.append(rel)
+                    stack.append((Path(entry.path), rel))
+                else:
+                    try:
+                        stat = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    files[rel] = [stat.st_size, stat.st_mtime_ns]
     return files, dirs
 
 
@@ -82,19 +104,22 @@ def _allowed(rel: str, patterns: list[str]) -> bool:
 
 
 def _is_immutable_object_blob(rel: str) -> bool:
-    """Content-addressed asset stores (e.g. `assets/objects/ab/<sha1>`) hold tens of thousands of
-    read-only blobs; track their size/mtime in `snapshot.json`, but don't burn backup budget
-    copying them before mutable config and save files."""
+    """Content-addressed and compiled read-only asset stores (e.g. Minecraft
+    `assets/objects/ab/<sha1>`, Source 2 `*_c`/`.vpk`, Unreal `.uasset`, textures/audio)
+    hold tens of thousands of read-only blobs; track their size/mtime in `snapshot.json`,
+    but don't burn backup budget copying them before mutable config and save files."""
 
     parts = rel.split("/")
     if len(parts) == 4 and parts[0] == "assets" and parts[1] == "objects":
         fanout, digest = parts[2], parts[3]
-        return (
+        if (
             len(fanout) == 2
             and len(digest) >= 32
             and all(c in "0123456789abcdef" for c in fanout + digest)
-        )
-    return False
+        ):
+            return True
+    suffix = Path(rel).suffix.lower()
+    return suffix in IMMUTABLE_ASSET_SUFFIXES or suffix.endswith("_c")
 
 
 def _processes_mention(names: list[str]) -> bool:

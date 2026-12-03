@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from vidyagym.schemas import Platform, Resolution
 
@@ -16,6 +17,7 @@ class BridgeSpec:
     reset_timeout_s: float
     step_timeout_s: float
     frame: Resolution | None
+    input: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -51,4 +53,24 @@ class CaptureOptions:
     window: Resolution | None = None
 
 
-__all__ = ["BridgeSpec", "CaptureOptions", "LaunchOptions", "LaunchSpec"]
+@dataclass(frozen=True)
+class InputOptions:
+    port: int
+    action: dict[str, Any]
+    config: dict[str, Any] = field(default_factory=dict)
+    focus: bool = False
+
+
+@dataclass(frozen=True)
+class ReleaseInputOptions:
+    port: int
+
+
+__all__ = [
+    "BridgeSpec",
+    "CaptureOptions",
+    "InputOptions",
+    "LaunchOptions",
+    "LaunchSpec",
+    "ReleaseInputOptions",
+]

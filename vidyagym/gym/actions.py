@@ -188,8 +188,23 @@ class ActionMap:
         assert isinstance(self.inner, gym.spaces.Dict)
         decoded = dict(action)
         for key, table in self.tables.items():
+            raw = action[key]
+            if isinstance(raw, (bool, float, np.floating, np.bool_)) or (
+                isinstance(raw, np.ndarray) and not np.issubdtype(raw.dtype, np.integer)
+            ):
+                raise TypeError(
+                    f"discretized action {key!r} expects an integer bin index in "
+                    f"[0, {len(table) - 1}], got {type(raw).__name__} ({raw!r}); "
+                    "pass a bin index, call env.encode(...), or use make(..., actions=False)"
+                )
+            idx = int(raw.item() if isinstance(raw, np.ndarray) else raw)
+            if not (0 <= idx < len(table)):
+                raise ValueError(
+                    f"discretized action {key!r} bin index {idx} out of range "
+                    f"[0, {len(table) - 1}]"
+                )
             box = self.inner[key]
-            decoded[key] = np.asarray(table[int(action[key])], dtype=box.dtype).reshape(box.shape)
+            decoded[key] = np.asarray(table[idx], dtype=box.dtype).reshape(box.shape)
         return decoded
 
     def encode(self, action: Any) -> Any:
@@ -245,6 +260,7 @@ class DiscreteActions(gym.ActionWrapper):
         self.map = ActionMap(env.action_space, config)
         self.action_space = self.map.space
         self._legal_actions: dict[str, tuple[Any, str]] | None = None
+        self._action_mask: dict[str, np.ndarray] | None = None
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
@@ -263,31 +279,79 @@ class DiscreteActions(gym.ActionWrapper):
     def legal_actions(self) -> dict[str, tuple[Any, str]] | None:
         return self._legal_actions
 
+    @property
+    def action_mask(self) -> dict[str, np.ndarray] | None:
+        return self._action_mask
+
     def sample_action(self) -> Any:
         if self._legal_actions:
             keys = sorted(self._legal_actions)
             idx = int(self.action_space.np_random.integers(len(keys)))
             return self._legal_actions[keys[idx]][0]
+        if self._action_mask is not None:
+            from vidyagym.gym.input_space import sample_masked_action
+
+            return sample_masked_action(
+                self.action_space,
+                action_mask=self._action_mask,
+                noop=self.noop_action,
+            )
+        active = tuple(getattr(self.env, "active_controls", ()) or ())
+        if active and isinstance(self.action_space, gym.spaces.Dict):
+            from vidyagym.gym.input_space import build_action_mask, sample_masked_action
+
+            mask = build_action_mask(
+                self.action_space, noop=self.noop_action, active_controls=active
+            )
+            return sample_masked_action(
+                self.action_space, action_mask=mask, noop=self.noop_action
+            )
         return self.action_space.sample()
 
-    def _encode_legal(self, info: dict[str, Any]) -> dict[str, Any]:
+    def _encode_info(self, info: dict[str, Any]) -> dict[str, Any]:
+        updates: dict[str, Any] = {}
         legal = info.get("legal_actions")
         if legal is None:
             self._legal_actions = None
-            return info
-        encoded = {
-            move: (self.map.encode(action), text) for move, (action, text) in legal.items()
-        }
-        self._legal_actions = encoded
-        return {**info, "legal_actions": encoded}
+        else:
+            encoded = {
+                move: (self.map.encode(action), text) for move, (action, text) in legal.items()
+            }
+            self._legal_actions = encoded
+            updates["legal_actions"] = encoded
+
+        raw_mask = info.get("action_mask")
+        if raw_mask is None:
+            active = tuple(getattr(self.env, "active_controls", ()) or ())
+            if active and isinstance(self.action_space, gym.spaces.Dict):
+                from vidyagym.gym.input_space import build_action_mask
+
+                adapted = build_action_mask(
+                    self.action_space, noop=self.noop_action, active_controls=active
+                )
+            else:
+                adapted = None
+            self._action_mask = adapted
+            if adapted is not None:
+                updates["action_mask"] = adapted
+        else:
+            from vidyagym.gym.input_space import adapt_action_mask
+
+            adapted = adapt_action_mask(
+                self.action_space, raw_mask, noop=self.noop_action
+            )
+            self._action_mask = adapted
+            if adapted is not None:
+                updates["action_mask"] = adapted
+        return {**info, **updates} if updates else info
 
     def reset(self, **kwargs: Any):
         observation, info = self.env.reset(**kwargs)
-        return observation, self._encode_legal(info)
+        return observation, self._encode_info(info)
 
     def step(self, action: Any):
         observation, reward, terminated, truncated, info = self.env.step(self.action(action))
-        return observation, reward, terminated, truncated, self._encode_legal(info)
+        return observation, reward, terminated, truncated, self._encode_info(info)
 
     def action(self, action: Any) -> Any:
         return self.map.decode(action)
