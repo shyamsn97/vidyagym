@@ -247,20 +247,37 @@ class VidyaActionAdapter(gym.ActionWrapper):
             out[key] = int(arr[idx])
         return out
 
+    def _find_action_map(self) -> Any | None:
+        cur: Any = self.env
+        while cur is not None:
+            amap = getattr(cur, "action_map", None)
+            if amap is not None and hasattr(amap, "encode"):
+                return amap
+            cur = getattr(cur, "env", None)
+        return None
+
     def encode_action(self, raw_action: Any) -> Any:
         """Inverse of `action()`: convert a raw VidyaGym Dict (or scalar/array) into SB3 space."""
         if self._mode == "passthrough":
             return raw_action
         if isinstance(raw_action, Mapping):
             # If the underlying env wraps continuous Box controls (e.g. yaw/pitch) via
-            # DiscreteActions, quantize continuous floats into discrete bin indices.
-            amap = getattr(self.env, "action_map", None)
-            if amap is not None and hasattr(amap, "encode"):
-                has_float = any(
-                    isinstance(raw_action.get(k), (float, np.floating))
-                    for k in self._active_keys
-                )
-                if has_float:
+            # DiscreteActions, quantize continuous floats or out-of-bin values into bin indices.
+            amap = self._find_action_map()
+            if amap is not None:
+                tables = getattr(amap, "tables", None) or {}
+                needs_encode = False
+                for k in self._active_keys:
+                    if k not in tables or k not in raw_action:
+                        continue
+                    v = raw_action[k]
+                    if isinstance(v, (float, np.floating)):
+                        needs_encode = True
+                        break
+                    if isinstance(v, (int, np.integer)) and not (0 <= int(v) < len(tables[k])):
+                        needs_encode = True
+                        break
+                if needs_encode:
                     try:
                         raw_action = amap.encode(raw_action)
                     except Exception:

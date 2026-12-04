@@ -19,6 +19,7 @@ from vidyagym.cli.run import (
 )
 from vidyagym.cli.steam import steam_app
 from vidyagym.cli.train import train_command, train_eval, train_status
+from vidyagym.deploy.cli import app as deploy_app
 
 app = typer.Typer(
     name="vidyagym",
@@ -32,6 +33,7 @@ for command, group in (
     (bridge_app, "bridge"), (host_app, "host"), (package_app, "package"),
     (sandbox_app, "sandbox"), (runtime_app, "runtime"), (games_app, "games"),
     (steam_app, "steam"), (trace_app, "trace"), (timing_app, "timing"),
+    (deploy_app, "deploy"),
 ):
     app.add_typer(command, name=group)
 

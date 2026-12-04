@@ -41,9 +41,12 @@ def train_command(
         typer.Option("--num-envs", "--n-envs", help="Number of parallel environments."),
     ] = 1,
     timescale: Annotated[
-        float | None,
-        typer.Option("--timescale", help="Game speed multiplier (if supported by bridge)."),
-    ] = None,
+        str,
+        typer.Option(
+            "--timescale",
+            help="Game speed multiplier: 'auto' (fastest safe speedup if supported) or a float (e.g. 1.0, 3.0).",
+        ),
+    ] = "auto",
     frame: Annotated[
         str | None,
         typer.Option("--frame", help="Pixel observation size, e.g. 128x128."),

@@ -109,7 +109,6 @@ class TimingChecks(CheckSuite):
         try:
             raw = env.unwrapped
             self.timing = raw.timing_config
-            self.capabilities = raw.capabilities
             kind = getattr(raw.task, "action_kind", None)
             result: dict[str, Any] = {"timing": raw.timing_config, "sources": raw.timing_sources}
             for agent in ("noop", "random"):
@@ -121,6 +120,8 @@ class TimingChecks(CheckSuite):
                 policy = (lambda: noop) if agent == "noop" else random_fn
                 steps, kinds, rollout = [], [], Rollout(env)
                 rollout.reset(seed=500)
+                if self.capabilities is None or not getattr(self.capabilities, "timescale", False):
+                    self.capabilities = raw.capabilities
                 first_noop_ep: Episode | None = None
                 raw_frames: list[Any] | None = (
                     [rollout.observation] if agent == "random" else None
@@ -279,13 +280,39 @@ class TimingChecks(CheckSuite):
 
     @check("timing", tier=CheckTier.CLAIMED)
     def timescale(self) -> str:
-        """A bridge claiming `timescale` must accept a speedup reset and return to 1x."""
+        """A bridge claiming `timescale` must accept a speedup reset, step faster, and return to 1x."""
         if not getattr(self.capabilities, "timescale", False):
             raise Skip("adapter does not claim timescale")
-        env = self.factory()
+        env = self.factory(timing={"speed": 2.0})
         try:
             env.reset(seed=0, options={"speed": 2.0})
+            noop = getattr(env, "noop_action", env.unwrapped.noop_action)
+            action = noop if noop is not None else env.action_space.sample()
+            periods_2x: list[float] = []
+            for _ in range(10):
+                _, _, terminated, truncated, info = env.step(action)
+                p = (info.get("timing") or {}).get("period_s")
+                if p is not None:
+                    periods_2x.append(float(p))
+                if terminated or truncated:
+                    break
             env.reset(seed=0, options={"speed": 1.0})
+            if (
+                self.timing is not None
+                and self.timing.until == "period"
+                and periods_2x
+            ):
+                mean_2x = sum(periods_2x) / len(periods_2x)
+                expected_1x = 1.0 / max(self.timing.step_hz, 1e-6)
+                if mean_2x > 0.85 * expected_1x:
+                    raise Fail(
+                        f"speed=2.0 mean step period was {mean_2x * 1000:.0f} ms "
+                        f"(expected < {0.85 * expected_1x * 1000:.0f} ms vs 1x {expected_1x * 1000:.0f} ms)"
+                    )
+                return (
+                    f"speed=2.0 verified ({mean_2x * 1000:.0f} ms/step vs "
+                    f"1x {expected_1x * 1000:.0f} ms) and speed=1.0 reset accepted"
+                )
             return "speed=2.0 and speed=1.0 resets accepted"
         finally:
             env.close()

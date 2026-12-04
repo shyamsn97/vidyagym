@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "adapter_id": "cs2",
+  "build_run_id": "dd0d5e3be7d2424d8888f7ff066bdd3a",
+  "prompt": "BUILD ENVIRONMENT — Goal: Counter-Strike 2 aim-training environment on the aim_botz map. Place the player and stationary respawning bots on open ground with completely unobstructed line-of-sight (no walls, ledges, or railings between player and bots — full bot bodies clearly visible). Bots must spawn and respawn at randomized positions across the open area in front of the player's starting view (varied angles and distances every episode and every respawn — never reusing the same fixed spots), and the agent aims and kills as many bots as possible within a fixed episode time limit.\n\nWork through this end-to-end checklist in this single session, then stop the game cleanly for external cold-boot qualification:\n1. **Fast static recon:** run `vidyagym games list` and `vidyagym games scan <game>` to find the native binary, engine, and modding routes. Read the matching `universal-modder` engine playbook under `$(vidyagym skills path --vendor)/skills/mod-any-game/references/engines/` and run `vidyagym um kb search <game-or-engine>`. Pick the cleanest reusable in-engine/native IPC route for **`reset` (world setup) and `observe` (state + events)** (avoid brittle console-typing / `console.log` scraping hacks whenever an in-engine hook, native console, or telemetry API is available). For **actions**, prefer VidyaGym's built-in `STANDARD_ACTION_SPACE` + `input.mode: host` (real OS keyboard + `yaw`/`pitch` mouse) by default unless the game is turn-based/UI-driven (custom `ACTION_SPACE` + `legal_actions` + `input.mode: bridge`) or lockstep/headless.\n2. **Author the package early** (`vidyagym.yaml`, `plugin.py`, `tasks.py`, `teacher.py`, reusable game-wide `bridge/`, and offline tests calling `reset_options`, `start_matches`, `describe`, and `evaluate` on mock transitions). Timebox live probing to 3–5 minutes max before authoring.\n3. **Architecture & reliability invariants:**\n- **Universal keyboard + `yaw`/`pitch` default (for multi-game compatibility):**\n  - By default, omit `action_space` in `plugin.py` so `plugin_from_manifest` uses VidyaGym's canonical `STANDARD_ACTION_SPACE` (physical keyboard keys + mouse buttons + discretized `yaw`/`pitch`), driven automatically by VidyaGym's built-in host input driver (`input.mode: host` in `vidyagym.yaml`).\n  - Set `input.active_controls` in `vidyagym.yaml` to the subset of standard controls this game actually responds to (excluding menu/pause keys like `esc`/`tab` unless needed) — VidyaGym exposes `info[\"action_mask\"]`, masks `sample_action()` and host input automatically, and verifies every control in `active_controls` during qualification. Tune `input.mouse_counts_per_deg` (plus `invert_yaw`/`invert_pitch` if needed) so camera/aim motion is smooth.\n  - If available controls change dynamically mid-episode (e.g. menus, shops, reloads, cutscenes), implement optional `task.action_mask(observation)` returning the currently allowed control names or per-key `0/1` masks; `VidyaEnv` updates `info[\"action_mask\"]`, `sample_action()`, and host input masking on every step automatically.\n  - Opt into a custom `action_space` + `input.mode: bridge` **only** for turn-based/card/strategy/UI games (e.g., card selection with `legal_actions(observation)` and custom text/state observations) or headless/lockstep simulations where OS input cannot reach the game.\n- **Design `bridge/` as a reusable, game-wide bridge (zero task constants in `bridge/`):**\n  - **No frame capture and (under `input.mode: host`) no custom input plumbing:** VidyaGym captures `pixels` and injects OS keyboard/mouse on the host; under `input.mode: host` the bridge's `act` only records/acks `seq` (and releases any internal state on `reset`/`close`).\n  - **Core world & player state (`observe.state`):** position/orientation, vitals/alive, resources/ammo/weapon/inventory, score/kills/deaths, round/phase/game-over, nearby entities when cheap.\n  - **Canonical event ledger (`observe.events`):** raw game-owned events (`kill`, `damage`, `death`, `pickup`, `round_end`, `score_change`) from native hooks.\n  - **Systemic world-builder primitives (`reset(seed, options)`):** map/stage, mode/difficulty, character/loadout, spawn, bots/entities, rules, and the configurable training speedup. Even when the user gives a short or general prompt (e.g. \"build a Risk of Rain 2 environment\"), build `bridge/` as a general game-wide adapter with reusable world-builder primitives, full core state/events, and privileged entity telemetry so new tasks can be added purely in `tasks.py` without touching `bridge/`. The bridge MUST read `options.get(\"speed\", 1.0)` and apply the engine's speed lever when one exists (Source/Source 2 `host_timescale`, Unity `Time.timeScale`, Godot `Engine.time_scale`, animation speed, tickrate), defaulting strictly to `1.0`, and set `\"timescale\": true` in `hello.capabilities` when implemented. VidyaGym injects `speed` automatically from `make(..., speed=N)` / `vidyagym play --speed N` and scales the decision clock to match, so training episodes run N× faster in wall-clock time while decisions per game-second stay constant. If the engine has no speed lever, omit the claim and training stays at 1×.\n  - **Skip splash screens, intros, menus, and slow reloads:** Use native launch flags (`-novid`, `-nointro`, etc.) and/or engine hooks in `bridge/` to bypass logo videos, \"Press Any Key\" screens, intro cutscenes, and menu animations on cold boot, and prefer fast in-place entity/state resets over full map/scene reloads whenever the engine supports it so `reset()` takes seconds, not minutes.\n- **Reliability invariants:**\n  - Implement `task.start_matches(state)` so unready cold-boot states fail reset immediately.\n  - Ensure the reset/starting state leaves every control listed in `input.active_controls` free to produce an observable effect (not pinned against a wall/boundary or disabled on frame 0).\n  - Design reward carefully on the first pass: if the primary success condition is rare under random play, include a small bounded **delta-progress** shaping term (pays **0.0** when standing still / noop so `noop_no_reward` passes, positive when making new progress so `random_signal` passes), AND strictly cap total shaping per episode below a winning episode's reward so a failed episode can never out-earn a win.\n  - Include continuously changing state fields (position, aim/orientation, vitals, hits/score, elapsed time) in `task.describe(state)` so `text_follows_state` passes cleanly.\n  - Do not bind the bridge TCP port until the game loop is live; block `reset` until entities are spawned/playable; wait briefly in `observe` for pending `act(seq)` on hitches.\n  - Make `reset()` idempotent and race-free across repeated mid-episode resets: reconcile entity/bot counts in **both** directions (handle both `have < target` and `have > target`, never race auto-spawners/quotas against manual spawn commands), and let player/entity physics settle before asserting spawn coordinates.\n  - Keep `reset_timeout_s` tight (`30–120s`, max `300s` — never inflate `reset_timeout_s` to mask a hang).\n  - List runtime-only GPU shader caches (`shadercache/*`, `*.cache.blob`) in `game_writes`; clear `LD_LIBRARY_PATH`/`LD_PRELOAD` **only** when a game launcher spawns unrelated host helper tools — **never** strip `LD_LIBRARY_PATH` from the game binary itself (Steam/native Linux games need their bundled runtime libraries).\n  - If an existing map, level, or built-in scenario already matches the user's spatial & gameplay goal out of the box, work with its native spawners/mechanics first rather than abandoning it on the first console error.\n  - Log and inspect one real live sample of any telemetry/GSI/JSON payload before asserting required fields.\n  - Never sleep >30s in a single command; never `grep -v` away `dlopen`/`error`/`failed`; never download system `.deb`/apt packages for bundled engine libs or non-fatal `dlopen` warnings.\n\n**Shared Review Contract (an independent reviewer will grade your package strictly against these 6 rules before cold-boot `verify`):**\n- **Rule 1 — Every `reset_options()` key drives the game:** Every key returned by `task.reset_options()` is consumed by `bridge/` to configure the game (never ignored or dead-coded).\n- **Rule 2 — Verified start state:** `start_matches()` checks the real engine-observed readiness signals (map/scene loaded, player alive, required entity/bot count present) and `reset()` fails loudly if setup fails.\n- **Rule 3 — Honest outcome-driven rewards:** Primary reward comes from real task outcomes (kills, damage, score, win). `do_nothing_return` must be `0`.\n- **Rule 4 — Reusable game-wide `bridge/`:** `bridge/` implements engine mechanics; task parameters live in `tasks.py` and arrive via `reset_options`.\n- **Rule 5 — Start frame matches the goal:** `.vidyagym/start_frame.png` visually confirms the starting scene matches the user's prompt.\n- **Rule 6 — Privileged Scripted Teacher (`src/<pkg>/teacher.py`):** Expose rich privileged target/world telemetry from `bridge/` in `info[\"privileged\"]` (NEVER in the student's `observation_space` — e.g. exact enemy/bot positions or aim angles, target coordinates, hidden game state). Write a deterministic scripted teacher (`def act(obs, info, env) -> action` or `class Teacher` with `.act(obs, info)`) that **uses this privileged `info` to play near-optimally** while acting strictly through the **exact same real action space** in the live game. Do not settle for a fragile pixel-blob heuristic that barely beats random — make the teacher a strong, reliable expert worth distilling into a pixel student via `vidyagym train --teacher auto`.\n\n4. **Live bring-up & calibration (ONE warm game instance):**\n   - Run `vidyagym install <pkg>` and offline `pytest -q -m 'not live'`.\n   - **Visual start-frame check EARLY (right after your first live `reset()` — do NOT probe blind for 10+ minutes):** capture and `Read` the real rendered frame via `mkdir -p ../.vidyagym && vidyagym bridge send <id> '{\"cmd\":\"observe\"}' --frame ../.vidyagym/start_frame.png`. Re-capture and `Read` after every spawn/camera/entity adjustment until the screenshot clearly shows the requested scene (open arena, targets visible in front of the player, no walls/ledges/menus).\n   - Run `vidyagym bridge check <id>` until it prints `BRIDGE OK` (enforces `start_matches`, `action_seq` freshness, event step time bounds, and `step_hz` pacing — and leaves the game warm).\n   - Run `vidyagym timing calibrate <id>/<task> --write` on that same warm instance; align `vidyagym.yaml`'s `timing.step_hz` and `max_steps` with the calibrated rate (and re-run `vidyagym install <pkg>` if you edited `tasks.py`).\n   - Run a short smoke test verifying `src/<pkg>/teacher.py` (using privileged `info[\"privileged\"]` telemetry through the real action space) achieves strong, reliable positive task reward (`teacher_return >> random_return`) — iterate on the teacher until it actually dominates the task, not just barely beats random.\n   - **Quick sanity smoke test on the SAME warm game instance:** run `vidyagym run <id>/<task> --max-steps 30` (random actions) and confirm observations, events, and reward terms fire as expected (do NOT hand-code a winning policy or solver — actual RL/VLA training evaluates solvability).\n\n5. **Stop immediately when green:** Once `vidyagym bridge check` prints `BRIDGE OK`, `.vidyagym/start_frame.png` looks right, `timing calibrate --write` succeeds, and `teacher.py` beats random, run `vidyagym host stop --all` and exit. The pipeline will automatically run cold-boot `verify` (boot, controls, timing & `timescale` speedup, `do_nothing == 0`, `teacher > random`, `game_untouched`) and `package`.\n\nReference qualified packages for architectural comparison:\n  (none found)\n",
+  "harness": "claude",
+  "created_at": "2026-12-04T06:13:09+0000",
+  "updated_at": "2026-12-04T06:32:30+0000",
+  "vidyagym_version": "0.1.0a0",
+  "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525",
+  "source_fingerprint": {
+    "schema_version": 1,
+    "sha256": "de278ddd65b17e96709c9b7a02f04e68716fa659437d4a0320b77827fdb4e30f",
+    "files": [
+      {
+        "path": "bridge/cs2_bridge.py",
+        "sha256": "beaf1ed4e1b88ab000e06691604f742b37bd91263f49ae3165b1f602770dcc07",
+        "size": 14744
+      },
+      {
+        "path": "pyproject.toml",
+        "sha256": "51603eb535b96c11bc69eaac5108c5c0fe8091518a20e18b3d1781d4bd2a258b",
+        "size": 512
+      },
+      {
+        "path": "src/vidyagym_cs2/__init__.py",
+        "sha256": "d2f844fa65cc88742af53eaad0944922d01b9b5598d1071b226e1410324ff7d6",
+        "size": 36
+      },
+      {
+        "path": "src/vidyagym_cs2/plugin.py",
+        "sha256": "5c058192cc8194d171a6dc4744363af284db1ac627a4e9f90ef00a2ba2b066fa",
+        "size": 1709
+      },
+      {
+        "path": "src/vidyagym_cs2/tasks.py",
+        "sha256": "e25fe36459e5daea198ab0e7a333a1a180405ff3038a603d562339c1e70d0c0b",
+        "size": 4090
+      },
+      {
+        "path": "src/vidyagym_cs2/teacher.py",
+        "sha256": "0e2135c9d5701ce4c2b90d708837cf1561a8fc77ce7ef2b5ac852d8c5e833f8f",
+        "size": 1728
+      },
+      {
+        "path": "tests/test_live.py",
+        "sha256": "d265addbb97c30281b450e79c96d98491cda066cd50593b7f2dd66c9aee451f5",
+        "size": 869
+      },
+      {
+        "path": "tests/test_tasks.py",
+        "sha256": "ff1f9eb38b3098ce483db47928bdd661afb7b7bfa88ba175ddeed3bbf7756b4c",
+        "size": 2665
+      },
+      {
+        "path": "vidyagym.yaml",
+        "sha256": "672a43644a6bc252b6af84155533264985b430e300db5a075502e7b8b943cdd1",
+        "size": 3491
+      }
+    ],
+    "vidyagym_version": "0.1.0a0",
+    "vendor_version": "0.2.0",
+    "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525"
+  },
+  "game_fingerprint": {
+    "schema_version": 1,
+    "sha256": "903dc99dc871e15a8bcbc120e6c3d2c4bea95e052ccdcadec74627a32cec82b3",
+    "platform": "linux",
+    "steam_app": 730,
+    "steam_build_id": "0",
+    "executable": {
+      "path": "game/bin/linuxsteamrt64/cs2",
+      "sha256": "a8a299b270218ffc4cfb83eaa6c2037df5837e3bbd93f541801babf33ff5ef13",
+      "size": 155548
+    },
+    "managed_assemblies": []
+  },
+  "steps": [
+    {
+      "stage": "scaffold",
+      "timestamp": "2026-12-04T06:13:09+0000",
+      "ok": true,
+      "summary": "scaffolded cs2 (platform=linux, task=aimbotz)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-04T06:16:16+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{python}",
+        "bridge/cs2_bridge.py",
+        "--port",
+        "{port}",
+        "--game-dir",
+        "{game_dir}",
+        "--width",
+        "{width}",
+        "--height",
+        "{height}"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T06:16:16+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T06:22:45+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 2)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T06:23:41+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 3)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T06:24:29+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 4)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T06:30:45+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 5)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "commit",
+      "timestamp": "2026-12-04T06:32:27+0000",
+      "ok": true,
+      "summary": "committed provisional install generation 5",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T06:32:30+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (committed, gen 6)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    }
+  ],
+  "qualification_reports": {}
+}

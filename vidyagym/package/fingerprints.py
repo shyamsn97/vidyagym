@@ -133,7 +133,8 @@ def _source_inputs(root: Path) -> list[Path]:
             continue
         relative = path.relative_to(root)
         if relative.parts[:1] == ("bridge",) and (
-            path.suffix.lower() == ".md" or _matches_gitignore(relative, ignored_patterns)
+            path.suffix.lower() in {".md", ".log", ".tmp"}
+            or _matches_gitignore(relative, ignored_patterns)
         ):
             continue
         if (

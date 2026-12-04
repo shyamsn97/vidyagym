@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>VidyaGymBridge</AssemblyName>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>CS0618;CS0649;CS0169;CS8632</NoWarn>
+    <GameDir Condition="'$(GameDir)'==''">/root/.local/share/Steam/steamapps/common/app_632360</GameDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="src/*.cs" />
+    <Reference Include="$(GameDir)/Risk of Rain 2_Data/Managed/*.dll" Exclude="$(GameDir)/Risk of Rain 2_Data/Managed/System*.dll;$(GameDir)/Risk of Rain 2_Data/Managed/mscorlib.dll;$(GameDir)/Risk of Rain 2_Data/Managed/netstandard.dll;$(GameDir)/Risk of Rain 2_Data/Managed/Mono.Security.dll;$(GameDir)/Risk of Rain 2_Data/Managed/Sony*.dll" Private="false" />
+    <Reference Include="$(GameDir)/BepInEx/core/BepInEx.dll" Private="false" />
+    <Reference Include="$(GameDir)/BepInEx/core/0Harmony.dll" Private="false" />
+  </ItemGroup>
+</Project>

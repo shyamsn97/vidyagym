@@ -545,20 +545,32 @@ class Qualification(CheckSuite):
             detach = getattr(env.unwrapped.adapter, "detach", None)
             if callable(detach) and not self._explicit_attach:
                 self.game = detach()
-            if observation not in env.observation_space:
-                raise AssertionError("reset observation is outside observation_space")
-            if not isinstance(info, dict):
-                raise AssertionError("reset info must be a dict")
-            reset_info = info.get("reset")
-            if isinstance(reset_info, dict) and reset_info.get("terminated") is True:
-                raise AssertionError("reset returned an already-terminated state")
             matches = getattr(env.unwrapped.task, "start_matches", None)
-            if callable(matches):
-                state = observation.get("state") if isinstance(observation, dict) else observation
-                verdict = matches(state)
-                if verdict is not True and verdict not in (None, ""):
-                    problem = verdict if isinstance(verdict, str) else "does not match start_matches"
-                    raise AssertionError(f"reset state failed start_matches: {problem}")
+            def _verify_reset(obs: Any, inf: Any, idx: int) -> None:
+                if obs not in env.observation_space:
+                    raise AssertionError(f"reset #{idx} observation is outside observation_space")
+                if not isinstance(inf, dict):
+                    raise AssertionError(f"reset #{idx} info must be a dict")
+                r_info = inf.get("reset")
+                if isinstance(r_info, dict) and r_info.get("terminated") is True:
+                    raise AssertionError(f"reset #{idx} returned an already-terminated state")
+                if callable(matches):
+                    st = obs.get("state") if isinstance(obs, dict) else obs
+                    verdict = matches(st)
+                    if verdict is not True and verdict not in (None, ""):
+                        problem = verdict if isinstance(verdict, str) else "does not match start_matches"
+                        raise AssertionError(f"reset #{idx} state failed start_matches: {problem}")
+
+            _verify_reset(observation, info, 0)
+            # Stress-test repeated mid-episode resets across seeds to catch async spawn/cleanup
+            # races (e.g. entity count overshoots, mid-air spawns, or stale state between episodes).
+            for idx in range(1, 5):
+                for _ in range(3):
+                    _, _, term, trunc, _ = env.step(_sample_action(env))
+                    if term or trunc:
+                        break
+                obs_i, info_i = env.reset(seed=idx)
+                _verify_reset(obs_i, info_i, idx)
         finally:
             env.close()
 

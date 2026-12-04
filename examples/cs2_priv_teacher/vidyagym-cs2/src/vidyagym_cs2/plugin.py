@@ -1,0 +1,41 @@
+"""Spaces and plugin for this environment."""
+
+from pathlib import Path
+
+import gymnasium as gym
+import numpy as np
+
+from vidyagym.package.plugin import plugin_from_manifest
+
+from .tasks import TASKS
+
+MANIFEST = Path(__file__).resolve().parents[2] / "vidyagym.yaml"
+
+# Standard observation: "pixels" (the game window, captured by VidyaGym) + "state" (named game
+# values from the bridge). Add extra custom observation keys (e.g. a Text combat log or card hand)
+# when the game needs them.
+# The pixels size comes from `frame` in vidyagym.yaml (or make(..., frame=...)).
+_F = lambda: gym.spaces.Box(-np.inf, np.inf, shape=(), dtype=np.float32)  # noqa: E731
+STATE_KEYS = ("x", "y", "z", "pitch", "yaw", "health", "alive", "ammo_clip", "kills",
+              "bots_present", "bots_alive", "map_loaded", "time_s")
+OBSERVATION_SPACE = gym.spaces.Dict(
+    {
+        "pixels": gym.spaces.Box(0, 255, shape=(128, 128, 3), dtype=np.uint8),
+        "state": gym.spaces.Dict({k: _F() for k in STATE_KEYS}),
+    }
+)
+
+# Actions: omitted by default so this environment inherits VidyaGym's canonical
+# `STANDARD_ACTION_SPACE` (physical keyboard keys + mouse buttons + discretized `yaw`/`pitch`),
+# driven automatically by VidyaGym's built-in host input driver (`input.mode: host` in
+# vidyagym.yaml). Set `input.active_controls` in vidyagym.yaml to the subset this game uses.
+#
+# Opt into a custom action space ONLY for turn-based/card/strategy/UI games (with
+# `task.legal_actions(observation)` and `input.mode: bridge`) or headless/lockstep sims:
+#   ACTION_SPACE = gym.spaces.Dict({"action": gym.spaces.Discrete(N)})
+#   NOOP_ACTION = {"action": 0}
+plugin = plugin_from_manifest(
+    MANIFEST,
+    observation_space=OBSERVATION_SPACE,
+    tasks=TASKS,
+)

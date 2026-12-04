@@ -1,0 +1,402 @@
+{
+  "schema_version": 1,
+  "adapter_id": "ror2",
+  "build_run_id": "fcef528886924608ab858b6400dc4d25",
+  "prompt": "BUILD ENVIRONMENT — Goal: Build a general Risk of Rain 2 environment (general game-wide bridge with configurable stage, survivor, difficulty, enemies, loadout, and timescale speedup; skip splash/intro/menus for fast boot and reset, and include a default combat/survival task).\n\nWork through this end-to-end checklist in this single session, then stop the game cleanly for external cold-boot qualification:\n1. **Fast static recon:** run `vidyagym games list` and `vidyagym games scan <game>` to find the native binary, engine, and modding routes. Read the matching `universal-modder` engine playbook under `$(vidyagym skills path --vendor)/skills/mod-any-game/references/engines/` and run `vidyagym um kb search <game-or-engine>`. Pick the cleanest reusable in-engine/native IPC route for **`reset` (world setup) and `observe` (state + events)** (avoid brittle console-typing / `console.log` scraping hacks whenever an in-engine hook, native console, or telemetry API is available). For **actions**, prefer VidyaGym's built-in `STANDARD_ACTION_SPACE` + `input.mode: host` (real OS keyboard + `yaw`/`pitch` mouse) by default unless the game is turn-based/UI-driven (custom `ACTION_SPACE` + `legal_actions` + `input.mode: bridge`) or lockstep/headless.\n2. **Author the package early** (`vidyagym.yaml`, `plugin.py`, `tasks.py`, `teacher.py`, reusable game-wide `bridge/`, and offline tests calling `reset_options`, `start_matches`, `describe`, and `evaluate` on mock transitions). Timebox live probing to 3–5 minutes max before authoring.\n3. **Architecture & reliability invariants:**\n- **Universal keyboard + `yaw`/`pitch` default (for multi-game compatibility):**\n  - By default, omit `action_space` in `plugin.py` so `plugin_from_manifest` uses VidyaGym's canonical `STANDARD_ACTION_SPACE` (physical keyboard keys + mouse buttons + discretized `yaw`/`pitch`), driven automatically by VidyaGym's built-in host input driver (`input.mode: host` in `vidyagym.yaml`).\n  - Set `input.active_controls` in `vidyagym.yaml` to the subset of standard controls this game actually responds to (excluding menu/pause keys like `esc`/`tab` unless needed) — VidyaGym exposes `info[\"action_mask\"]`, masks `sample_action()` and host input automatically, and verifies every control in `active_controls` during qualification. Tune `input.mouse_counts_per_deg` (plus `invert_yaw`/`invert_pitch` if needed) so camera/aim motion is smooth.\n  - If available controls change dynamically mid-episode (e.g. menus, shops, reloads, cutscenes), implement optional `task.action_mask(observation)` returning the currently allowed control names or per-key `0/1` masks; `VidyaEnv` updates `info[\"action_mask\"]`, `sample_action()`, and host input masking on every step automatically.\n  - Opt into a custom `action_space` + `input.mode: bridge` **only** for turn-based/card/strategy/UI games (e.g., card selection with `legal_actions(observation)` and custom text/state observations) or headless/lockstep simulations where OS input cannot reach the game.\n- **Design `bridge/` as a reusable, game-wide bridge (zero task constants in `bridge/`):**\n  - **No frame capture and (under `input.mode: host`) no custom input plumbing:** VidyaGym captures `pixels` and injects OS keyboard/mouse on the host; under `input.mode: host` the bridge's `act` only records/acks `seq` (and releases any internal state on `reset`/`close`).\n  - **Core world & player state (`observe.state`):** position/orientation, vitals/alive, resources/ammo/weapon/inventory, score/kills/deaths, round/phase/game-over, nearby entities when cheap.\n  - **Canonical event ledger (`observe.events`):** raw game-owned events (`kill`, `damage`, `death`, `pickup`, `round_end`, `score_change`) from native hooks.\n  - **Systemic world-builder primitives (`reset(seed, options)`):** map/stage, mode/difficulty, character/loadout, spawn, bots/entities, rules, and the configurable training speedup. Even when the user gives a short or general prompt (e.g. \"build a Risk of Rain 2 environment\"), build `bridge/` as a general game-wide adapter with reusable world-builder primitives, full core state/events, and privileged entity telemetry so new tasks can be added purely in `tasks.py` without touching `bridge/`. The bridge MUST read `options.get(\"speed\", 1.0)` and apply the engine's speed lever when one exists (Source/Source 2 `host_timescale`, Unity `Time.timeScale`, Godot `Engine.time_scale`, animation speed, tickrate), defaulting strictly to `1.0`, and set `\"timescale\": true` in `hello.capabilities` when implemented. VidyaGym injects `speed` automatically from `make(..., speed=N)` / `vidyagym play --speed N` and scales the decision clock to match, so training episodes run N× faster in wall-clock time while decisions per game-second stay constant. If the engine has no speed lever, omit the claim and training stays at 1×.\n  - **Skip splash screens, intros, menus, and slow reloads:** Use native launch flags (`-novid`, `-nointro`, etc.) and/or engine hooks in `bridge/` to bypass logo videos, \"Press Any Key\" screens, intro cutscenes, and menu animations on cold boot, and prefer fast in-place entity/state resets over full map/scene reloads whenever the engine supports it so `reset()` takes seconds, not minutes.\n- **Reliability invariants:**\n  - Implement `task.start_matches(state)` so unready cold-boot states fail reset immediately.\n  - Ensure the reset/starting state leaves every control listed in `input.active_controls` free to produce an observable effect (not pinned against a wall/boundary or disabled on frame 0).\n  - Design reward carefully on the first pass: if the primary success condition is rare under random play, include a small bounded **delta-progress** shaping term (pays **0.0** when standing still / noop so `noop_no_reward` passes, positive when making new progress so `random_signal` passes), AND strictly cap total shaping per episode below a winning episode's reward so a failed episode can never out-earn a win.\n  - Include continuously changing state fields (position, aim/orientation, vitals, hits/score, elapsed time) in `task.describe(state)` so `text_follows_state` passes cleanly.\n  - Do not bind the bridge TCP port until the game loop is live; block `reset` until entities are spawned/playable; wait briefly in `observe` for pending `act(seq)` on hitches.\n  - Make `reset()` idempotent and race-free across repeated mid-episode resets: reconcile entity/bot counts in **both** directions (handle both `have < target` and `have > target`, never race auto-spawners/quotas against manual spawn commands), and let player/entity physics settle before asserting spawn coordinates.\n  - Keep `reset_timeout_s` tight (`30–120s`, max `300s` — never inflate `reset_timeout_s` to mask a hang).\n  - List runtime-only GPU shader caches (`shadercache/*`, `*.cache.blob`) in `game_writes`; clear `LD_LIBRARY_PATH`/`LD_PRELOAD` **only** when a game launcher spawns unrelated host helper tools — **never** strip `LD_LIBRARY_PATH` from the game binary itself (Steam/native Linux games need their bundled runtime libraries).\n  - If an existing map, level, or built-in scenario already matches the user's spatial & gameplay goal out of the box, work with its native spawners/mechanics first rather than abandoning it on the first console error.\n  - Log and inspect one real live sample of any telemetry/GSI/JSON payload before asserting required fields.\n  - Never sleep >30s in a single command; never `grep -v` away `dlopen`/`error`/`failed`; never download system `.deb`/apt packages for bundled engine libs or non-fatal `dlopen` warnings.\n\n**Shared Review Contract (an independent reviewer will grade your package strictly against these 6 rules before cold-boot `verify`):**\n- **Rule 1 — Every `reset_options()` key drives the game:** Every key returned by `task.reset_options()` is consumed by `bridge/` to configure the game (never ignored or dead-coded).\n- **Rule 2 — Verified start state:** `start_matches()` checks the real engine-observed readiness signals (map/scene loaded, player alive, required entity/bot count present) and `reset()` fails loudly if setup fails.\n- **Rule 3 — Honest outcome-driven rewards:** Primary reward comes from real task outcomes (kills, damage, score, win). `do_nothing_return` must be `0`.\n- **Rule 4 — Reusable game-wide `bridge/`:** `bridge/` implements engine mechanics; task parameters live in `tasks.py` and arrive via `reset_options`.\n- **Rule 5 — Start frame matches the goal:** `.vidyagym/start_frame.png` visually confirms the starting scene matches the user's prompt.\n- **Rule 6 — Privileged Scripted Teacher (`src/<pkg>/teacher.py`):** Expose rich privileged target/world telemetry from `bridge/` in `info[\"privileged\"]` (NEVER in the student's `observation_space` — e.g. exact enemy/bot positions or aim angles, target coordinates, hidden game state). Write a deterministic scripted teacher (`def act(obs, info, env) -> action` or `class Teacher` with `.act(obs, info)`) that **uses this privileged `info` to play near-optimally** while acting strictly through the **exact same real action space** in the live game. Do not settle for a fragile pixel-blob heuristic that barely beats random — make the teacher a strong, reliable expert worth distilling into a pixel student via `vidyagym train --teacher auto`.\n\n4. **Live bring-up & calibration (ONE warm game instance):**\n   - Run `vidyagym install <pkg>` and offline `pytest -q -m 'not live'`.\n   - **Visual start-frame check EARLY (right after your first live `reset()` — do NOT probe blind for 10+ minutes):** capture and `Read` the real rendered frame via `mkdir -p ../.vidyagym && vidyagym bridge send <id> '{\"cmd\":\"observe\"}' --frame ../.vidyagym/start_frame.png`. Re-capture and `Read` after every spawn/camera/entity adjustment until the screenshot clearly shows the requested scene (open arena, targets visible in front of the player, no walls/ledges/menus).\n   - Run `vidyagym bridge check <id>` until it prints `BRIDGE OK` (enforces `start_matches`, `action_seq` freshness, event step time bounds, and `step_hz` pacing — and leaves the game warm).\n   - Run `vidyagym timing calibrate <id>/<task> --write` on that same warm instance; align `vidyagym.yaml`'s `timing.step_hz` and `max_steps` with the calibrated rate (and re-run `vidyagym install <pkg>` if you edited `tasks.py`).\n   - Run a short smoke test verifying `src/<pkg>/teacher.py` (using privileged `info[\"privileged\"]` telemetry through the real action space) achieves strong, reliable positive task reward (`teacher_return >> random_return`) — iterate on the teacher until it actually dominates the task, not just barely beats random.\n   - **Quick sanity smoke test on the SAME warm game instance:** run `vidyagym run <id>/<task> --max-steps 30` (random actions) and confirm observations, events, and reward terms fire as expected (do NOT hand-code a winning policy or solver — actual RL/VLA training evaluates solvability).\n\n5. **Stop immediately when green:** Once `vidyagym bridge check` prints `BRIDGE OK`, `.vidyagym/start_frame.png` looks right, `timing calibrate --write` succeeds, and `teacher.py` beats random, run `vidyagym host stop --all` and exit. The pipeline will automatically run cold-boot `verify` (boot, controls, timing & `timescale` speedup, `do_nothing == 0`, `teacher > random`, `game_untouched`) and `package`.\n\nReference qualified packages for architectural comparison:\n  (none found)\n",
+  "harness": "claude",
+  "created_at": "2026-12-04T08:29:28+0000",
+  "updated_at": "2026-12-04T09:14:34+0000",
+  "vidyagym_version": "0.1.0a0",
+  "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525",
+  "source_fingerprint": {
+    "schema_version": 1,
+    "sha256": "31f478f6818fde501cac1112e4d6613253ed5877d16c615bf179927de48572d5",
+    "files": [
+      {
+        "path": "bridge/VidyaGymBridge.csproj",
+        "sha256": "a5a617aff8e2180643d355658c63ba3034f54f10e9d6ee448976613f0c489e38",
+        "size": 1162
+      },
+      {
+        "path": "bridge/src/Json.cs",
+        "sha256": "665944ff1fa5239b494266a46c2920ee8b2803c3f65875b184b3a3448ce03392",
+        "size": 5694
+      },
+      {
+        "path": "bridge/src/Plugin.cs",
+        "sha256": "fea69b20da3af07ecce996f6ca36268aba34346907ea73a0793dd2aa85015033",
+        "size": 29283
+      },
+      {
+        "path": "bridge/src/Server.cs",
+        "sha256": "6073af59675944efab2beb8eb300458f2e3d7c03e39e9ff25460c0e07424987b",
+        "size": 2364
+      },
+      {
+        "path": "pyproject.toml",
+        "sha256": "dd46b642a5ac2597faee6473d8fd51bfa649067a080cd7ebedfdfc63357e62c7",
+        "size": 516
+      },
+      {
+        "path": "src/vidyagym_ror2/__init__.py",
+        "sha256": "d2f844fa65cc88742af53eaad0944922d01b9b5598d1071b226e1410324ff7d6",
+        "size": 36
+      },
+      {
+        "path": "src/vidyagym_ror2/plugin.py",
+        "sha256": "f07bf2806058f5a60f8bdf0809d1725e655f18b6088ceb3e181780f97a8fe417",
+        "size": 1030
+      },
+      {
+        "path": "src/vidyagym_ror2/tasks.py",
+        "sha256": "6529a0e5d1f3f06d2e06cc057d0d1f3043601d5888afb8d81b2fa574f95322fc",
+        "size": 4411
+      },
+      {
+        "path": "src/vidyagym_ror2/teacher.py",
+        "sha256": "e9ba2a897465a6d01e6dea97b774b8e25491d4ef4a82bec88ef42e28f80a0b98",
+        "size": 2317
+      },
+      {
+        "path": "tests/test_live.py",
+        "sha256": "202d326f00c2b6c7c933bd19d37addefad868dff4854ba4977a4cab9f0d046f0",
+        "size": 870
+      },
+      {
+        "path": "tests/test_tasks.py",
+        "sha256": "6a3ed93363e3e8c2f577cd238618f359a5908f1fd40fb7feb459673c1df6b149",
+        "size": 2358
+      },
+      {
+        "path": "vidyagym.yaml",
+        "sha256": "e2b5e16e667687904260c66c5a51f2a4aa71b3b4872d3f21cc70445fed047ec9",
+        "size": 3902
+      }
+    ],
+    "vidyagym_version": "0.1.0a0",
+    "vendor_version": "0.2.0",
+    "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525"
+  },
+  "game_fingerprint": {
+    "schema_version": 1,
+    "sha256": "17e2c523999e20833c7667ae93d75a7eeea5e31ca9d33cfd10a513e07726fa09",
+    "platform": "windows",
+    "steam_app": 632360,
+    "steam_build_id": "0",
+    "executable": {
+      "path": "Risk of Rain 2.exe",
+      "sha256": "0c34bfeefa1cbe8b38bdb99637ef1225835bf3b3b47a3996d76138662b8ab5e1",
+      "size": 653824
+    },
+    "managed_assemblies": [
+      {
+        "path": "Risk of Rain 2_Data/Managed/Assembly-CSharp.dll",
+        "sha256": "861f1e995f7d26e977956ad6a38b1813e7e104c38ee1346b60d2d675bc1004dd",
+        "size": 137728
+      }
+    ]
+  },
+  "steps": [
+    {
+      "stage": "scaffold",
+      "timestamp": "2026-12-04T08:29:28+0000",
+      "ok": true,
+      "summary": "scaffolded ror2 (platform=windows, task=survive)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T08:35:53+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "dotnet",
+        "build",
+        "bridge/VidyaGymBridge.csproj",
+        "-c",
+        "Release",
+        "-o",
+        "bridge/build",
+        "--nologo",
+        "-v",
+        "q"
+      ],
+      "duration_s": 2.464,
+      "artifacts": [
+        {
+          "path": "bridge/build/VidyaGymBridge.dll",
+          "sha256": "3295a9c75cab9176d1f843f727443e631ca41d517af0ae5d33092f4a367090d3",
+          "size": 34304
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-04T08:38:55+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{game_dir}/Risk of Rain 2.exe",
+        "-vidyagym-port",
+        "{port}",
+        "-screen-fullscreen",
+        "0",
+        "-screen-width",
+        "{width}",
+        "-screen-height",
+        "{height}",
+        "-window-mode",
+        "windowed"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T08:38:55+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/VidyaGymBridge.dll",
+          "sha256": "3295a9c75cab9176d1f843f727443e631ca41d517af0ae5d33092f4a367090d3",
+          "size": 34304
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T08:43:33+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "dotnet",
+        "build",
+        "bridge/VidyaGymBridge.csproj",
+        "-c",
+        "Release",
+        "-o",
+        "bridge/build",
+        "--nologo",
+        "-v",
+        "q"
+      ],
+      "duration_s": 3.036,
+      "artifacts": [
+        {
+          "path": "bridge/build/VidyaGymBridge.dll",
+          "sha256": "437cdfb1edca84677fd384b34e815fd546d445e23f817f835edbbd518b814fb8",
+          "size": 34816
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T08:43:33+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 2)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/VidyaGymBridge.dll",
+          "sha256": "437cdfb1edca84677fd384b34e815fd546d445e23f817f835edbbd518b814fb8",
+          "size": 34816
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T08:49:08+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "dotnet",
+        "build",
+        "bridge/VidyaGymBridge.csproj",
+        "-c",
+        "Release",
+        "-o",
+        "bridge/build",
+        "--nologo",
+        "-v",
+        "q"
+      ],
+      "duration_s": 2.813,
+      "artifacts": [
+        {
+          "path": "bridge/build/VidyaGymBridge.dll",
+          "sha256": "56041af604507fb0b97c153cfb10802a15b591942aab8a81034f048db19706b1",
+          "size": 34816
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T08:49:09+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 3)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/VidyaGymBridge.dll",
+          "sha256": "56041af604507fb0b97c153cfb10802a15b591942aab8a81034f048db19706b1",
+          "size": 34816
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T08:55:05+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "dotnet",
+        "build",
+        "bridge/VidyaGymBridge.csproj",
+        "-c",
+        "Release",
+        "-o",
+        "bridge/build",
+        "--nologo",
+        "-v",
+        "q"
+      ],
+      "duration_s": 2.836,
+      "artifacts": [
+        {
+          "path": "bridge/build/VidyaGymBridge.dll",
+          "sha256": "aa4b6fdba66c50648f8719241e3db0c1d720c95cf7317b79026d96f578c828d4",
+          "size": 35328
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T08:55:05+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 4)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/VidyaGymBridge.dll",
+          "sha256": "aa4b6fdba66c50648f8719241e3db0c1d720c95cf7317b79026d96f578c828d4",
+          "size": 35328
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T09:11:45+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "dotnet",
+        "build",
+        "bridge/VidyaGymBridge.csproj",
+        "-c",
+        "Release",
+        "-o",
+        "bridge/build",
+        "--nologo",
+        "-v",
+        "q"
+      ],
+      "duration_s": 4.569,
+      "artifacts": [
+        {
+          "path": "bridge/build/VidyaGymBridge.dll",
+          "sha256": "d71c543f5f47dc41012b1f48f39208c3c7ee55874b52aa6a51e85004cedbfe0f",
+          "size": 35840
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T09:11:45+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 5)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/VidyaGymBridge.dll",
+          "sha256": "d71c543f5f47dc41012b1f48f39208c3c7ee55874b52aa6a51e85004cedbfe0f",
+          "size": 35840
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "rollback",
+      "timestamp": "2026-12-04T09:14:29+0000",
+      "ok": false,
+      "summary": "rolled back provisional install (budget_exhausted: timed out after 2730s)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": "budget_exhausted: timed out after 2730s"
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T09:14:34+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "dotnet",
+        "build",
+        "bridge/VidyaGymBridge.csproj",
+        "-c",
+        "Release",
+        "-o",
+        "bridge/build",
+        "--nologo",
+        "-v",
+        "q"
+      ],
+      "duration_s": 2.479,
+      "artifacts": [
+        {
+          "path": "bridge/build/VidyaGymBridge.dll",
+          "sha256": "d71c543f5f47dc41012b1f48f39208c3c7ee55874b52aa6a51e85004cedbfe0f",
+          "size": 35840
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T09:14:34+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (committed, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/VidyaGymBridge.dll",
+          "sha256": "d71c543f5f47dc41012b1f48f39208c3c7ee55874b52aa6a51e85004cedbfe0f",
+          "size": 35840
+        }
+      ],
+      "error": null
+    }
+  ],
+  "qualification_reports": {}
+}

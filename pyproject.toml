@@ -16,13 +16,25 @@ dependencies = [
     "pydantic>=2.8",
     "pynput>=1.7",
     "pyyaml>=6",
+    "rich>=13",
     "typer>=0.12",
 ]
 
 [project.scripts]
 vidyagym = "vidyagym.cli:main"
+vg-infra = "vidyagym.deploy.cli:main"
 
 [project.optional-dependencies]
+deploy = [
+    "modal>=0.64",
+    "skypilot[gcp]>=0.8",
+]
+modal = [
+    "modal>=0.64",
+]
+gcp = [
+    "skypilot[gcp]>=0.8",
+]
 jev = [
     "pillow>=10",
     "typesafe-sdk>=0.7.6",
@@ -65,9 +77,10 @@ skip_glob = ["vidyagym/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not slow and not docker and not live_game'"
+addopts = "-m 'not slow and not docker and not live_game and not live'"
 markers = [
     "slow: real-time timing loops, qualification suites, and subprocess/bridge integration tests",
     "docker: tests that invoke Docker builds or containers (opt-in)",
     "live_game: tests that launch real installed games (opt-in)",
+    "live: tests that provision or talk to real cloud VMs (opt-in)",
 ]

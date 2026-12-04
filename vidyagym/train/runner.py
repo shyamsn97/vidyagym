@@ -165,6 +165,78 @@ def read_status(run_dir: str | Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _parse_timescale(value: float | str | None) -> float | str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        low = value.strip().lower()
+        if low in ("", "auto"):
+            return "auto"
+        return float(low)
+    return float(value)
+
+
+def _resolve_auto_timescale(
+    probe_env: VidyaActionMasker,
+    *,
+    seed: int,
+    log: Callable[[str], None],
+) -> float:
+    """Measure step overhead and probe the fastest safe speedup when the bridge claims timescale."""
+    raw = getattr(probe_env, "unwrapped", None)
+    caps = getattr(raw, "capabilities", None)
+    if not getattr(caps, "timescale", False):
+        log("[train] auto-timescale: 1.0x (adapter does not claim timescale)")
+        return 1.0
+
+    timing_cfg = getattr(raw, "timing_config", None)
+    step_hz = float(getattr(timing_cfg, "step_hz", 4.0) or 4.0)
+    until = str(getattr(timing_cfg, "until", "period"))
+
+    # Discard a few cold-start warmup steps (shader compilation / first-frame spikes),
+    # then measure steady-state act + observe overhead over 10 real steps at 1x.
+    overheads: list[float] = []
+    for step_idx in range(18):
+        if isinstance(probe_env.action_space, gym.spaces.Discrete):
+            mask = probe_env.action_masks()
+            valid = np.flatnonzero(mask)
+            act: Any = int(valid[0]) if len(valid) else 0
+        else:
+            act = probe_env.action_space.sample()
+        _, _, term, trunc, info = probe_env.step(act)
+        if step_idx >= 8:
+            tinfo = (info or {}).get("timing") or {}
+            sc = tinfo.get("send_control_duration")
+            go = tinfo.get("get_obs_duration")
+            if sc is not None and go is not None:
+                overheads.append(float(sc) + float(go))
+        if term or trunc:
+            probe_env.reset(seed=seed)
+
+    p75_overhead = float(np.percentile(overheads, 75)) if overheads else 0.06
+    # Leave >= 2.5x headroom above steady-state p75 I/O overhead so live timescale
+    # doesn't shift observation/control lag across step boundaries.
+    min_period = max(0.02, p75_overhead * 2.5)
+    candidates = [8.0, 6.0, 4.0, 3.0, 2.0, 1.5, 1.0]
+    for cand in candidates:
+        if cand <= 1.0:
+            break
+        if until == "period" and (1.0 / (step_hz * cand)) < min_period:
+            continue
+        try:
+            probe_env.reset(seed=seed, options={"speed": cand})
+            log(
+                f"[train] auto-timescale: selected {cand:g}x "
+                f"({step_hz * cand:.1f} Hz wall-clock, steady-state act+obs p75={p75_overhead * 1000:.0f} ms)"
+            )
+            return cand
+        except Exception as exc:
+            log(f"[train] auto-timescale: speed={cand:g}x rejected ({exc}); trying slower...")
+
+    log(f"[train] auto-timescale: staying at 1.0x (steady-state act+obs p75={p75_overhead * 1000:.0f} ms)")
+    return 1.0
+
+
 def train(
     env_id: str,
     *,
@@ -175,7 +247,7 @@ def train(
     arch_file: str | Path | None = None,
     algo: str = "auto",
     num_envs: int = 1,
-    timescale: float | None = None,
+    timescale: float | str | None = "auto",
     frame: str | None = None,
     seed: int = 0,
     device: str = "auto",
@@ -210,25 +282,50 @@ def train(
     status_path = run_dir / "status.json"
     metrics_path = run_dir / "metrics.jsonl"
 
-    # Probe one wrapped env (reset once so info["legal_actions"] / info["action_mask"] are discovered).
+    # Probe one wrapped env (reset once so capabilities and action masks are discovered).
+    parsed_timescale = _parse_timescale(timescale)
+    initial_speed = parsed_timescale if isinstance(parsed_timescale, float) else None
     probe_env = _make_single_env(
         env_id,
         obs_mode=obs_mode,
         include_text=include_text,
         text_buckets=256,
         symlog_state=True,
-        timescale=timescale,
+        timescale=initial_speed,
         frame=frame,
         make_kwargs=make_kwargs,
         env_factory=env_factory,
     )
+    probe_env.reset(seed=seed)
+
+    resolved_timescale: float | None
+    if parsed_timescale == "auto" and env_factory is None:
+        resolved_timescale = _resolve_auto_timescale(probe_env, seed=seed, log=log)
+        if resolved_timescale > 1.0:
+            probe_env.close()
+            probe_env = _make_single_env(
+                env_id,
+                obs_mode=obs_mode,
+                include_text=include_text,
+                text_buckets=256,
+                symlog_state=True,
+                timescale=resolved_timescale,
+                frame=frame,
+                make_kwargs=make_kwargs,
+                env_factory=env_factory,
+            )
+            probe_env.reset(seed=seed)
+    elif isinstance(parsed_timescale, float):
+        resolved_timescale = parsed_timescale
+    else:
+        resolved_timescale = None
+
     if baseline_episodes > 0:
         log(f"[train] running {baseline_episodes} random baseline episode(s)...")
         base = _run_episodes(probe_env, model=None, episodes=baseline_episodes, seed=seed)
         random_mean_return: float | None = base["mean_return"]
         log(f"[train] random baseline mean_return={base['mean_return']:.3f}")
     else:
-        probe_env.reset(seed=seed)
         random_mean_return = None
 
     schema = resolve_model_schema(
@@ -270,7 +367,7 @@ def train(
         include_text=include_text,
         arch=arch,
         num_envs=num_envs,
-        timescale=timescale,
+        timescale=resolved_timescale,
         frame=frame,
         seed=seed,
         device=device,
@@ -310,6 +407,7 @@ def train(
         "best_eval_return": None,
         "best_win_rate": 0.0,
         "lift_over_random": None,
+        "timescale": resolved_timescale,
         "error": None,
     }
     _atomic_write_json(status_path, status)
@@ -332,7 +430,7 @@ def train(
                     include_text=include_text,
                     text_buckets=schema.text.buckets,
                     symlog_state=schema.state.symlog_inputs,
-                    timescale=timescale,
+                    timescale=resolved_timescale,
                     frame=frame,
                     make_kwargs=make_kwargs,
                     env_factory=env_factory,
@@ -548,6 +646,14 @@ def train(
                     deterministic=True,
                     seed=seed + 10_000,
                 )
+                # When num_envs == 1, probe_env is shared with the training VecEnv and
+                # _run_episodes leaves it terminated/truncated. Reset the VecEnv so the
+                # next collect_rollouts() starts cleanly instead of stepping a done env.
+                if num_envs == 1 and self.model.env is not None:
+                    self.model._last_obs = self.model.env.reset()
+                    self.model._last_episode_starts = np.ones(
+                        (self.model.env.num_envs,), dtype=bool
+                    )
                 ev_record = {"kind": "eval", "step": step, **ev}
                 _append_jsonl(metrics_path, ev_record)
                 best = status["best_eval_return"]

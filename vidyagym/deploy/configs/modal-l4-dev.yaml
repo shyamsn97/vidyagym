@@ -1,0 +1,17 @@
+# Modal NVIDIA L4 GPU Sandbox with userspace Vulkan X11 SHM WSI + 60Hz Xorg dummy + Wine64/DXVK.
+# Supports native 64-bit Linux Vulkan/OpenGL games AND 64-bit Windows D3D9-11 (DXVK) / D3D12 titles.
+# For 32-bit Windows .exe games, use `configs/gcp-l4-dev.yaml` (real Linux kernel).
+name: modal-dev
+provider: modal
+infra: modal
+accelerators: L4:1
+
+autostop:
+  idle_minutes: 30
+  down: true
+
+bootstrap:
+  display_resolution: 1920x1080
+  vidyagym:
+    mode: local
+    path: /Users/shyam/Code/vidyagym

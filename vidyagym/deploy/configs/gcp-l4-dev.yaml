@@ -1,0 +1,25 @@
+# Default single NVIDIA L4 dev/test VM on GCP via SkyPilot.
+# Autostop terminates (--down) after 30 idle minutes to avoid lingering disk charges.
+name: dev
+provider: skypilot
+infra: gcp
+accelerators: L4:1
+image_id: projects/ubuntu-os-cloud/global/images/ubuntu-2404-noble-amd64-v20261105
+disk_size: 100
+use_spot: false
+retry_until_up: false
+
+autostop:
+  idle_minutes: 30
+  down: true
+
+bootstrap:
+  nvidia_driver_version: "580"
+  display_resolution: 1920x1080
+  ge_proton_version: GE-Proton11-14
+  umu_version: "1.4.4"
+  install_smoke_deps: true
+  vidyagym:
+    mode: local
+    path: /Users/shyam/Code/vidyagym
+    install_capture: true

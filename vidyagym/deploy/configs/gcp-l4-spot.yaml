@@ -1,0 +1,24 @@
+# Spot NVIDIA L4 VM on GCP for cheap batch qualification and rollouts.
+name: spot
+provider: skypilot
+infra: gcp
+accelerators: L4:1
+image_id: projects/ubuntu-os-cloud/global/images/ubuntu-2404-noble-amd64-v20261105
+disk_size: 100
+use_spot: true
+retry_until_up: true
+
+autostop:
+  idle_minutes: 10
+  down: true
+
+bootstrap:
+  nvidia_driver_version: "580"
+  display_resolution: 1920x1080
+  ge_proton_version: GE-Proton11-14
+  umu_version: "1.4.4"
+  install_smoke_deps: false
+  vidyagym:
+    mode: local
+    path: /Users/shyam/Code/vidyagym
+    install_capture: true

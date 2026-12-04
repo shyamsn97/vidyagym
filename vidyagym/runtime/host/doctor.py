@@ -84,5 +84,27 @@ def stop_instances(remote: Any, instance: str | None, all_: bool) -> Any:
         for found in remote.instances()["instances"]
         if instance is None or found.get("package") == instance
     ]
-    return [remote.stop(name) for name in names]
+    results = [remote.stop(name) for name in names]
+    # Also reap any untracked orphan processes belonging to known game dirs (e.g. Wine
+    # crash handlers or games that survived a killed launcher whose pidfile was removed).
+    if hasattr(remote, "packages") and hasattr(remote, "package"):
+        from vidyagym.runtime.launch import Game, stop_leftovers
+
+        try:
+            pkgs = remote.packages().get("packages", {})
+        except Exception:
+            pkgs = {}
+        for pkg_id in pkgs:
+            if instance is not None and pkg_id != instance:
+                continue
+            try:
+                manifest = remote.package(pkg_id)
+                game = Game(manifest.launch_spec())
+                if game.game_dir is not None:
+                    reaped = stop_leftovers(manifest.id, game_dir=game.game_dir)
+                    if reaped:
+                        results.append({"instance": pkg_id, "reaped_orphans": reaped})
+            except Exception:
+                continue
+    return results
 

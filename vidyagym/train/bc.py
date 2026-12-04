@@ -89,17 +89,13 @@ def _import_attr_from_spec(spec: str) -> Any:
     )
 
 
-def _discover_package_teacher(env_id: str) -> Any:
+def _discover_package_teacher(env_id: str, env: gym.Env | None = None) -> Any:
     """Discover `<pkg>.teacher` from the installed VidyaGym package for `env_id`."""
-    from vidyagym.gym.registry import get_spec
-
-    spec = get_spec(env_id)
-    plugin_mod = getattr(spec, "plugin_module", None)
-    if not plugin_mod:
-        # Fallback: inspect entry_point module prefix.
-        ep = getattr(spec, "entry_point", "")
-        if isinstance(ep, str) and ":" in ep:
-            plugin_mod = ep.split(":", 1)[0]
+    plugin_mod = ""
+    if env is not None:
+        task = getattr(env.unwrapped, "task", None)
+        if task is not None:
+            plugin_mod = getattr(type(task), "__module__", "")
     if not plugin_mod:
         raise RuntimeError(
             f"Cannot auto-discover teacher for {env_id!r}; pass --teacher module:fn explicitly"
@@ -113,7 +109,7 @@ def load_teacher(spec: str | Callable[..., Any], env_id: str, env: gym.Env) -> C
     if callable(spec):
         obj = spec
     elif spec == "auto":
-        obj = _discover_package_teacher(env_id)
+        obj = _discover_package_teacher(env_id, env)
     else:
         try:
             obj = _import_attr_from_spec(spec)
@@ -190,7 +186,11 @@ def collect_teacher_demos(
     use_masks = env.has_masking
 
     ep_records: list[dict[str, Any]] = []
-    for ep in range(max(1, episodes)):
+    n_eps = max(1, episodes)
+    import time as _time
+
+    for ep in range(n_eps):
+        t_ep = _time.monotonic()
         obs, info = env.reset(seed=seed + ep)
         if hasattr(teacher, "reset"):
             try:
@@ -224,6 +224,10 @@ def collect_teacher_demos(
 
         ep_records.append(
             {"return": ep_ret, "obs": ep_obs, "actions": ep_acts, "masks": ep_masks}
+        )
+        log(
+            f"[bc] teacher ep {ep + 1}/{n_eps}: return={ep_ret:.3f} "
+            f"(steps={len(ep_acts)}, {_time.monotonic() - t_ep:.1f}s)"
         )
 
     all_returns = [r["return"] for r in ep_records]

@@ -259,3 +259,4 @@ Current documentation:
 - [Task validation](docs/TASK_VALIDATION.md)
 - [Safety, legal, and distribution](docs/SAFETY_LEGAL_AND_DISTRIBUTION.md)
 - [Bridge protocol](vidyagym/runtime/bridge/PROTOCOL.md)
+- [Cloud & GPU deployment](vidyagym/deploy/README.md)

@@ -1,0 +1,66 @@
+# vidyagym.yaml: read by `vidyagym install`, the launcher, and make(). Schema: `vidyagym schema`.
+id: cs2
+display_name: Counter-Strike 2
+# What the game binary is (windows | macos | linux | any); picks native or Proton.
+platform: linux
+# Host tools checked by install, e.g. ["java>=21"].
+requires: []
+# Candidate game install dirs, first existing wins; ~ and $VARS expand.
+game_dir: ['~/.local/share/Steam/steamapps/common/Counter-Strike Global Offensive']
+# Builds the bridge, run in this directory, e.g. ["./gradlew", "build"].
+# build: []
+# Copies built files into game_dir: one {from: bridge/build/libs/*.jar, to: mods/}, or a list.
+# install: {}
+# Starts game + bridge, run in this directory. Expands {port}, {game_dir}, {python}, {steam},
+# and {width} {height} from window. `vidyagym new --game` fills in the game's executable.
+launch: ['{python}', 'bridge/cs2_bridge.py', '--port', '{port}', '--game-dir', '{game_dir}', '--width', '{width}', '--height', '{height}']
+# Game window size (WIDTHxHEIGHT) for {width} and {height}; make(..., window="1920x1080") overrides.
+window: 1280x720
+# Size of the pixels observation (WIDTHxHEIGHT); VidyaGym scales its capture of the game window to
+# it. make(..., frame="640x360") overrides.
+frame: 128x128
+# How launch is started: a method from `vidyagym host methods <id>` (native, native-steam,
+# steam, proton, proton-steam), or auto for the recommended one.
+launch_via: native-steam
+port: 7777
+# Steam games: the app id (`vidyagym new --game` fills it in). Enables the *-steam methods,
+# which start Steam first and set SteamAppId, and steam, where the Steam client starts the game.
+steam_app: 730
+# Fingerprints proven compatible with this adapter. Leave unverified until qualification establishes
+# exact game/source/artifact identities.
+compatibility:
+  status: unverified
+# The game install, its Steam userdata, and settings_dirs are snapshotted before each launch and
+# restored after it. List here only paths under game_dir the game may keep changing, e.g. logs/*.
+game_writes: ['game/csgo/console.log', 'game/csgo/cfg/gamestate_integration_*.cfg', 'game/csgo/shadercache/*', 'game/bin/linuxsteamrt64/*.cache.blob']
+# settings_dirs: []
+# Seconds: game boot to bridge listening; longest reset; longest step (a slower step ends the
+# episode as step_timeout).
+ready_timeout_s: 180
+reset_timeout_s: 120
+step_timeout_s: 30
+# The decision clock (docs/REAL_TIME_STEPPING.md). The game always runs live. Real-time games:
+# step_hz decisions per second (the game's tick rate or less). Turn-based or animated games:
+# `until: ready`, so a step returns once the game accepts input again (one step, one decision).
+timing:
+  step_hz: 4
+  # speed: 1.0   # game-speed multiplier for training; requires the bridge to claim timescale
+  until: period
+# Continuous (Box) actions become Discrete choices of values; make(..., actions=...) overrides.
+# actions:
+#   bins: 11            # values per axis
+#   spacing: mu_law     # or uniform
+#   axes: {yaw: {bins: 15}, pitch: {bins: 7, low: -5, high: 5}}
+# Universal host keyboard + relative mouse (yaw/pitch) input (default when plugin omits
+# action_space). Declare `active_controls` so qualification verifies every control this game uses.
+# For turn-based/card/UI games with a custom action_space, set `mode: bridge`.
+input:
+  mode: host
+  active_controls: [w, a, s, d, space, r, mouse_left, yaw, pitch]
+  mouse_counts_per_deg: 39.3
+tasks:
+  aimbotz: Stationary respawning bots stand in front of the player on aim_botz's open floor; kill as many as possible before the time limit.
+# Known limitations, shown in README.md and INSTALLATION.md.
+notes: []
+# Extra "symptom": "fix" entries for INSTALLATION.md.
+troubleshooting: {}

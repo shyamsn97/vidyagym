@@ -1,0 +1,68 @@
+# vidyagym.yaml: read by `vidyagym install`, the launcher, and make(). Schema: `vidyagym schema`.
+id: ror2
+display_name: Risk of Rain 2
+# What the game binary is (windows | macos | linux | any); picks native or Proton.
+platform: windows
+# Host tools checked by install, e.g. ["java>=21"].
+requires: [dotnet]
+# Candidate game install dirs, first existing wins; ~ and $VARS expand.
+game_dir:
+  - ~/.local/share/Steam/steamapps/common/app_632360
+# Builds the bridge, run in this directory, e.g. ["./gradlew", "build"].
+build: [dotnet, build, bridge/VidyaGymBridge.csproj, -c, Release, -o, bridge/build, --nologo, -v, q]
+# Copies built files into game_dir: one {from: bridge/build/libs/*.jar, to: mods/}, or a list.
+install:
+  - {from: bridge/build/VidyaGymBridge.dll, to: BepInEx/plugins/vidyagym/}
+# Starts game + bridge, run in this directory. Expands {port}, {game_dir}, {python}, {steam},
+# and {width} {height} from window. `vidyagym new --game` fills in the game's executable.
+launch: ['{game_dir}/Risk of Rain 2.exe', -vidyagym-port, '{port}', -screen-fullscreen, '0', -screen-width, '{width}', -screen-height, '{height}', -window-mode, windowed]
+# Game window size (WIDTHxHEIGHT) for {width} and {height}; make(..., window="1920x1080") overrides.
+window: 1280x720
+# Size of the pixels observation (WIDTHxHEIGHT); VidyaGym scales its capture of the game window to
+# it. make(..., frame="640x360") overrides.
+frame: 128x128
+# How launch is started: a method from `vidyagym host methods <id>` (native, native-steam,
+# steam, proton, proton-steam), or auto for the recommended one.
+launch_via: proton-steam
+port: 7777
+# Steam games: the app id (`vidyagym new --game` fills it in). Enables the *-steam methods,
+# which start Steam first and set SteamAppId, and steam, where the Steam client starts the game.
+steam_app: 632360
+# Fingerprints proven compatible with this adapter. Leave unverified until qualification establishes
+# exact game/source/artifact identities.
+compatibility:
+  status: unverified
+# The game install, its Steam userdata, and settings_dirs are snapshotted before each launch and
+# restored after it. List here only paths under game_dir the game may keep changing, e.g. logs/*.
+game_writes: ['BepInEx/LogOutput.log', 'BepInEx/cache/*', 'BepInEx/config/*', 'shadercache/*', '*.cache.blob', 'Risk of Rain 2_Data/output_log.txt', 'Risk of Rain 2_Data/Plugins/*']
+# settings_dirs: []
+# Seconds: game boot to bridge listening; longest reset; longest step (a slower step ends the
+# episode as step_timeout).
+ready_timeout_s: 300
+reset_timeout_s: 120
+step_timeout_s: 30
+# The decision clock (docs/REAL_TIME_STEPPING.md). The game always runs live. Real-time games:
+# step_hz decisions per second (the game's tick rate or less). Turn-based or animated games:
+# `until: ready`, so a step returns once the game accepts input again (one step, one decision).
+timing:
+  step_hz: 10
+  # speed: 1.0   # game-speed multiplier for training; requires the bridge to claim timescale
+  until: period
+# Continuous (Box) actions become Discrete choices of values; make(..., actions=...) overrides.
+# actions:
+#   bins: 11            # values per axis
+#   spacing: mu_law     # or uniform
+#   axes: {yaw: {bins: 15}, pitch: {bins: 7, low: -5, high: 5}}
+# Universal host keyboard + relative mouse (yaw/pitch) input (default when plugin omits
+# action_space). Declare `active_controls` so qualification verifies every control this game uses.
+# For turn-based/card/UI games with a custom action_space, set `mode: bridge`.
+input:
+  mode: host
+  active_controls: [w, a, s, d, space, shift, mouse_left, mouse_right, yaw, pitch]
+  mouse_counts_per_deg: 15.0
+tasks:
+  survive: Kill every Lemurian spawned around you on Titanic Plains as Commando before they kill you.
+# Known limitations, shown in README.md and INSTALLATION.md.
+notes: []
+# Extra "symptom": "fix" entries for INSTALLATION.md.
+troubleshooting: {}

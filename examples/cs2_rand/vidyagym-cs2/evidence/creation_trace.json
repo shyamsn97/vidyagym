@@ -1,0 +1,634 @@
+{
+  "schema_version": 1,
+  "adapter_id": "cs2",
+  "build_run_id": "3a0bce7e4be6415cb160a5a13279ec26",
+  "prompt": "FRESH SESSION (context rollover): the previous session crossed the token budget and was closed cleanly. Existing workspace files are intact — do NOT redo already-passing work.\nCurrent measured progress:\nPackage: vidyagym-cs2 (sha=4020d06b5564c071)\nReady for verify: no\n  [pending] offline_tests\n  [failed ] bridge_check — cs2\n  [passed ] start_frame — ../.vidyagym/start_frame.png\n  [stale  ] timing_calibrated — cs2/aim write=True\n  [stale  ] smoke_run — cs2/aim (1 ep, max_steps=30)\nLast green snapshot: gate=bridge_check sha=75b8d2089d7c58b0\n\nBuild gate failed with:\nlive `vidyagym bridge check cs2` failed (exit 1):\nPASSED  connect: 127.0.0.1:7777\nPASSED  hello: cs2 aim_botz\nFAILED  reset: BridgeError: bridge error on 'reset': timeout waiting for 5 bots present (have 10)\nSKIPPED step_protocol: reset stage failed\nSKIPPED reset_fingerprint: reset stage failed\nBRIDGE FAILED\n\nnothing on 127.0.0.1:7777; launching cs2 (up to 180s)\ngame is up (instance 8520); it stays running for the next command\n\nFix the root cause in this same session:\n- For launch/reset/protocol/timing/control/validity failures: fix root cause, run `vidyagym install <pkg>`, offline `pytest -q -m 'not live'`, live `vidyagym bridge check <id>` until `BRIDGE OK`, then `vidyagym host stop --all`.\n- **Do NOT run `vidyagym qualify` inside repair** — the pipeline re-runs verification automatically as soon as you exit. Do NOT delete `evidence/runs/` files.\n",
+  "harness": "claude",
+  "created_at": "2026-12-04T05:16:17+0000",
+  "updated_at": "2026-12-04T05:49:12+0000",
+  "vidyagym_version": "0.1.0a0",
+  "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525",
+  "source_fingerprint": {
+    "schema_version": 1,
+    "sha256": "f28ed980caaebda31fdca93a93fffc9ec2e50f5622f2a53bb05ec60d34d8955c",
+    "files": [
+      {
+        "path": "bridge/launcher.py",
+        "sha256": "acbe58942fcbcf61ff0015a62b7246ea417e376b74b1f51ba8e7746d2be7ee06",
+        "size": 13060
+      },
+      {
+        "path": "bridge/pack_vjs.py",
+        "sha256": "bb4df2ee2e1a6f25e19c1e504d2c896064242456ae3a232ec013d2c25e8406c5",
+        "size": 543
+      },
+      {
+        "path": "bridge/vscripts/cs2_bridge.js",
+        "sha256": "71b4973c235d0f8b884443f922f03d591065f0f7bdd475a59b6c915afe92cade",
+        "size": 6862
+      },
+      {
+        "path": "pyproject.toml",
+        "sha256": "51603eb535b96c11bc69eaac5108c5c0fe8091518a20e18b3d1781d4bd2a258b",
+        "size": 512
+      },
+      {
+        "path": "src/vidyagym_cs2/__init__.py",
+        "sha256": "d2f844fa65cc88742af53eaad0944922d01b9b5598d1071b226e1410324ff7d6",
+        "size": 36
+      },
+      {
+        "path": "src/vidyagym_cs2/plugin.py",
+        "sha256": "9350d0e8266411aad159c103df6bc9aa95bdee787b63fc74d9f8e5e74343f10e",
+        "size": 1766
+      },
+      {
+        "path": "src/vidyagym_cs2/tasks.py",
+        "sha256": "7c4862949b1a89445ce5e10ee92bc4a002af585b8dc0cb4bb1b879cfb6167e61",
+        "size": 6338
+      },
+      {
+        "path": "src/vidyagym_cs2/teacher.py",
+        "sha256": "1fea90e717698930167b4d5df1f11b4ffcd78f39349311971891f6fd41c1b8e6",
+        "size": 3327
+      },
+      {
+        "path": "tests/test_live.py",
+        "sha256": "d265addbb97c30281b450e79c96d98491cda066cd50593b7f2dd66c9aee451f5",
+        "size": 869
+      },
+      {
+        "path": "tests/test_tasks.py",
+        "sha256": "7ac71d6ac0872308ccb3e30d07e4cfbd7c05d51b3c39c87dbe7695803f353dce",
+        "size": 3386
+      },
+      {
+        "path": "vidyagym.yaml",
+        "sha256": "45a17e079a09db1563fbb038591a25138ae214958c92ade630415330d8c392b0",
+        "size": 3799
+      }
+    ],
+    "vidyagym_version": "0.1.0a0",
+    "vendor_version": "0.2.0",
+    "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525"
+  },
+  "game_fingerprint": {
+    "schema_version": 1,
+    "sha256": "903dc99dc871e15a8bcbc120e6c3d2c4bea95e052ccdcadec74627a32cec82b3",
+    "platform": "linux",
+    "steam_app": 730,
+    "steam_build_id": "0",
+    "executable": {
+      "path": "game/bin/linuxsteamrt64/cs2",
+      "sha256": "a8a299b270218ffc4cfb83eaa6c2037df5837e3bbd93f541801babf33ff5ef13",
+      "size": 155548
+    },
+    "managed_assemblies": []
+  },
+  "steps": [
+    {
+      "stage": "scaffold",
+      "timestamp": "2026-12-04T05:16:17+0000",
+      "ok": true,
+      "summary": "scaffolded cs2 (platform=linux, task=aim)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-04T05:16:49+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{game_dir}/game/bin/linuxsteamrt64/cs2",
+        "-insecure",
+        "-novid",
+        "-windowed",
+        "-w",
+        "{width}",
+        "-h",
+        "{height}",
+        "-netconport",
+        "2121",
+        "-condebug",
+        "+sv_cheats",
+        "1",
+        "+host_workshop_map",
+        "3070244462"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:16:49+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:18:54+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 2)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T05:24:57+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "python3",
+        "bridge/pack_vjs.py",
+        "bridge/vscripts/cs2_bridge.js",
+        "bridge/build/b_sky_changer.vjs_c"
+      ],
+      "duration_s": 0.046,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "400ff6f3e9810da14f52217e1172bb8168a78e444ff78294676f2a7620a02d75",
+          "size": 6303
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:24:58+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 3)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "400ff6f3e9810da14f52217e1172bb8168a78e444ff78294676f2a7620a02d75",
+          "size": 6303
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T05:27:32+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "python3",
+        "bridge/pack_vjs.py",
+        "bridge/vscripts/cs2_bridge.js",
+        "bridge/build/b_sky_changer.vjs_c"
+      ],
+      "duration_s": 0.047,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "400ff6f3e9810da14f52217e1172bb8168a78e444ff78294676f2a7620a02d75",
+          "size": 6303
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:27:33+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 4)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "400ff6f3e9810da14f52217e1172bb8168a78e444ff78294676f2a7620a02d75",
+          "size": 6303
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T05:30:23+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "python3",
+        "bridge/pack_vjs.py",
+        "bridge/vscripts/cs2_bridge.js",
+        "bridge/build/b_sky_changer.vjs_c"
+      ],
+      "duration_s": 0.046,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "63e72292e3507cd17a84fb60ff221067fa2cb53ed6cf1b040b7a5001587df676",
+          "size": 6393
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:30:23+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 5)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "63e72292e3507cd17a84fb60ff221067fa2cb53ed6cf1b040b7a5001587df676",
+          "size": 6393
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T05:31:34+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "python3",
+        "bridge/pack_vjs.py",
+        "bridge/vscripts/cs2_bridge.js",
+        "bridge/build/b_sky_changer.vjs_c"
+      ],
+      "duration_s": 0.045,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "63e72292e3507cd17a84fb60ff221067fa2cb53ed6cf1b040b7a5001587df676",
+          "size": 6393
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:31:34+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 6)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "63e72292e3507cd17a84fb60ff221067fa2cb53ed6cf1b040b7a5001587df676",
+          "size": 6393
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T05:32:17+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "python3",
+        "bridge/pack_vjs.py",
+        "bridge/vscripts/cs2_bridge.js",
+        "bridge/build/b_sky_changer.vjs_c"
+      ],
+      "duration_s": 0.045,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "63e72292e3507cd17a84fb60ff221067fa2cb53ed6cf1b040b7a5001587df676",
+          "size": 6393
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:32:18+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 7)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "63e72292e3507cd17a84fb60ff221067fa2cb53ed6cf1b040b7a5001587df676",
+          "size": 6393
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T05:33:07+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "python3",
+        "bridge/pack_vjs.py",
+        "bridge/vscripts/cs2_bridge.js",
+        "bridge/build/b_sky_changer.vjs_c"
+      ],
+      "duration_s": 0.048,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "60a60a6a21b2fed47bb5d9fcbbda01af378a576e70e34601e39ce97e56e88f39",
+          "size": 6524
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:33:07+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 8)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "60a60a6a21b2fed47bb5d9fcbbda01af378a576e70e34601e39ce97e56e88f39",
+          "size": 6524
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T05:35:38+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "python3",
+        "bridge/pack_vjs.py",
+        "bridge/vscripts/cs2_bridge.js",
+        "bridge/build/b_sky_changer.vjs_c"
+      ],
+      "duration_s": 0.048,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "1130e3d46b4c8567921310754ea0bbcec96a5a91818635951246b085e2a5781e",
+          "size": 6890
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:35:38+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 9)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "1130e3d46b4c8567921310754ea0bbcec96a5a91818635951246b085e2a5781e",
+          "size": 6890
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T05:40:59+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "python3",
+        "bridge/pack_vjs.py",
+        "bridge/vscripts/cs2_bridge.js",
+        "bridge/build/b_sky_changer.vjs_c"
+      ],
+      "duration_s": 0.049,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "1130e3d46b4c8567921310754ea0bbcec96a5a91818635951246b085e2a5781e",
+          "size": 6890
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:41:07+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 10)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "1130e3d46b4c8567921310754ea0bbcec96a5a91818635951246b085e2a5781e",
+          "size": 6890
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "commit",
+      "timestamp": "2026-12-04T05:43:49+0000",
+      "ok": true,
+      "summary": "committed provisional install generation 10",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T05:43:52+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "python3",
+        "bridge/pack_vjs.py",
+        "bridge/vscripts/cs2_bridge.js",
+        "bridge/build/b_sky_changer.vjs_c"
+      ],
+      "duration_s": 0.052,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "1130e3d46b4c8567921310754ea0bbcec96a5a91818635951246b085e2a5781e",
+          "size": 6890
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:43:52+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (committed, gen 11)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "1130e3d46b4c8567921310754ea0bbcec96a5a91818635951246b085e2a5781e",
+          "size": 6890
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T05:45:31+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "python3",
+        "bridge/pack_vjs.py",
+        "bridge/vscripts/cs2_bridge.js",
+        "bridge/build/b_sky_changer.vjs_c"
+      ],
+      "duration_s": 0.047,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "1130e3d46b4c8567921310754ea0bbcec96a5a91818635951246b085e2a5781e",
+          "size": 6890
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-04T05:45:38+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{python}",
+        "bridge/launcher.py",
+        "--port",
+        "{port}",
+        "--game-dir",
+        "{game_dir}",
+        "--width",
+        "{width}",
+        "--height",
+        "{height}",
+        "--map",
+        "aim_botz"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:45:38+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 12)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "1130e3d46b4c8567921310754ea0bbcec96a5a91818635951246b085e2a5781e",
+          "size": 6890
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T05:48:11+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "python3",
+        "bridge/pack_vjs.py",
+        "bridge/vscripts/cs2_bridge.js",
+        "bridge/build/b_sky_changer.vjs_c"
+      ],
+      "duration_s": 0.044,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "1130e3d46b4c8567921310754ea0bbcec96a5a91818635951246b085e2a5781e",
+          "size": 6890
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:48:12+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 13)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "1130e3d46b4c8567921310754ea0bbcec96a5a91818635951246b085e2a5781e",
+          "size": 6890
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "commit",
+      "timestamp": "2026-12-04T05:49:09+0000",
+      "ok": true,
+      "summary": "committed provisional install generation 13",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "build",
+      "timestamp": "2026-12-04T05:49:11+0000",
+      "ok": true,
+      "summary": "built 1 bridge artifact(s)",
+      "command": [
+        "python3",
+        "bridge/pack_vjs.py",
+        "bridge/vscripts/cs2_bridge.js",
+        "bridge/build/b_sky_changer.vjs_c"
+      ],
+      "duration_s": 0.047,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "1130e3d46b4c8567921310754ea0bbcec96a5a91818635951246b085e2a5781e",
+          "size": 6890
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-04T05:49:12+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (committed, gen 14)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/build/b_sky_changer.vjs_c",
+          "sha256": "1130e3d46b4c8567921310754ea0bbcec96a5a91818635951246b085e2a5781e",
+          "size": 6890
+        }
+      ],
+      "error": null
+    }
+  ],
+  "qualification_reports": {}
+}

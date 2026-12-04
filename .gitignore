@@ -59,6 +59,7 @@ mlruns/*
 */**/cov-report/*
 */**/gradio_cached_examples/*
 docs/internal/*
+internal/
 
 # VidyaGym local artifacts & recorded runs/traces
 .vidyagym/

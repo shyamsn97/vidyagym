@@ -76,6 +76,111 @@ class _Evidence:
     noop_action: Any = None
     verified: list[Any] = field(default_factory=list)
     """`trace verify` of each run's recorded trace (None for runs with a problem)."""
+    teacher: list[Episode] = field(default_factory=list)
+    teacher_error: str | None = None
+
+
+def _try_load_package_teacher(env: VidyaEnv) -> tuple[Callable[..., Any] | None, str | None]:
+    """Best-effort discovery of `<pkg>.teacher` for the environment's plugin package."""
+    core = env.unwrapped
+    plugin_mod = getattr(type(getattr(core, "task", None)), "__module__", "")
+    if not plugin_mod or "." not in plugin_mod:
+        return None, None
+    pkg_root = plugin_mod.rsplit(".", 1)[0]
+    teacher_mod_name = f"{pkg_root}.teacher"
+    import importlib
+
+    try:
+        importlib.import_module(teacher_mod_name)
+    except ModuleNotFoundError:
+        return None, None
+    except Exception as exc:
+        return None, f"failed importing {teacher_mod_name}: {type(exc).__name__}: {exc}"
+
+    try:
+        from vidyagym.train.bc import load_teacher
+
+        return load_teacher(teacher_mod_name, getattr(core, "id", ""), env), None
+    except Exception as exc:
+        return None, f"failed loading {teacher_mod_name}: {type(exc).__name__}: {exc}"
+
+
+def _run_teacher_episodes(
+    env: VidyaEnv,
+    teacher_fn: Callable[..., Any],
+    *,
+    episodes: int,
+    seed: int,
+    cap: int,
+) -> list[Episode]:
+    """Run `teacher_fn` directly on `env` (encoding continuous actions via action_map if needed)."""
+    from collections.abc import Mapping
+
+    amap = getattr(env, "action_map", None)
+    results: list[Episode] = []
+    for i in range(max(1, episodes)):
+        ep_seed = seed + i
+        obs, info = env.reset(seed=ep_seed)
+        if hasattr(teacher_fn, "reset"):
+            try:
+                teacher_fn.reset()  # type: ignore[attr-defined]
+            except TypeError:
+                teacher_fn.reset(info)  # type: ignore[attr-defined]
+        rewards: list[float] = []
+        progress: list[float] = []
+        term_totals: dict[str, float] = {}
+        term_hits: dict[str, int] = {}
+        ep_terminated = False
+        ep_truncated = False
+        success = False
+        err: str | None = None
+        try:
+            for _ in range(cap):
+                raw_act = teacher_fn(obs, info if isinstance(info, Mapping) else {}, env.unwrapped)
+                act = raw_act
+                if (
+                    isinstance(raw_act, Mapping)
+                    and amap is not None
+                    and hasattr(amap, "encode")
+                    and any(isinstance(v, (float, np.floating)) for v in raw_act.values())
+                ):
+                    try:
+                        act = amap.encode(raw_act)
+                    except Exception:
+                        act = raw_act
+                obs, reward, terminated, truncated, info = env.step(act)
+                rewards.append(float(reward))
+                if isinstance(info, Mapping):
+                    if "progress" in info:
+                        progress.append(float(info["progress"]))
+                    if info.get("success"):
+                        success = True
+                    for k, v in (info.get("reward_terms") or {}).items():
+                        fv = float(v)
+                        term_totals[k] = term_totals.get(k, 0.0) + fv
+                        if fv != 0.0:
+                            term_hits[k] = term_hits.get(k, 0) + 1
+                if terminated or truncated:
+                    ep_terminated = bool(terminated)
+                    ep_truncated = bool(truncated)
+                    break
+        except Exception as exc:
+            err = f"{type(exc).__name__}: {exc}"
+        results.append(
+            Episode(
+                seed=ep_seed,
+                policy="teacher",
+                rewards=rewards,
+                progress=progress,
+                terminated=ep_terminated,
+                truncated=ep_truncated,
+                success=success,
+                error=err,
+                reward_term_totals=term_totals,
+                reward_term_hits=term_hits,
+            )
+        )
+    return results
 
 
 def _has_candidate_win(runs: Sequence[dict[str, Any]], verified: Sequence[Any]) -> bool:
@@ -174,12 +279,35 @@ def _collect(
         [round(r.ret, 3) for r in random_runs],
         rate,
     )
+    teacher_fn, teacher_err = _try_load_package_teacher(env)
+    teacher_runs: list[Episode] = []
+    if teacher_fn is not None:
+        t_eps = 2 if is_slow_realtime else min(3, max(1, config.episodes))
+        teacher_runs = _run_teacher_episodes(
+            env, teacher_fn, episodes=t_eps, seed=config.seed + 500, cap=cap
+        )
+        log.info(
+            "teacher play: %d episodes, returns %s",
+            len(teacher_runs),
+            [round(r.ret, 3) for r in teacher_runs],
+        )
+
     deterministic = core.capabilities.deterministic
     replayed = [
         replay(env, record) if deterministic and "problem" not in record else None
         for record in runs
     ]
-    return _Evidence(noop, random_runs, list(runs), replayed, rate, noop_wire, verified)
+    return _Evidence(
+        noop,
+        random_runs,
+        list(runs),
+        replayed,
+        rate,
+        noop_wire,
+        verified,
+        teacher=teacher_runs,
+        teacher_error=teacher_err,
+    )
 
 
 class TaskValidity(CheckSuite):
@@ -274,6 +402,29 @@ class TaskValidity(CheckSuite):
                     f"episode did not end within {len(run.rewards)} steps (seed {run.seed}); "
                     "set max_steps"
                 )
+        random_mean = float(np.mean([r.ret for r in ev.random]))
+
+        # When a package provides `teacher.py`, verify solvability directly: teacher > random & > 0.
+        if ev.teacher_error:
+            raise Fail(f"package teacher.py failed to load: {ev.teacher_error}")
+        if ev.teacher:
+            for run in ev.teacher:
+                if not all(math.isfinite(v) for v in run.rewards + run.progress):
+                    raise Fail(f"teacher episode produced non-finite reward (seed {run.seed})")
+                if run.error:
+                    raise Fail(f"teacher episode errored (seed {run.seed}): {run.error}")
+            teacher_mean = float(np.mean([r.ret for r in ev.teacher]))
+            if teacher_mean <= 0.0 or teacher_mean <= random_mean:
+                raise Fail(
+                    f"teacher did not beat random with positive reward "
+                    f"(teacher_mean={teacher_mean:.4g}, random_mean={random_mean:.4g})"
+                )
+            return {
+                "random_mean_return": random_mean,
+                "teacher_mean_return": teacher_mean,
+                "steps_per_s": ev.steps_per_s,
+            }
+
         if len(set(rewards)) < 2:
             raise Fail(f"reward is constant ({rewards[0]:.4g}) under random play")
         has_positive_random = any(r > 0.0 for r in rewards) or any(
@@ -294,12 +445,11 @@ class TaskValidity(CheckSuite):
             detail = (
                 f"no positive reward occurred across random play or recorded runs "
                 f"(max step reward {max(rewards):.4g}; non-zero terms: {fired or ['none']}); "
-                "negative penalties/costs alone do not verify reward mechanics — verify positive "
-                "progress/hit/win events fire or record a successful run with `vidyagym play`"
+                "add a scripted teacher (`src/<pkg>/teacher.py`) or verify positive task events fire"
             )
             raise Fail(detail)
         return {
-            "random_mean_return": float(np.mean([r.ret for r in ev.random])),
+            "random_mean_return": random_mean,
             "steps_per_s": ev.steps_per_s,
         }
 

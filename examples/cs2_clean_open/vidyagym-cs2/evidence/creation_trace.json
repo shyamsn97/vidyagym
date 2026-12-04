@@ -1,0 +1,346 @@
+{
+  "schema_version": 1,
+  "adapter_id": "cs2",
+  "build_run_id": "386ed926d9fc4decbae66fac038e4401",
+  "prompt": "FRESH SESSION (context rollover): the previous session crossed the token budget and was closed cleanly. Existing workspace files are intact — do NOT redo already-passing work.\nCurrent measured progress:\nPackage: vidyagym-cs2 (sha=469eb7be95ddac1f)\nReady for verify: no\n  [pending] offline_tests\n  [passed ] bridge_check — cs2\n  [stale  ] start_frame — ../.vidyagym/start_frame.png\n  [stale  ] timing_calibrated — cs2/aim write=True\n  [stale  ] smoke_run — cs2/aim (1 ep, max_steps=30)\nLast green snapshot: gate=bridge_check sha=469eb7be95ddac1f\n\nCold-boot qualification (`vidyagym qualify`) failed with:\nStatic bridge/task wiring check failed:\n- bridge/cs2_bridge.py:178: variable 'want_map' is assigned in reset() but never used (dead option or unwired logic)\n- bridge/cs2_bridge.py:179: variable 'cur' is assigned in reset() but never used (dead option or unwired logic)\n\nFix the root cause in this same session:\n- For launch/reset/protocol/timing/control/validity failures: fix root cause, run `vidyagym install <pkg>`, offline `pytest -q -m 'not live'`, live `vidyagym bridge check <id>` until `BRIDGE OK`, then `vidyagym host stop --all`.\n- **Do NOT run `vidyagym qualify` inside repair** — the pipeline re-runs verification automatically as soon as you exit. Do NOT delete `evidence/runs/` files.\n",
+  "harness": "claude",
+  "created_at": "2026-12-03T22:10:09+0000",
+  "updated_at": "2026-12-03T22:38:20+0000",
+  "vidyagym_version": "0.1.0a0",
+  "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525",
+  "source_fingerprint": {
+    "schema_version": 1,
+    "sha256": "f5dec58a9a32d3ddccdfff4c12858d4af024b88d2b3d25d9f5a0182fdcdcf508",
+    "files": [
+      {
+        "path": "bridge/cs2_bridge.py",
+        "sha256": "d51c36729ec0341981eba3e7d21edd8f766bb5ec6abed175631468f910bb6118",
+        "size": 14568
+      },
+      {
+        "path": "bridge/gamestate_integration_vidyagym.cfg",
+        "sha256": "5b28fdda53e04bd501c3b5815b63f717d2cca1958b1f3b407330cc686631bb03",
+        "size": 311
+      },
+      {
+        "path": "pyproject.toml",
+        "sha256": "51603eb535b96c11bc69eaac5108c5c0fe8091518a20e18b3d1781d4bd2a258b",
+        "size": 512
+      },
+      {
+        "path": "src/vidyagym_cs2/__init__.py",
+        "sha256": "d2f844fa65cc88742af53eaad0944922d01b9b5598d1071b226e1410324ff7d6",
+        "size": 36
+      },
+      {
+        "path": "src/vidyagym_cs2/plugin.py",
+        "sha256": "4d434c62d9a669f301f65a30ef0d5bc1ae4a3297704011829b9fe480f0daf87b",
+        "size": 967
+      },
+      {
+        "path": "src/vidyagym_cs2/tasks.py",
+        "sha256": "6ee155c4065571d17dd780de7b80a9a8dcad29e3abcf32437259bec944beed76",
+        "size": 6542
+      },
+      {
+        "path": "src/vidyagym_cs2/teacher.py",
+        "sha256": "c01566e40a407e62371d21746f69e5caf94abdde4c496fcb47df62612a3550e4",
+        "size": 2292
+      },
+      {
+        "path": "tests/test_live.py",
+        "sha256": "d265addbb97c30281b450e79c96d98491cda066cd50593b7f2dd66c9aee451f5",
+        "size": 869
+      },
+      {
+        "path": "tests/test_tasks.py",
+        "sha256": "5037ae4584f5f5db3dfc80ff135ee9eb327de61364e6d4639e0421b6592e5d98",
+        "size": 2880
+      },
+      {
+        "path": "vidyagym.yaml",
+        "sha256": "560aafe909e9a102a8f146273d09b820a630e25f2026c62e33344ff13dc71179",
+        "size": 3585
+      }
+    ],
+    "vidyagym_version": "0.1.0a0",
+    "vendor_version": "0.2.0",
+    "vendor_revision": "a34eae75732d7fd5e7810abde188063e72829525"
+  },
+  "game_fingerprint": {
+    "schema_version": 1,
+    "sha256": "903dc99dc871e15a8bcbc120e6c3d2c4bea95e052ccdcadec74627a32cec82b3",
+    "platform": "linux",
+    "steam_app": 730,
+    "steam_build_id": "0",
+    "executable": {
+      "path": "game/bin/linuxsteamrt64/cs2",
+      "sha256": "a8a299b270218ffc4cfb83eaa6c2037df5837e3bbd93f541801babf33ff5ef13",
+      "size": 155548
+    },
+    "managed_assemblies": []
+  },
+  "steps": [
+    {
+      "stage": "scaffold",
+      "timestamp": "2026-12-03T22:10:09+0000",
+      "ok": true,
+      "summary": "scaffolded cs2 (platform=linux, task=aim)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-03T22:10:45+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{python}",
+        "bridge/cs2_bridge.py",
+        "{port}",
+        "{game_dir}"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:10:45+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:13:27+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 2)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:14:26+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 3)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:15:46+0000",
+      "ok": true,
+      "summary": "attached 0 mod file(s) (provisional, gen 4)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:20:32+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 5)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gamestate_integration_vidyagym.cfg",
+          "sha256": "5b28fdda53e04bd501c3b5815b63f717d2cca1958b1f3b407330cc686631bb03",
+          "size": 311
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:23:03+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 6)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gamestate_integration_vidyagym.cfg",
+          "sha256": "5b28fdda53e04bd501c3b5815b63f717d2cca1958b1f3b407330cc686631bb03",
+          "size": 311
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:24:11+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 7)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gamestate_integration_vidyagym.cfg",
+          "sha256": "5b28fdda53e04bd501c3b5815b63f717d2cca1958b1f3b407330cc686631bb03",
+          "size": 311
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:25:18+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 8)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gamestate_integration_vidyagym.cfg",
+          "sha256": "5b28fdda53e04bd501c3b5815b63f717d2cca1958b1f3b407330cc686631bb03",
+          "size": 311
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:26:12+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 9)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gamestate_integration_vidyagym.cfg",
+          "sha256": "5b28fdda53e04bd501c3b5815b63f717d2cca1958b1f3b407330cc686631bb03",
+          "size": 311
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:27:17+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 10)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gamestate_integration_vidyagym.cfg",
+          "sha256": "5b28fdda53e04bd501c3b5815b63f717d2cca1958b1f3b407330cc686631bb03",
+          "size": 311
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:35:03+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 11)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gamestate_integration_vidyagym.cfg",
+          "sha256": "5b28fdda53e04bd501c3b5815b63f717d2cca1958b1f3b407330cc686631bb03",
+          "size": 311
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:35:05+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 12)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gamestate_integration_vidyagym.cfg",
+          "sha256": "5b28fdda53e04bd501c3b5815b63f717d2cca1958b1f3b407330cc686631bb03",
+          "size": 311
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "rollback",
+      "timestamp": "2026-12-03T22:35:45+0000",
+      "ok": false,
+      "summary": "rolled back provisional install (budget_exhausted: timed out after 1560s)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": "budget_exhausted: timed out after 1560s"
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:35:47+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (committed, gen 1)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gamestate_integration_vidyagym.cfg",
+          "sha256": "5b28fdda53e04bd501c3b5815b63f717d2cca1958b1f3b407330cc686631bb03",
+          "size": 311
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "preflight",
+      "timestamp": "2026-12-03T22:37:15+0000",
+      "ok": true,
+      "summary": "vanilla preflight launched and stopped cleanly",
+      "command": [
+        "{python}",
+        "bridge/cs2_bridge.py",
+        "{port}",
+        "{game_dir}"
+      ],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    },
+    {
+      "stage": "attach",
+      "timestamp": "2026-12-03T22:37:15+0000",
+      "ok": true,
+      "summary": "attached 1 mod file(s) (provisional, gen 2)",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [
+        {
+          "path": "bridge/gamestate_integration_vidyagym.cfg",
+          "sha256": "5b28fdda53e04bd501c3b5815b63f717d2cca1958b1f3b407330cc686631bb03",
+          "size": 311
+        }
+      ],
+      "error": null
+    },
+    {
+      "stage": "commit",
+      "timestamp": "2026-12-03T22:38:20+0000",
+      "ok": true,
+      "summary": "committed provisional install generation 2",
+      "command": [],
+      "duration_s": null,
+      "artifacts": [],
+      "error": null
+    }
+  ],
+  "qualification_reports": {}
+}

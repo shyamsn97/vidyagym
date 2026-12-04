@@ -7,8 +7,8 @@ from typing import Any
 
 from vidyagym.schemas import GameEvent
 
-EVENT_TOLERANCE_S = 0.005
-"""Slack for event times derived from a round trip's midpoint."""
+EVENT_TOLERANCE_S = 1.0
+"""Slack for async game event delivery (console/HTTP/IPC streams) across step boundaries."""
 
 
 class OrderingViolation(ValueError):
