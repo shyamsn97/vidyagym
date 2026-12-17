@@ -1,0 +1,18 @@
+# Budget Modal L4 GPU config (~$0.80/hr) for Waypoint-1.5 + LoRA + TAEHV 1.5 + SCWM world models.
+extends: modal-l4-dev.yaml
+name: ror2-wm-l4
+accelerators: L4:1
+
+autostop:
+  idle_minutes: 30
+  down: true
+
+pip:
+  - "taehv @ https://github.com/madebyollin/taehv/archive/main.zip"
+  - safetensors
+  - wandb
+
+bootstrap:
+  vidyagym:
+    mode: local
+    extras: [train, wm]

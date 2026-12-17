@@ -1,18 +1,15 @@
-"""Single top-level Python interface for VidyaGym's four core operations:
+"""Top-level Python interface for VidyaGym's three core operations:
 
     import vidyagym
 
-    # 1. Build or modify an environment from a plain-English goal (one gated path)
-    state = vidyagym.build("Build a CS2 dust2 long peek task", workspace="./my-env")
+    # 1. Verify an environment package (structural + timing + validity + solvability)
+    report = vidyagym.qualify("cs2/dust2_5v5")
 
-    # 2. Verify an environment package (structural + timing + validity + solvability)
-    report = vidyagym.qualify("cs2/dust2_long")
+    # 2. Play a policy and record verified runs into evidence/runs/
+    paths = vidyagym.play("cs2/dust2_5v5", policy="policies/baseline.py:make_policy")
 
-    # 3. Play a policy and record verified runs into evidence/runs/
-    paths = vidyagym.play("cs2/dust2_long", policy="policies/baseline.py:make_policy")
-
-    # 4. Run as a standard Gymnasium environment
-    env = vidyagym.make("cs2/dust2_long")
+    # 3. Run as a standard Gymnasium environment
+    env = vidyagym.make("cs2/dust2_5v5")
 """
 
 from __future__ import annotations
@@ -26,68 +23,6 @@ from typing import Any
 from vidyagym.gym.api import make
 
 
-def build(
-    prompt: str = "",
-    workspace: str | os.PathLike[str] = ".",
-    *,
-    harness: str = "claude",
-    workflow: str | Path | None = None,
-    resume: bool = False,
-    from_stage: str | None = None,
-    pause_after: str | None = None,
-    max_repairs: int = 3,
-    require_solvable: bool = False,
-    audit: bool = True,
-    max_budget_usd: float | None = None,
-    timeout_s: float | None = None,
-    sandbox: bool = False,
-    log: Callable[[str], None] | None = None,
-) -> Any:
-    """Build or modify an environment in `workspace` through the single gated pipeline.
-
-    Runs `build -> verify -> audit -> package` (auto-detecting fresh build vs modify/extend
-    when a `vidyagym-<id>/` package already exists in `workspace`), with checkpoints and
-    bounded same-session repair. Pass `audit=False` to skip the fresh-context visual critic.
-    """
-    from vidyagym.builder.harnesses import get_harness
-    from vidyagym.builder.pipeline import (
-        StagedBuildPipeline,
-        load_workflow,
-        resolve_step_alias,
-    )
-
-    root = Path(workspace).expanduser().resolve()
-    selected = get_harness(harness)
-    wf_spec = load_workflow(workflow, workspace=root)
-    step_ids = wf_spec.step_ids()
-    resolved_from = resolve_step_alias(from_stage, wf_spec)
-    resolved_pause = resolve_step_alias(pause_after, wf_spec)
-    for name, value in (("from_stage", resolved_from), ("pause_after", resolved_pause)):
-        if value is not None and value not in step_ids:
-            raise ValueError(f"{name} must be one of {', '.join(step_ids)}, got {value!r}")
-    if not resume and not prompt.strip():
-        raise ValueError("pass a prompt, or pass resume=True to continue a previous build")
-
-    pipeline = StagedBuildPipeline(
-        root,
-        harness=selected.name,
-        sandbox=sandbox,
-        max_budget_usd=max_budget_usd,
-        timeout_s=timeout_s,
-        require_solvable=require_solvable,
-        audit=audit,
-        max_repairs=max_repairs,
-        workflow=wf_spec,
-        log=log,
-    )
-    return pipeline.run(
-        prompt,
-        from_stage=resolved_from,
-        pause_after=resolved_pause,
-        resume=resume,
-    )
-
-
 def qualify(
     environment: str,
     *,
@@ -97,10 +32,13 @@ def qualify(
     runs: str | os.PathLike[str] | None = None,
     validity: bool = True,
     require_solvable: bool = False,
+    require_timescale: bool = False,
     only: Sequence[str] | None = None,
     fault: str | None = None,
     options: Mapping[str, Any] | None = None,
     on_progress: Callable[[str], None] | None = None,
+    forensics_out: str | os.PathLike[str] | None = None,
+    require_media: bool = False,
 ) -> Any:
     """Run deterministic structural, timing, validity, and solvability checks on `environment`."""
     from vidyagym.gym.api import split_env_id
@@ -112,6 +50,7 @@ def qualify(
     parsed_options = dict(options or {})
     output_path = Path(output) if output is not None else None
     runs_path = Path(runs) if runs is not None else None
+    forensics_path = Path(forensics_out) if forensics_out is not None else None
     adapter_id, task_name = split_env_id(environment, None)
     found_bundle: EnvBundle | None = None
     try:
@@ -139,10 +78,13 @@ def qualify(
         runs=runs_path,
         validity=validity,
         require_solvable=require_solvable,
+        require_timescale=require_timescale,
         options=parsed_options,
         on_progress=on_progress,
         identity=identity,
         only=list(only) if only else None,
+        forensics_out=forensics_path,
+        require_media=require_media,
     )
     if found_bundle is not None:
         selected_task = task_name or report.task
@@ -197,4 +139,86 @@ def play(
     )
 
 
-__all__ = ["build", "make", "play", "qualify"]
+def verify(
+    directory: str | os.PathLike[str] = ".",
+    *,
+    task: str | None = None,
+    install_pkg: bool = True,
+    clean_build: bool = True,
+    forensics: bool = True,
+    require_media: bool = False,
+    require_solvable: bool = False,
+    require_timescale: bool = False,
+    options: Mapping[str, Any] | None = None,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    """Single-boot verification gate: cold install -> qualify + forensics -> package check."""
+    from vidyagym.checks import report_json
+    from vidyagym.package.check import check_package
+    from vidyagym.package.install import install as do_install
+    from vidyagym.package.manifest import load_manifest
+
+    if require_media and not forensics:
+        raise ValueError("require_media requires forensics")
+    root = Path(directory).expanduser().resolve()
+    manifest = load_manifest(root)
+    install_result: dict[str, Any] | None = None
+    if install_pkg:
+        if on_progress is not None:
+            mode = "cold clean-cache build" if clean_build else "warm install"
+            on_progress(f"[verify] installing {manifest.id} from {root} ({mode})")
+        install_result = do_install(root, clean_build=clean_build)
+
+    tasks = [task] if task else sorted(manifest.tasks)
+    merged_options: dict[str, Any] = dict(manifest.verify_options or {})
+    for key, val in (options or {}).items():
+        if isinstance(val, Mapping) and isinstance(merged_options.get(key), Mapping):
+            merged_options[key] = {**merged_options[key], **val}
+        else:
+            merged_options[key] = val
+    qual_reports: dict[str, Any] = {}
+    all_qual_passed = True
+    for task_id in tasks:
+        env_id = f"{manifest.id}/{task_id}"
+        qual_out = root / "evidence" / "qualification" / f"{task_id}.json"
+        forensics_dir = (
+            (
+                root / "evidence" / "forensics"
+                if len(manifest.tasks) == 1
+                else root / "evidence" / "forensics" / task_id
+            )
+            if forensics
+            else None
+        )
+        if on_progress is not None:
+            on_progress(f"[verify] qualifying {env_id} (recording={forensics})")
+        rep = qualify(
+            env_id,
+            output=qual_out,
+            require_solvable=require_solvable,
+            require_timescale=require_timescale,
+            options=merged_options or None,
+            on_progress=on_progress,
+            forensics_out=forensics_dir,
+            require_media=require_media,
+        )
+        qual_reports[task_id] = report_json(rep)
+        if not rep.passed:
+            all_qual_passed = False
+
+    if on_progress is not None:
+        on_progress(f"[verify] running package check on {root}")
+    pkg_report = check_package(root, require_qualification=True)
+    ok = bool(all_qual_passed and pkg_report.passed)
+    return {
+        "ok": ok,
+        "package": str(root),
+        "id": manifest.id,
+        "tasks": tasks,
+        "install": install_result,
+        "qualification": qual_reports,
+        "package_check": report_json(pkg_report),
+    }
+
+
+__all__ = ["make", "play", "qualify", "verify"]

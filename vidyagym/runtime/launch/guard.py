@@ -61,6 +61,8 @@ def protected_dirs(
 
 IMMUTABLE_ASSET_SUFFIXES = {
     ".vpk", ".pak", ".uasset", ".umap", ".uexp", ".ubulk",
+    ".bundle", ".assets", ".ress", ".resource", ".sharedassets",
+    ".bnk", ".wem", ".bank", ".fsb",
     ".tga", ".dds", ".png", ".jpg", ".jpeg", ".bmp", ".webp",
     ".wav", ".mp3", ".ogg", ".flac",
     ".mp4", ".webm", ".bik", ".bik2",

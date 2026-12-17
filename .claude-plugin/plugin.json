@@ -10,8 +10,7 @@
   "repository": "https://github.com/shyamsn97/vidyagym",
   "license": "MIT",
   "skills": [
-    "./vidyagym/builder/skills",
-    "./vidyagym/vendor/universal_modder/skills"
+    "./.agents/skills"
   ],
   "keywords": [
     "gymnasium",

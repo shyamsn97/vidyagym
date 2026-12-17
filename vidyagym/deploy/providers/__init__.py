@@ -9,7 +9,6 @@ from vidyagym.deploy.providers.base import (
     JobResult,
     ProviderError,
 )
-from vidyagym.deploy.providers.gcp_windows import GcpWindowsProvider
 from vidyagym.deploy.providers.modal_provider import ModalProvider
 from vidyagym.deploy.providers.skypilot import SkyPilotProvider
 
@@ -19,7 +18,6 @@ __all__ = [
     "ClusterInfo",
     "ClusterProvider",
     "ExecResult",
-    "GcpWindowsProvider",
     "JobResult",
     "ModalProvider",
     "ProviderError",

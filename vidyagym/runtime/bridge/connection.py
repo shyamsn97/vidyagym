@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from typing import Any
 
 from vidyagym.runtime.bridge.client import BridgeClient, BridgeError, bridge_host
+from vidyagym.runtime.bridge.diagnostics import diagnose
 from vidyagym.gym.codec import BridgeProtocolError
 from vidyagym.runtime.launch.game import GameHandle
 from vidyagym.runtime.operations import GameOperations
@@ -42,6 +43,8 @@ class BridgeConnection:
         via: str | None = None,
         window: tuple[int, int] | None = None,
         fps_cap: float | None = None,
+        reset_seed: int | None = None,
+        reset_options: dict | None = None,
     ) -> BridgeConnection:
         """`attach`: `"auto"` uses a running bridge or launches the game, `True` only
         attaches, `False` always launches. With `fps_cap` the game must be launched here:
@@ -51,6 +54,7 @@ class BridgeConnection:
         port = port or spec.port
         client = BridgeClient(host, port)
         game = None
+        context = {"seed": reset_seed, "options": reset_options}
         if fps_cap is not None and attach is True:
             raise BridgeError("fps_cap needs VidyaGym to launch the game; use attach=False")
         if fps_cap is not None and client.try_connect():
@@ -69,29 +73,29 @@ class BridgeConnection:
                             f"a game is already starting/running on {host}:{port}, launched without "
                             f"fps_cap={fps_cap:g}; stop it (`vidyagym host stop --all`) so VidyaGym can relaunch it"
                         )
-                    client.connect(
-                        spec.ready_timeout_s,
-                        alive=lambda: bool(is_running(port)),
-                    )
-                else:
-                    if attach is True:
-                        raise BridgeError(f"no bridge listening on {host}:{port} and attach=True")
-                    game = operations.launch(
-                        LaunchOptions(
-                            port=port,
-                            via=via,
-                            window=window,
-                            fps_cap=fps_cap,
+                    with diagnose("connect", **context):
+                        client.connect(
+                            spec.ready_timeout_s,
+                            alive=lambda: bool(is_running(port)),
                         )
-                    )
+                else:
+                    with diagnose("connect" if attach is True else "launch", **context):
+                        if attach is True:
+                            raise BridgeError(f"no bridge listening on {host}:{port} and attach=True")
+                        game = operations.launch(
+                            LaunchOptions(
+                                port=port,
+                                via=via,
+                                window=window,
+                                fps_cap=fps_cap,
+                            )
+                        )
                     cleanup.callback(_stop_cleanly, game)
-                    try:
+                    with diagnose("connect", previous="launch", game=game, **context):
                         client.connect(spec.ready_timeout_s, alive=game.alive)
-                    except BridgeError as exc:
-                        log = game.log_tail()
-                        raise BridgeError(f"{exc}\n--- game log tail ---\n{log}") from exc
             cleanup.callback(client.close)
-            hello = client.hello()
+            with diagnose("hello", previous="connect", game=game, **context):
+                hello = client.hello()
             cleanup.pop_all()
         return cls(client, hello, game)
 

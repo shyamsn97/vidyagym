@@ -171,3 +171,28 @@ def test_guard_skips_backing_up_immutable_media_assets_but_detects_mutation(tmp_
     assert (game / "gameinfo.gi").read_text() == "searchpaths { }\n"
     assert report["unrestorable"] == [str(game / "content" / "tex_0.vtex_c")]
 
+
+def test_guard_skips_backing_up_unity_bundles_and_soundbanks_but_detects_mutation(tmp_path, monkeypatch):
+    monkeypatch.setattr(guard_module, "BACKUP_LIMIT", 64)
+    game = tmp_path / "ror2"
+    aa = game / "Risk of Rain 2_Data" / "StreamingAssets" / "aa"
+    audio = game / "Risk of Rain 2_Data" / "StreamingAssets" / "Audio"
+    aa.mkdir(parents=True)
+    audio.mkdir(parents=True)
+    for i in range(4):
+        (aa / f"pack_{i}.bundle").write_bytes(b"b" * 32)
+        (audio / f"bank_{i}.bnk").write_bytes(b"s" * 32)
+    (game / "doorstop_config.ini").write_text("enabled=true\n")
+
+    guard = Guard.take(tmp_path / "g", [game], game)
+    assert not (tmp_path / "g" / "backup" / "0" / "Risk of Rain 2_Data" / "StreamingAssets" / "aa" / "pack_0.bundle").exists()
+    assert not (tmp_path / "g" / "backup" / "0" / "Risk of Rain 2_Data" / "StreamingAssets" / "Audio" / "bank_0.bnk").exists()
+    os.utime(game / "doorstop_config.ini", (1, 1))
+    (game / "doorstop_config.ini").write_text("enabled=false\n")
+    (aa / "pack_0.bundle").write_bytes(b"corrupted" * 10)
+
+    report = guard.restore(settle=0)
+    assert (game / "doorstop_config.ini").read_text() == "enabled=true\n"
+    assert report["unrestorable"] == [str(aa / "pack_0.bundle")]
+
+

@@ -11,7 +11,6 @@ from gymnasium import spaces
 from typer.testing import CliRunner
 
 import vidyagym
-from vidyagym.builder.skill_resources import install_skills, skill_names
 from vidyagym.cli import app
 from vidyagym.gym.adapters.plugin import CounterTask
 from vidyagym.gym.clock import now
@@ -346,35 +345,20 @@ def test_cli_lists_and_qualifies_adapters(tmp_path):
     assert '"launchers"' in doctor.stdout
 
 
-def test_first_party_skills_install_as_plain_files(tmp_path):
-    expected = {
-        "build-learning-environment",
-        "inspect-game-and-select-route",
-        "build-game-bridge",
-        "discover-game-signals",
-        "construct-and-verify-reset",
-        "design-task-and-reward",
-        "author-adapter-plugin",
-        "qualify-environment",
-        "package-environment-bundle",
-        "extend-environment",
-    }
-    assert set(skill_names()) == expected
+def test_repo_agent_skill_present():
+    from pathlib import Path
 
-    installed = install_skills(tmp_path)
-    for skill_dir in (".agents/skills", ".claude/skills"):
-        names = {p.name for p in installed if str(p.parent).endswith(skill_dir)}
-        assert expected <= names, skill_dir
-        assert {"game-recon", "reverse-engineering", "game-automation"} <= names
-        manifest = tmp_path / skill_dir / ".vidyagym.json"
-        assert f'"vidyagym": "{vidyagym.__version__}"' in manifest.read_text()
-    for path in installed:
-        text = (path / "SKILL.md").read_text()
-        if path.name in expected:
-            assert text.startswith("---\nname: vidyagym-")
-        else:
-            assert text.startswith("---\nname: ")
+    root = Path(__file__).resolve().parents[1]
+    repo_skill = root / ".agents" / "skills" / "vidyagym"
+    pkg_skill = root / "vidyagym" / "skills" / "vidyagym"
 
-    with pytest.raises(FileExistsError):
-        install_skills(tmp_path)
-    install_skills(tmp_path, force=True)
+    skill = repo_skill / "SKILL.md"
+    assert skill.is_file()
+    text = skill.read_text(encoding="utf-8")
+    assert text.startswith("---\nname: vidyagym\n")
+
+    repo_files = sorted(p.relative_to(repo_skill) for p in repo_skill.rglob("*") if p.is_file())
+    pkg_files = sorted(p.relative_to(pkg_skill) for p in pkg_skill.rglob("*") if p.is_file())
+    assert repo_files == pkg_files
+    for rel in repo_files:
+        assert (repo_skill / rel).read_bytes() == (pkg_skill / rel).read_bytes(), f"Skill drift: {rel}"

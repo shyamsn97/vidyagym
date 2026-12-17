@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640" role="img" aria-labelledby="title desc">
+  <title id="title">One match update, any number of cameras</title>
+  <desc id="desc">All player inputs drive one state transition. Its result is saved for the next tick, used for outcomes, and read by an optional video transformer. Only visual history is updated by rendering.</desc>
+  <defs>
+    <style>
+      text { font-family:Arial,sans-serif; fill:#162c42; font-size:19px }
+      .title { font-size:32px; font-weight:bold }
+      .label { font-weight:bold; font-size:21px }
+      .minor { fill:#455d73; font-size:18px }
+      .tag { font-weight:bold; font-size:16px; letter-spacing:1.6px }
+      .state { fill:#006b5b } .video { fill:#4146a5 } .white { fill:#fff }
+      .box { fill:#fff; stroke:#bfd0d9; stroke-width:1.6 }
+      .edge { fill:none; stroke:#516879; stroke-width:2.4; marker-end:url(#end) }
+    </style>
+    <marker id="end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#516879"/></marker>
+    <marker id="again" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#006b5b"/></marker>
+  </defs>
+  <rect width="960" height="640" fill="#fff"/>
+  <text x="32" y="46" class="title">One match update, any number of cameras</text>
+  <text x="33" y="78" class="minor">Proposed rollout  /  One call advances the world by Δt, even when no images are requested.</text>
+  <rect x="18" y="103" width="924" height="276" rx="16" fill="#eff8f5"/>
+  <rect x="18" y="399" width="924" height="221" rx="16" fill="#f2f3fc"/>
+  <text x="39" y="136" class="tag state">01   SIMULATE ONCE</text>
+  <text x="39" y="433" class="tag video">02   RENDER PER REQUESTED VIEW</text>
+  <g class="edge">
+    <path d="M280 200H302V232H333"/>
+    <path d="M280 301H302V270H333"/>
+    <path d="M610 251H660"/>
+    <path d="M708 308V316H633V389H472V458"/>
+    <path d="M786 308V324"/>
+    <path d="M280 516H333"/>
+    <path d="M610 516H660"/>
+  </g>
+  <path d="M904 210H921V151H164V163" fill="none" stroke="#006b5b" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#again)"/>
+  <text x="579" y="138" class="minor state">Carry state forward to the next tick</text>
+  <rect class="box" x="40" y="165" width="240" height="76" rx="10"/>
+  <rect class="box" x="40" y="263" width="240" height="76" rx="10"/>
+  <rect x="335" y="191" width="275" height="120" rx="11" fill="#006b5b"/>
+  <rect x="662" y="182" width="242" height="126" rx="11" fill="#fff" stroke="#188471" stroke-width="2"/>
+  <rect class="box" x="662" y="326" width="242" height="44" rx="8"/>
+  <g text-anchor="middle">
+    <text x="160" y="196" class="label">World at t</text>
+    <text x="160" y="222" class="minor">Map + entity records</text>
+    <text x="160" y="294" class="label">Inputs for this tick</text>
+    <text x="160" y="320" class="minor">All players’ actions + Δt</text>
+    <text x="472" y="228" class="label white">State transformer</text>
+    <text x="472" y="259" class="white">Sample state changes</text>
+    <text x="472" y="285" class="white">Resolve events once</text>
+    <text x="783" y="216" class="label state">World at t + 1</text>
+    <text x="783" y="248">Player pose, inventory,</text>
+    <text x="783" y="274">chest status, pickups</text>
+    <text x="783" y="354" class="minor">Rewards + termination</text>
+    <text x="633" y="433" class="minor video">Camera-specific state tokens</text>
+  </g>
+  <rect class="box" x="40" y="462" width="240" height="105" rx="10"/>
+  <g fill="#dadcf7" stroke="#6167b4" stroke-width="1.4">
+    <rect x="84" y="477" width="61" height="29" rx="4"/>
+    <rect x="114" y="477" width="61" height="29" rx="4"/>
+    <rect x="144" y="477" width="61" height="29" rx="4"/>
+    <rect x="174" y="477" width="61" height="29" rx="4" fill="#888dcc"/>
+  </g>
+  <rect x="335" y="460" width="275" height="109" rx="11" fill="#4549a8"/>
+  <rect x="662" y="462" width="242" height="105" rx="10" fill="#fff" stroke="#7175ba" stroke-width="2"/>
+  <g text-anchor="middle">
+    <text x="160" y="532" class="label">Recent latents</text>
+    <text x="160" y="554" class="minor">One window per view</text>
+    <text x="472" y="493" class="label white">Video transformer</text>
+    <text x="472" y="521" class="white">Denoise next latent</text>
+    <text x="472" y="547" class="white">Shared weights</text>
+    <text x="783" y="503" class="label video">Decode RGB</text>
+    <text x="783" y="534" class="minor">One frame per view</text>
+  </g>
+  <path d="M472 569V596H160V570" class="edge" stroke-dasharray="7 5"/>
+  <text x="498" y="603" class="minor video">Append latent, drop oldest</text>
+</svg>

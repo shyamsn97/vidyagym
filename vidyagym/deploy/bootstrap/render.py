@@ -39,21 +39,33 @@ def bootstrap_envs(spec: ClusterSpec) -> dict[str, str]:
         "VIDYAGYM_GIT_URL": v.git_url,
         "VIDYAGYM_PIP_SPEC": v.spec,
         "VIDYAGYM_INSTALL_CAPTURE": "1" if v.install_capture else "0",
+        **spec.env,
     }
 
 
-def setup_command(bootstrap_dir: str = REMOTE_BOOTSTRAP_DIR) -> str:
+def setup_command(
+    bootstrap_dir: str = REMOTE_BOOTSTRAP_DIR,
+    spec: ClusterSpec | None = None,
+) -> str:
     """Ordered bootstrap command executed during `sky.launch` setup."""
+    import shlex
 
-    return "\n".join(
-        [
-            "set -euo pipefail",
-            f"bash {bootstrap_dir}/system.sh",
-            f"bash {bootstrap_dir}/proton.sh",
-            f"bash {bootstrap_dir}/vidyagym.sh",
-            f"bash {bootstrap_dir}/display.sh",
-        ]
-    )
+    lines = [
+        "set -euo pipefail",
+        f"bash {bootstrap_dir}/system.sh",
+        f"bash {bootstrap_dir}/proton.sh",
+        f"bash {bootstrap_dir}/vidyagym.sh",
+        f"bash {bootstrap_dir}/display.sh",
+    ]
+    if spec is not None:
+        if spec.apt:
+            pkgs = " ".join(shlex.quote(p) for p in spec.apt)
+            lines.append(f"sudo apt-get update && sudo apt-get install -y {pkgs}")
+        if spec.pip:
+            pkgs = " ".join(shlex.quote(p) for p in spec.pip)
+            lines.append(f"uv pip install --python ~/vidyagym-venv/bin/python {pkgs}")
+        lines.extend(spec.setup)
+    return "\n".join(lines)
 
 
 def stage_local_vidyagym(src_root: Path, dst_root: Path) -> Path:
@@ -128,7 +140,7 @@ def stage_bootstrap(spec: ClusterSpec) -> Iterator[StagedBootstrap]:
         yield StagedBootstrap(
             file_mounts=file_mounts,
             envs=bootstrap_envs(spec),
-            setup=setup_command(REMOTE_BOOTSTRAP_DIR),
+            setup=setup_command(REMOTE_BOOTSTRAP_DIR, spec),
         )
 
 
@@ -163,7 +175,7 @@ def render_task_dict(spec: ClusterSpec) -> dict[str, Any]:
         "resources": resources_dict(spec),
         "envs": bootstrap_envs(spec),
         "file_mounts": mounts,
-        "setup": setup_command(REMOTE_BOOTSTRAP_DIR),
+        "setup": setup_command(REMOTE_BOOTSTRAP_DIR, spec),
         "run": f"bash {REMOTE_BOOTSTRAP_DIR}/display.sh",
     }
 

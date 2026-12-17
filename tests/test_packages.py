@@ -16,7 +16,6 @@ from vidyagym.gym.traces import record, replay
 from vidyagym.integrity import sha256_file
 from vidyagym.package import ManifestError, load_manifest
 from vidyagym.package.check import check_package
-from vidyagym.package.docs import write_docs
 from vidyagym.package.install import (
     InstallError,
     install,
@@ -83,9 +82,6 @@ def test_scaffold_passes_check_and_docs_are_generated(tmp_path):
     for name in (
         "vidyagym.yaml",
         "pyproject.toml",
-        "README.md",
-        "INSTALLATION.md",
-        "AGENTS.md",
         "src/vidyagym_scaffoldtest/plugin.py",
         "src/vidyagym_scaffoldtest/tasks.py",
         "bridge/PROTOCOL.md",
@@ -98,21 +94,13 @@ def test_scaffold_passes_check_and_docs_are_generated(tmp_path):
     assert failing(check_package(root, require_qualification=False)) == {}
     assert "qualification" in failing(check_package(root))
 
-    installation = (root / "INSTALLATION.md").read_text()
-    assert "cannot run on a macOS host" in installation and "### E_GAME_NOT_FOUND" in installation
-    assert "`scaffoldtest/cross`" in (root / "README.md").read_text()
-
     with pytest.raises(FileExistsError):
         scaffold("scaffoldtest", root)
 
 
-def test_check_catches_stale_docs_secrets_and_game_files(tmp_path):
+def test_check_catches_secrets_and_game_files(tmp_path):
     root = tmp_path / "vidyagym-dirty"
     scaffold("dirty", root)
-    manifest = root / "vidyagym.yaml"
-    manifest.write_text(manifest.read_text().replace("notes: []", "notes: [new note]"))
-    assert "docs_current" in failing(check_package(root, require_qualification=False))
-    write_docs(root)
     assert failing(check_package(root, require_qualification=False)) == {}
 
     (root / "bridge" / "Game.exe").write_bytes(b"MZ")
@@ -142,13 +130,7 @@ def test_check_reads_qualification_evidence(tmp_path):
     assert "qualification" in failing(check_package(root))
     report["checks"][0]["status"] = "passed"
     path.write_text(json.dumps(report))
-    assert "docs_current" in failing(check_package(root))
-    write_docs(root)
     assert failing(check_package(root)) == {}
-    assert (
-        "Qualified" in (root / "README.md").read_text()
-        or "passed" in (root / "README.md").read_text()
-    )
 
 
 def test_new_from_copies_a_package_under_a_new_id(tmp_path):
@@ -164,7 +146,6 @@ def test_new_from_copies_a_package_under_a_new_id(tmp_path):
     passed = {"adapter_id": "variant", "task": "main", "checks": []}
     (source / "evidence" / "qualification").mkdir()
     (source / "evidence" / "qualification" / "main.json").write_text(json.dumps(passed))
-    write_docs(source)
     assert failing(check_package(source)) == {}
 
     result = CliRunner().invoke(app, ["new", "variant-hard", "--from", str(source)])
@@ -344,24 +325,6 @@ def test_install_rejects_destination_escape(tmp_path):
     assert not (tmp_path / "a.jar").exists()
 
 
-def test_install_inside_sandbox_places_files_through_host_service(
-    tmp_path, monkeypatch
-):
-    from vidyagym.runtime.host import HostServer, auto_approve
-
-    root = _mod_package(tmp_path)
-    (tmp_path / "game" / "mods").mkdir(parents=True)
-    server = HostServer(tmp_path, approve=auto_approve, log=lambda message: None).start()
-    try:
-        monkeypatch.setenv("VIDYAGYM_HOST_URL", server.url)
-        monkeypatch.setenv("VIDYAGYM_HOST_TOKEN", server.token)
-        result = install(root, pip=False)
-    finally:
-        server.stop()
-    assert result["ok"] and result["via_host"]
-    assert (tmp_path / "game" / "mods" / "bridge-1.0.jar").read_bytes() == b"jar"
-
-
 def test_install_verify_launches_game_and_reads_hello(tmp_path, monkeypatch):
     import socket
 
@@ -420,7 +383,7 @@ def test_record_and_replay_trace(tmp_path):
     steps = [line for line in lines if line["type"] == "step"]
     assert all(set(line["timing"]) >= {"time_step_duration", "late", "ok"} for line in steps)
     results = replay(CounterTask(), trace)
-    assert [r.reward for r in results] == [line["reward"] for line in steps]
+    assert [r.rewards(("agent_0",)) for r in results] == [line["reward"] for line in steps]
 
 
 def test_cli_new_docs_check(tmp_path):
@@ -432,8 +395,6 @@ def test_cli_new_docs_check(tmp_path):
         ).exit_code
         == 0
     )
-    assert runner.invoke(app, ["docs", str(root)]).exit_code == 0
-    assert runner.invoke(app, ["docs", str(root), "--check"]).exit_code == 0
     checked = runner.invoke(
         app, ["package", "check", str(root), "--allow-unqualified", "--json"]
     )
@@ -441,9 +402,6 @@ def test_cli_new_docs_check(tmp_path):
     assert json.loads(checked.stdout)["ok"]
     assert runner.invoke(app, ["schema"]).exit_code == 0
     assert "hello" in runner.invoke(app, ["bridge", "spec"]).stdout
-    (root / "README.md").write_text("edited\n")
-    stale = runner.invoke(app, ["docs", str(root), "--check"])
-    assert stale.exit_code == 1 and "README.md" in stale.output
 
 
 def test_source_fingerprint_ignores_bridge_docs_logs_and_gitignore(tmp_path):

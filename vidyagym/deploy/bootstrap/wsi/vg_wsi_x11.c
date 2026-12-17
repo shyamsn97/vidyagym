@@ -33,7 +33,12 @@
 #include <xcb/shm.h>
 
 #include <sys/ipc.h>
+#include <sys/mman.h>
 #include <sys/shm.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <time.h>
+#include <stdatomic.h>
 
 #include <pthread.h>
 #include <stdbool.h>
@@ -299,9 +304,31 @@ typedef struct {
     uint8_t *shm_addr;
     xcb_shm_seg_t shm_seg;
     uint8_t *fallback_buf;
+
+    /* Zero-X11 double-buffered /dev/shm RGB24 frame ring for WindowCapture (~0.1-0.3 ms) */
+    int frame_shm_fd;
+    uint8_t *frame_shm_map;
+    size_t frame_shm_size;
+    char frame_shm_path[96];
 } VgSwapchain;
 
 #define VG_SWAPCHAIN_MAGIC 0x56475343u /* 'VGSC' */
+#define VG_FRAME_SHM_MAGIC 0x56474652u /* 'VGFR' */
+#define VG_FRAME_SHM_VERSION 1u
+#define VG_FRAME_SHM_HEADER_BYTES 64u
+
+typedef struct {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t width;
+    uint32_t height;
+    uint32_t stride;
+    uint32_t slot_bytes;
+    _Atomic uint64_t seq;
+    uint64_t t_ns;
+    uint32_t pid;
+    uint32_t reserved[5];
+} VgFrameShmHeader;
 
 static void surface_refresh_geometry(VgSurface *s) {
     if (!s || !s->conn || !s->window) return;
@@ -1082,7 +1109,102 @@ static VKAPI_ATTR void VKAPI_CALL vg_CmdPipelineBarrier2KHR(
 /* Swapchain Implementation                                                   */
 /* -------------------------------------------------------------------------- */
 
+static void swapchain_destroy_frame_shm(VgSwapchain *sc) {
+    if (sc->frame_shm_map && sc->frame_shm_map != MAP_FAILED) {
+        munmap(sc->frame_shm_map, sc->frame_shm_size);
+        sc->frame_shm_map = NULL;
+    }
+    if (sc->frame_shm_fd >= 0) {
+        close(sc->frame_shm_fd);
+        sc->frame_shm_fd = -1;
+    }
+    if (sc->frame_shm_path[0] != '\0') {
+        unlink(sc->frame_shm_path);
+        sc->frame_shm_path[0] = '\0';
+    }
+    sc->frame_shm_size = 0;
+}
+
+static void swapchain_init_frame_shm(VgSwapchain *sc) {
+    sc->frame_shm_fd = -1;
+    sc->frame_shm_map = NULL;
+    sc->frame_shm_size = 0;
+    sc->frame_shm_path[0] = '\0';
+
+    if (!sc->surf || !sc->surf->window || getenv("VG_WSI_NO_FRAME_SHM")) return;
+    uint32_t stride = sc->width * 3u;
+    size_t slot_bytes = (size_t)stride * (size_t)sc->height;
+    size_t total = (size_t)VG_FRAME_SHM_HEADER_BYTES + slot_bytes * 2u;
+    if (slot_bytes == 0 || total > (128u * 1024u * 1024u)) return;
+
+    snprintf(sc->frame_shm_path, sizeof(sc->frame_shm_path),
+             "/dev/shm/vidyagym-wsi-%u.shm", (unsigned)sc->surf->window);
+    int fd = open(sc->frame_shm_path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) {
+        sc->frame_shm_path[0] = '\0';
+        return;
+    }
+    if (ftruncate(fd, (off_t)total) != 0) {
+        close(fd);
+        unlink(sc->frame_shm_path);
+        sc->frame_shm_path[0] = '\0';
+        return;
+    }
+    void *map = mmap(NULL, total, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (map == MAP_FAILED) {
+        close(fd);
+        unlink(sc->frame_shm_path);
+        sc->frame_shm_path[0] = '\0';
+        return;
+    }
+    VgFrameShmHeader *hdr = (VgFrameShmHeader *)map;
+    memset(hdr, 0, VG_FRAME_SHM_HEADER_BYTES);
+    hdr->magic = VG_FRAME_SHM_MAGIC;
+    hdr->version = VG_FRAME_SHM_VERSION;
+    hdr->width = sc->width;
+    hdr->height = sc->height;
+    hdr->stride = stride;
+    hdr->slot_bytes = (uint32_t)slot_bytes;
+    hdr->pid = (uint32_t)getpid();
+    atomic_store_explicit(&hdr->seq, 0, memory_order_release);
+
+    sc->frame_shm_fd = fd;
+    sc->frame_shm_map = (uint8_t *)map;
+    sc->frame_shm_size = total;
+    VG_LOG("Swapchain direct frame SHM ready: %s (%ux%u, %zu bytes)",
+           sc->frame_shm_path, sc->width, sc->height, total);
+}
+
+static void publish_swapchain_frame_shm(VgSwapchain *sc) {
+    if (!sc->frame_shm_map || !sc->staging_ptr) return;
+    VgFrameShmHeader *hdr = (VgFrameShmHeader *)sc->frame_shm_map;
+    uint64_t next_seq = atomic_load_explicit(&hdr->seq, memory_order_relaxed) + 1u;
+    uint8_t *dst = sc->frame_shm_map + VG_FRAME_SHM_HEADER_BYTES +
+                   (size_t)(next_seq & 1u) * (size_t)hdr->slot_bytes;
+    const uint8_t *src = sc->staging_ptr;
+    const size_t pixels = (size_t)sc->width * (size_t)sc->height;
+    /* If sc->swap_rb is true, staging is RGBA; otherwise staging is BGRA. */
+    if (sc->swap_rb) {
+        for (size_t i = 0; i < pixels; i++) {
+            dst[i * 3u + 0u] = src[i * 4u + 0u];
+            dst[i * 3u + 1u] = src[i * 4u + 1u];
+            dst[i * 3u + 2u] = src[i * 4u + 2u];
+        }
+    } else {
+        for (size_t i = 0; i < pixels; i++) {
+            dst[i * 3u + 0u] = src[i * 4u + 2u];
+            dst[i * 3u + 1u] = src[i * 4u + 1u];
+            dst[i * 3u + 2u] = src[i * 4u + 0u];
+        }
+    }
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    hdr->t_ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    atomic_store_explicit(&hdr->seq, next_seq, memory_order_release);
+}
+
 static void swapchain_destroy_shm(VgSwapchain *sc) {
+    swapchain_destroy_frame_shm(sc);
     if (sc->shm_ready && sc->surf && sc->surf->conn) {
         xcb_shm_detach(sc->surf->conn, sc->shm_seg);
         xcb_flush(sc->surf->conn);
@@ -1165,6 +1287,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vg_CreateSwapchainKHR(
     sc->image_count = count;
     sc->staging_size = (size_t)sc->width * (size_t)sc->height * 4u;
     sc->shm_id = -1;
+    sc->frame_shm_fd = -1;
 
     VkPhysicalDeviceMemoryProperties mem_props;
     d->inst->GetPhysicalDeviceMemoryProperties(d->phys_dev, &mem_props);
@@ -1245,6 +1368,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL vg_CreateSwapchainKHR(
     }
 
     swapchain_init_shm(sc);
+    swapchain_init_frame_shm(sc);
 
     *pSwapchain = (VkSwapchainKHR)(uintptr_t)sc;
     VG_LOG("Created swapchain=%p %ux%u fmt=%d images=%u",
@@ -1565,7 +1689,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL vg_QueuePresentKHR(
                        present_count, img_idx, sc->width, sc->height,
                        p[0], p[1], p[2], p[3], sc->shm_ready);
             }
-            blit_swapchain_to_x11(sc);
+            publish_swapchain_frame_shm(sc);
+            if (!getenv("VG_WSI_SKIP_X11_BLIT")) {
+                blit_swapchain_to_x11(sc);
+            }
         }
         if (pPresentInfo->pResults) pPresentInfo->pResults[i] = r;
         if (r != VK_SUCCESS) overall = r;

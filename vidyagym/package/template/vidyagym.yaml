@@ -39,13 +39,12 @@ compatibility:
 ready_timeout_s: 180
 reset_timeout_s: 120
 step_timeout_s: 30
-# The decision clock (docs/REAL_TIME_STEPPING.md). The game always runs live. Real-time games:
-# step_hz decisions per second (the game's tick rate or less). Turn-based or animated games:
-# `until: ready`, so a step returns once the game accepts input again (one step, one decision).
+# Free-running fallback below. If the bridge can freeze and advance native ticks, prefer
+# timing: {until: lockstep, step_hz: 5, ticks_per_step: 12}  # example for 60 native ticks/s
+# Use until: ready for turn-based decisions. See `vidyagym bridge spec`.
 timing:
   step_hz: 10
   # speed: 1.0   # game-speed multiplier for training; requires the bridge to claim timescale
-  until: period
   until: period
 # Continuous (Box) actions become Discrete choices of values; make(..., actions=...) overrides.
 # actions:

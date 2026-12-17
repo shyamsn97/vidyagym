@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import importlib
+import re
 import shutil
 import subprocess
 import time
@@ -143,11 +143,82 @@ def ensure_native_steam(wait: float = 60) -> None:
         raise SetupError(f"Steam did not start within {wait:g}s")
 
 
-def steam_games() -> list[dict[str, Any]]:
-    """Installed Steam games discovered by the vendored cross-platform scanner."""
+def _steam_library_roots() -> list[Path]:
+    """Candidate Steam root directories on Linux, macOS, and Windows."""
 
-    scan = importlib.import_module("vidyagym.vendor.universal_modder.um.scan")
-    return [g for g in scan.steam_games() if g.get("store") == "steam"]
+    home = Path.home()
+    candidates = [
+        home / ".local/share/Steam",
+        home / ".steam/steam",
+        home / ".steam/debian-installation",
+        home / ".var/app/com.valvesoftware.Steam/data/Steam",
+        home / "Library/Application Support/Steam",
+        Path("C:/Program Files (x86)/Steam"),
+        Path("C:/Program Files/Steam"),
+    ]
+    roots: list[Path] = []
+    seen: set[str] = set()
+    for base in candidates:
+        if not base.is_dir():
+            continue
+        key = str(base.resolve())
+        if key not in seen:
+            seen.add(key)
+            roots.append(base)
+        vdf = base / "steamapps/libraryfolders.vdf"
+        if vdf.is_file():
+            for match in re.finditer(r'"path"\s+"([^"]+)"', vdf.read_text(errors="ignore")):
+                lib = Path(match.group(1).replace("\\\\", "/"))
+                if lib.is_dir():
+                    lkey = str(lib.resolve())
+                    if lkey not in seen:
+                        seen.add(lkey)
+                        roots.append(lib)
+    return roots
+
+
+def _acf_field(text: str, key: str) -> str | None:
+    match = re.search(rf'"{re.escape(key)}"\s+"([^"]+)"', text)
+    return match.group(1) if match else None
+
+
+def steam_games() -> list[dict[str, Any]]:
+    """Installed Steam games discovered natively from `libraryfolders.vdf` and `appmanifest_*.acf`."""
+
+    found: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+    for root in _steam_library_roots():
+        steamapps = root / "steamapps"
+        if not steamapps.is_dir():
+            continue
+        for acf in sorted(steamapps.glob("appmanifest_*.acf")):
+            try:
+                text = acf.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            appid = _acf_field(text, "appid")
+            name = _acf_field(text, "name")
+            installdir = _acf_field(text, "installdir")
+            if not (appid and installdir):
+                continue
+            game_path = steamapps / "common" / installdir
+            if not game_path.is_dir():
+                continue
+            key = str(game_path.resolve())
+            if key in seen_paths:
+                continue
+            seen_paths.add(key)
+            workshop = steamapps / "workshop/content" / appid
+            entry: dict[str, Any] = {
+                "store": "steam",
+                "appid": appid,
+                "name": name or installdir,
+                "path": str(game_path),
+            }
+            if workshop.is_dir():
+                entry["workshop"] = str(workshop)
+            found.append(entry)
+    return found
 
 
 def find_steam_game_dir(steam_app: int | None) -> Path | None:

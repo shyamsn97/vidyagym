@@ -240,17 +240,39 @@ class TraceVerify(CheckSuite):
         if not self.frames:
             return detail
         frozen, longest, changes = 0, 0, 0
+
+        def _state_of(rec: dict[str, Any]) -> Any:
+            obs = rec.get("observation") or {}
+            if isinstance(obs, dict) and "state" not in obs and obs:
+                return {
+                    k: visible_state(v.get("state") if isinstance(v, dict) else v)
+                    for k, v in obs.items()
+                }
+            return visible_state(obs.get("state") if isinstance(obs, dict) else obs)
+
+        def _frame_sig(rec: dict[str, Any]) -> Any:
+            per_agent = rec.get("frames")
+            if isinstance(per_agent, dict) and per_agent:
+                return tuple(sorted((str(k), v) for k, v in per_agent.items()))
+            return rec.get("frame")
+
+        def _pixels_frozen_exempt(rec: dict[str, Any]) -> bool:
+            info = rec.get("info")
+            if isinstance(info, dict) and info.get("pixels_live") is False:
+                return True
+            return False
+
         for reset, episode_steps in self.episodes:
             before, run = reset, 0
             for step in episode_steps:
-                if "frame" not in step or "frame" not in before:
+                cur_sig = _frame_sig(step)
+                prev_sig = _frame_sig(before)
+                if cur_sig is None or prev_sig is None:
                     raise Fail("recorded without frame hashes; record with --frames")
-                state_changed = visible_state((step["observation"] or {}).get("state")) != (
-                    visible_state((before["observation"] or {}).get("state"))
-                )
-                if state_changed:
+                state_changed = _state_of(step) != _state_of(before)
+                if state_changed and not _pixels_frozen_exempt(step):
                     changes += 1
-                    run = run + 1 if step["frame"] == before["frame"] else 0
+                    run = run + 1 if cur_sig == prev_sig else 0
                     longest = max(longest, run)
                     frozen += run == FROZEN_STEPS
                 before = step
@@ -269,16 +291,27 @@ class TraceVerify(CheckSuite):
         if len(results) != len(recorded):
             raise Fail(f"replay gave {len(results)} results for {len(recorded)} steps")
         for n, (result, step) in enumerate(zip(results, recorded, strict=True)):
-            if abs(result.reward - step["reward"]) > REWARD_TOLERANCE * max(1.0, abs(step["reward"])):
-                raise Fail(
-                    f"step {n}: replayed reward {result.reward:.6g}, recorded {step['reward']:.6g}"
-                )
-            if bool(result.terminated) != bool(step["terminated"]) and step.get("reason") not in (
+            rec_reward = step["reward"]
+            if isinstance(rec_reward, dict):
+                agents = tuple(rec_reward.keys())
+                replayed_map = result.rewards(agents)
+                for aid, expected in rec_reward.items():
+                    got = float(replayed_map[aid])
+                    if abs(got - float(expected)) > REWARD_TOLERANCE * max(1.0, abs(float(expected))):
+                        raise Fail(
+                            f"step {n} ({aid}): replayed reward {got:.6g}, recorded {float(expected):.6g}"
+                        )
+            else:
+                if abs(result.reward - float(rec_reward)) > REWARD_TOLERANCE * max(1.0, abs(float(rec_reward))):
+                    raise Fail(
+                        f"step {n}: replayed reward {result.reward:.6g}, recorded {float(rec_reward):.6g}"
+                    )
+            if bool(result.is_done) != bool(step["terminated"]) and step.get("reason") not in (
                 "time_limit",
                 "timing",
             ):
                 raise Fail(
-                    f"step {n}: replayed terminated={result.terminated}, recorded "
+                    f"step {n}: replayed terminated={result.is_done}, recorded "
                     f"{step['terminated']}"
                 )
         return f"{len(results)} rewards and terminations reproduced"
@@ -289,12 +322,19 @@ class TraceVerify(CheckSuite):
         matches = getattr(task, "start_matches", None)
         if not callable(matches):
             raise Skip("the task declares no start_matches(state)")
-        state_space = space["state"] if isinstance(space, gym.spaces.Dict) else None
+        state_space = space["state"] if isinstance(space, gym.spaces.Dict) and "state" in space.spaces else None
         from vidyagym.gym.codec import from_wire
 
         for episode, (reset, _) in enumerate(self.episodes):
             task.reset_options(reset.get("seed"))
-            state = (reset.get("observation") or {}).get("state")
+            obs = reset.get("observation") or {}
+            if isinstance(obs, dict) and "state" in obs:
+                state = obs.get("state")
+            elif isinstance(obs, dict) and obs:
+                first = next(iter(obs.values()))
+                state = first.get("state") if isinstance(first, dict) else first
+            else:
+                state = obs
             if state_space is not None:
                 state = from_wire(state, state_space)
             verdict = matches(state)

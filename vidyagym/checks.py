@@ -316,18 +316,85 @@ def _format_check_lines(check: CheckResult) -> list[str]:
     return lines
 
 
+def _format_probe(row: dict[str, Any]) -> list[str]:
+    def number(key: str, suffix: str = "") -> str:
+        value = row.get(key)
+        if isinstance(value, int):
+            return f"{value}{suffix}"
+        return f"{value:.4g}{suffix}" if value is not None else "n/a"
+
+    status = row.get("status", "baseline")
+    setting = "requested_speed" if "requested_speed" in row else "speed"
+    heading = f"requested {number(setting, 'x')} ({status})"
+    if status == "unsupported_speed":
+        return [f"{heading} | measured n/a: {row.get('detail', 'no sample')}"]
+    lines = [
+        f"{heading} | measured {number('sim_per_wall')} game s/wall s"
+        f" | gain vs measured 1x {number('baseline_gain', 'x')} | {number('wall_sps')} steps/s"
+    ]
+    if row.get("wall_speedup") is not None:
+        lines[0] += f" ({number('wall_speedup', 'x')} steps/s vs 1x)"
+    inputs = row.get("input_source") or "n/a"
+    if status != "baseline":
+        match = row.get("actions_match")
+        inputs += {
+            True: ", actions match 1x", False: ", workload mismatch", None: ", action match n/a",
+        }[match]
+    frames = number("distinct_frames")
+    if "frames_observed" in row:
+        frames = f"{frames}/{row['frames_observed']}" if row["frames_observed"] else "n/a"
+    lines.append(
+        f"  {number('steps')} steps | Δtick {number('tick_delta')} | Δsim {number('sim_t_delta', ' s')}"
+        f" | distinct frames {frames} (incl. reset) | inputs: {inputs}"
+    )
+    costs = row.get("cost_ms") or {}
+    if costs:
+        lines.append("  p50/p99 ms (overlapping): " + ", ".join(
+            f"{name} {cost['p50']:.2f}/{cost['p99']:.2f}"
+            for name, cost in sorted(costs.items(), key=lambda item: -item[1]["p50"])
+        ))
+    else:
+        lines.append("  costs: n/a")
+    if status == "parity_diverged" and row.get("detail"):
+        lines.append(f"  {row['detail']}")
+    if "endpoint_differences" in row:
+        gaps = row["endpoint_differences"]
+        detail = ", ".join(
+            f"[{d['index']}] {d['baseline']:.4g} → {d['value']:.4g} (Δ {d['abs_diff']:.4g})"
+            for d in gaps or ()
+        )
+        lines.append("  largest endpoint differences vs 1x: " + (detail or ("n/a" if gaps is None else "none")))
+    return lines
+
+
 def _format_measurements(measurements: dict[str, Any]) -> str:
     parts: list[str] = []
+    probes: list[str] = []
+    baseline = measurements.get("parity_baseline")
+    if baseline:
+        probes.extend(_format_probe(baseline))
     for key, value in measurements.items():
         if value is None:
             continue
-        if isinstance(value, bool):
+        if baseline and key in {
+            "parity_baseline", "baseline_sps", "baseline_cost_ms", "baseline_sim_per_wall",
+            "parity_effective_speedup",
+        }:
+            continue
+        if key == "parity_ladder":
+            for row in value:
+                probes.extend(_format_probe(row))
+        elif key == "baseline_cost_ms":
+            parts.append("1x p50 ms: " + ", ".join(
+                f"{label} {cost['p50']:.2f}" for label, cost in value.items()
+            ))
+        elif isinstance(value, bool):
             parts.append(f"{key} {'yes' if value else 'no'}")
         elif isinstance(value, float):
             parts.append(f"{key} {value:.3g}")
         else:
             parts.append(f"{key} {value}")
-    return " | ".join(parts)
+    return "\n".join(filter(None, [" | ".join(parts), *probes]))
 
 
 def format_report(report: Report) -> list[str]:
@@ -363,5 +430,5 @@ def format_report(report: Report) -> list[str]:
         summary = _format_measurements(measurements)
         if summary:
             lines.append("MEASURED")
-            lines.append(f"        {summary}")
+            lines.extend(f"        {line}" for line in summary.splitlines())
     return lines

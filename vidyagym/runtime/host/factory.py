@@ -1,21 +1,15 @@
-"""Choose the local or sandbox-remote host."""
+"""Local host factory."""
 
-import os
-
-from .protocol import HOST_URL_ENV, Host
+from .protocol import Host
 
 
 def in_sandbox() -> bool:
-    return bool(os.environ.get(HOST_URL_ENV))
+    return False
 
 
 def host() -> Host:
-    """`RemoteHost` inside the builder sandbox, `LocalHost` everywhere else."""
+    """Return the local host interface."""
 
-    if in_sandbox():
-        from .remote import RemoteHost
-
-        return RemoteHost()
     from .local import LocalHost
 
     return LocalHost()

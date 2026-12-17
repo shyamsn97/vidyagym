@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -76,11 +77,13 @@ def make(
     obs_mode: ObsMode = "both",
     render_mode: str | None = None,
     timing: Timing | dict[str, Any] | str | None = None,
+    fps: float | None = None,
     speed: float | None = None,
     actions: ActionConfig | dict[str, Any] | bool | None = None,
     task_kwargs: dict[str, Any] | None = None,
     record: bool | str | os.PathLike[str] = True,
     record_pixels: bool = False,
+    record_video: bool = False,
     **options: Any,
 ) -> gym.Env:
     """Create an environment by id (`make("sts2/combat")`) or package folder (`make("./vidyagym-sts2", task="combat")`).
@@ -97,6 +100,17 @@ def make(
     task = resolve_task(plugin, task)
 
     resolved = resolve_timing(adapter_id, descriptor.timing, timing)
+    if fps is not None:
+        changes: dict[str, Any] = {"step_hz": float(fps)}
+        explicit_ticks = isinstance(timing, Mapping) and "ticks_per_step" in timing
+        if resolved.timing.until == "lockstep" and not explicit_ticks and resolved.timing.ticks_per_step > 1:
+            # Keep game-time FPS aligned with `fps` for lockstep envs (e.g. RoR2 60 Hz physics).
+            implied_tick_hz = resolved.timing.step_hz * resolved.timing.ticks_per_step
+            changes["ticks_per_step"] = max(1, int(round(implied_tick_hz / float(fps))))
+        resolved = ResolvedTiming(
+            timing=resolved.timing.replace(changes),
+            sources=(*resolved.sources, "make:fps"),
+        )
     if speed is not None:
         resolved = ResolvedTiming(
             timing=resolved.timing.replace({"speed": speed}),
@@ -121,7 +135,7 @@ def make(
             "game's frame rate"
         )
     try:
-        action_config = resolve_actions(descriptor.actions, actions)
+        resolve_actions(descriptor.actions, actions)
         env = VidyaEnv(
             adapter,
             plugin.create_task(task, **(task_kwargs or {})),
@@ -131,19 +145,22 @@ def make(
             timing_sources=resolved.sources,
             bundle=getattr(plugin, "bundle", None),
         )
-        from vidyagym.gym.wrappers import presentation_wrappers
-
-        env = presentation_wrappers(
-            env,
-            actions=action_config,
-            action_buffer=resolved.timing.action_buffer,
-            reset_action_buffer=resolved.timing.reset_action_buffer,
-            frame_stack=resolved.timing.frame_stack,
-            obs_mode=obs_mode,
-        )
     except Exception:
         adapter.close()
         raise
+    if record_video:
+        recorder_mod = importlib.import_module("vidyagym.data.recorder")
+        from vidyagym.gym.wrappers import history_dir
+
+        environment = f"{adapter_id}/{task}"
+        rec_dir = history_dir(environment) if record in (True, False) else record
+        return recorder_mod.RecordVideo(
+            env,
+            rec_dir,
+            fps=int(resolved.timing.step_hz or 10),
+            frame_hw=effective_options.get("frame"),
+            record_video=True,
+        )
     if record is False:
         return env
     from vidyagym.gym.wrappers import Record, history_dir

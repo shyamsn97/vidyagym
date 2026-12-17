@@ -45,11 +45,7 @@ class LocalHost:
         catalog: Any | None = None,
     ):
         self.workspace = Path(workspace).expanduser().resolve() if workspace else None
-        self.catalog = catalog or (
-            importlib.import_module("vidyagym.package.catalog").WorkspaceCatalog(self.workspace)
-            if self.workspace is not None
-            else None
-        )
+        self.catalog = catalog
 
     def package(self, package: PackageRef) -> Any:
         Manifest = importlib.import_module("vidyagym.package.manifest").Manifest
@@ -232,12 +228,12 @@ class LocalHost:
         return methods_json(self.package(package).launch_spec())
 
     def games(self, query: str | None = None) -> dict[str, Any]:
-        discovery = importlib.import_module("vidyagym.builder.discovery")
+        discovery = importlib.import_module("vidyagym.package.discovery")
         items = discovery.search_games(query) if query else discovery.list_games()
         return {"games": items}
 
     def scan(self, query: str) -> dict[str, Any]:
-        discovery = importlib.import_module("vidyagym.builder.discovery")
+        discovery = importlib.import_module("vidyagym.package.discovery")
         try:
             return discovery.scan_game(query)
         except discovery.GameNotFound as exc:

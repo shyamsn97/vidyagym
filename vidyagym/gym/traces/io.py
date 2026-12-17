@@ -72,7 +72,7 @@ def record(
 
 def _code(env_id: str) -> str | None:
     try:
-        return importlib.import_module("vidyagym.package.version").code_version(env_id)
+        return importlib.import_module("vidyagym.package.package").code_version(env_id)
     except Exception:
         return None
 
@@ -132,7 +132,18 @@ def replay(
     if isinstance(observation_space, gym.spaces.Dict) and "state" in observation_space.spaces:
         state_space = observation_space["state"]
 
+    multi_agent_task = bool(getattr(task, "agents", None))
+
     def observation(raw: Any) -> Any:
+        if (
+            not multi_agent_task
+            and isinstance(raw, dict)
+            and "state" not in raw
+            and len(raw) == 1
+        ):
+            inner = next(iter(raw.values()))
+            if isinstance(inner, dict):
+                raw = inner
         if state_space is not None and isinstance(raw, dict) and "state" in raw:
             return {**raw, "state": from_wire(raw["state"], state_space)}
         return raw

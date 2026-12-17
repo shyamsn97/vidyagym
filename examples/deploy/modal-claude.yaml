@@ -1,0 +1,9 @@
+# Composable Modal L4 machine config with Claude Code CLI layered cleanly via YAML.
+extends: modal-l4-dev.yaml
+name: vidyagym-claude-l4
+
+autostop:
+  idle_minutes: 90
+
+setup:
+  - curl -fsSL https://claude.ai/install.sh | bash

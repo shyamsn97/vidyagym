@@ -1,11 +1,12 @@
 """The Gymnasium environment shared by every adapter plugin.
 
-The game always runs live. With `until: period` a step follows rtgym: `step(action)` waits for
+With `until: period` the game runs live and a step follows rtgym: `step(action)` waits for
 the current period to end, returns the observation read in it (the previous action was held
 there), and starts the next period, which applies `action` at once. So the delay from an
 observation to the action chosen from it is one period whatever the agent's speed, as long as it
 decides within the period. With `until: ready` a step is synchronous: apply the action, wait
-until the game accepts input again, return what it shows.
+until the game accepts input again, return what it shows. With `until: lockstep` the bridge
+advances the requested simulation ticks and freezes between actions.
 """
 
 from __future__ import annotations
@@ -44,8 +45,25 @@ from vidyagym.schemas import (
     Transition,
 )
 
+class UnboundedText(gym.spaces.Text):
+    """Unbounded UTF-8 text observation space (no length cap, full Unicode)."""
+
+    def __init__(self, *, min_length: int = 1, sample_max_length: int = 256) -> None:
+        super().__init__(
+            max_length=sample_max_length,
+            min_length=min_length,
+            charset=string.printable,
+        )
+
+    def contains(self, x: Any) -> bool:
+        return isinstance(x, str) and len(x) >= self.min_length
+
+    def __repr__(self) -> str:
+        return f"UnboundedText(min_length={self.min_length})"
+
+
 ObsMode = Literal["both", "pixels", "text", "state"]
-TEXT_SPACE = gym.spaces.Text(max_length=4096, min_length=1, charset=string.printable)
+TEXT_SPACE = UnboundedText(min_length=1)
 ENV_INFO = {
     "tick",
     "t",
@@ -200,21 +218,45 @@ class VidyaEnv(gym.Env):
         timing_sources: tuple[str, ...] = (),
         bundle: BundleBinding | None = None,
     ):
-        require_observations(adapter.observation_space, task)
         self.adapter = adapter
         self.task = task
         self.config = config
         self._bundle = bundle
         self._scoped_attachment = False
+        raw_agents = getattr(task, "agents", None) or getattr(adapter, "agents", None)
+        self.agents: tuple[str, ...] = (
+            tuple(str(a) for a in raw_agents) if raw_agents else ("agent_0",)
+        )
+        # Check if adapter already exposes agent-keyed observation/action Dict spaces.
+        self._adapter_agent_obs = isinstance(adapter.observation_space, gym.spaces.Dict) and all(
+            aid in adapter.observation_space.spaces for aid in self.agents
+        )
+        self._adapter_agent_act = isinstance(adapter.action_space, gym.spaces.Dict) and all(
+            aid in adapter.action_space.spaces for aid in self.agents
+        )
+        if not self._adapter_agent_obs:
+            require_observations(adapter.observation_space, task)
         self.timing_config = timing or Timing.from_dict(config.timing)
         self.timing_sources = timing_sources or (
             ("make",) if config.timing else ("defaults",)
         )
         self._declared_capabilities = capabilities or CapabilitySet()
-        self.action_space = adapter.action_space
-        self._noop = getattr(adapter, "noop_action", None)
-        self._default = self._noop if self._noop is not None else default_action(
-            self.action_space
+        self.action_space = (
+            gym.spaces.Dict({aid: adapter.action_space.spaces[aid] for aid in self.agents})
+            if self._adapter_agent_act
+            else gym.spaces.Dict({aid: adapter.action_space for aid in self.agents})
+        )
+        raw_noop = getattr(adapter, "noop_action", None)
+        self._adapter_noop = raw_noop
+        self._noop = (
+            raw_noop
+            if (raw_noop is None or self._adapter_agent_act)
+            else {aid: raw_noop for aid in self.agents}
+        )
+        self._default = (
+            self._noop
+            if self._noop is not None
+            else default_action(self.action_space)
         )
         self.observation_space = self._full_space()
         self.render_mode = config.render_mode
@@ -241,9 +283,19 @@ class VidyaEnv(gym.Env):
     # ------------------------------------------------------------------ spaces
 
     def _full_space(self) -> gym.spaces.Dict:
+        if self._adapter_agent_obs:
+            return gym.spaces.Dict(
+                {
+                    aid: gym.spaces.Dict(
+                        {**self.adapter.observation_space.spaces[aid].spaces, "text": TEXT_SPACE}
+                    )
+                    for aid in self.agents
+                }
+            )
         spaces = dict(self.adapter.observation_space.spaces)
         spaces["text"] = TEXT_SPACE
-        return gym.spaces.Dict(spaces)
+        base = gym.spaces.Dict(spaces)
+        return gym.spaces.Dict({aid: base for aid in self.agents})
 
     @property
     def capabilities(self) -> CapabilitySet:
@@ -497,7 +549,7 @@ class VidyaEnv(gym.Env):
         self._done = False
         self._previous_act = None
         if t.until == "period":
-            self._start_period(self._noop)
+            self._start_period(self._adapter_noop)
         self._t_returned = now()
 
     def wait(self) -> None:
@@ -506,9 +558,9 @@ class VidyaEnv(gym.Env):
 
         self._join()
         self._clock.wait()
-        if self._noop is not None and not self._closed:
+        if self._adapter_noop is not None and not self._closed:
             try:
-                self.adapter.act(self._noop)
+                self.adapter.act(self._adapter_noop)
             except Exception:
                 pass
 
@@ -550,7 +602,19 @@ class VidyaEnv(gym.Env):
         if self._done:
             raise RuntimeError("step() called before reset() or after the episode ended")
         if not self.action_space.contains(action):
+            if not isinstance(action, dict) or action.keys() != set(self.agents):
+                received = list(action) if isinstance(action, dict) else type(action).__name__
+                raise ValueError(
+                    f"action outside action_space: expected top-level agent IDs "
+                    f"{list(self.agents)}, got {received}; put each action under its agent ID "
+                    f"even for one player (e.g. action[{self.agents[0]!r}])"
+                )
             raise ValueError(f"action outside action_space: {action!r}")
+        adapter_action = (
+            action
+            if self._adapter_agent_act
+            else action[self.agents[0]]
+        )
         t_called = now()
         inference = t_called - self._t_returned if self._t_returned is not None else None
         if self.timing_config.until == "period":
@@ -558,11 +622,11 @@ class VidyaEnv(gym.Env):
             period = self._period
             held = period.action if period else None
         elif self.timing_config.until == "lockstep":
-            period = self._lockstep_step(action)
-            held = action
+            period = self._lockstep_step(adapter_action)
+            held = adapter_action
         else:
-            period = self._ready_step(action)
-            held = action
+            period = self._ready_step(adapter_action)
+            held = adapter_action
         joined = now()
         assert period is not None
         if period.error is not None:
@@ -580,13 +644,18 @@ class VidyaEnv(gym.Env):
             raise
         self._steps += 1
         max_steps = getattr(self.task, "max_steps", None)
-        time_limit = not result.terminated and max_steps is not None and self._steps >= max_steps
+        ep_done = result.is_done
+        time_limit = not ep_done and max_steps is not None and self._steps >= max_steps
         self._last_raw = observed.observation
         self._last_observation = self._present(observed.observation)
         timing = self._measure(period, observed, inference, joined - t_called, t_called)
-        self._done = result.terminated or time_limit
+        self._done = ep_done or time_limit
         truncated = time_limit
+        rewards = result.rewards(self.agents)
+        term_map = result.terminated_map(self.agents)
+        success_map = result.success_map(self.agents)
         info: dict[str, Any] = {
+            "agents": self.agents,
             "tick": transition.tick,
             "t": transition.t_end,
             "epoch": transition.epoch,
@@ -602,13 +671,15 @@ class VidyaEnv(gym.Env):
             info["truncation_reason"] = "timing"
             info["error"] = f"timing limits broken: {', '.join(timing['violations'])}"
         if result.progress is not None:
-            info["progress"] = float(result.progress)
-        if result.terminated:
+            info["progress"] = (
+                dict(result.progress) if isinstance(result.progress, dict) else float(result.progress)
+            )
+        if ep_done:
             info["terminal_reason"] = result.reason
-            info["success"] = result.success
+            info["success"] = success_map
         if time_limit:
             info["truncation_reason"] = "time_limit"
-            info["success"] = result.success
+            info["success"] = success_map
         legal = self._refresh_legal_actions(self._last_observation, done=self._done)
         if legal is not None:
             info["legal_actions"] = legal
@@ -616,11 +687,13 @@ class VidyaEnv(gym.Env):
         if mask is not None:
             info["action_mask"] = mask
         if not self._done and self.timing_config.until == "period":
-            self._start_period(action)
+            self._start_period(adapter_action)
         elif self._done and self.timing_config.wait_on_done:
             self.wait()
         self._t_returned = now()
-        return self._last_observation, result.reward, result.terminated, truncated, info
+        trunc_map: dict[str, bool] = {aid: bool(truncated) for aid in self.agents}
+        trunc_map["__all__"] = bool(truncated)
+        return self._last_observation, rewards, term_map, trunc_map, info
 
     def _truncate_on_error(self, exc: Exception):
         self._done = True
@@ -629,17 +702,19 @@ class VidyaEnv(gym.Env):
         if isinstance(exc, ContractViolation):
             raise exc
         self._t_returned = now()
+        err_info = {
+            "agents": self.agents,
+            "tick": None,
+            "t": now() - self._t0,
+            "truncation_reason": reason,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
         return (
             self._last_observation,
-            0.0,
-            False,
-            True,
-            {
-                "tick": None,
-                "t": now() - self._t0,
-                "truncation_reason": reason,
-                "error": f"{type(exc).__name__}: {exc}",
-            },
+            {aid: 0.0 for aid in self.agents},
+            {**{aid: False for aid in self.agents}, "__all__": False},
+            {**{aid: True for aid in self.agents}, "__all__": True},
+            err_info,
         )
 
     def _start_period(self, action: Any) -> None:
@@ -761,6 +836,11 @@ class VidyaEnv(gym.Env):
             "late": period.late,
         }
         timing = self.meter.record(sample)
+        # Optional breakdown, not required trace fields for older/non-bridge adapters.
+        for key in ("observe_rpc_duration", "capture_duration"):
+            duration = getattr(observed, key, None)
+            if duration is not None:
+                timing[key] = duration
         if not timing["ok"] and self.timing_config.on_violation == "warn" and not self._warned:
             warnings.warn(
                 f"timing limits broken: {', '.join(timing['violations'])}", stacklevel=3
@@ -772,9 +852,9 @@ class VidyaEnv(gym.Env):
         """New frames since the previous step: the game's frame counter if it reports one,
         else whether the frame changed (0 or 1)."""
 
-        pixels = observed.observation.get("pixels") if isinstance(
-            observed.observation, dict
-        ) else None
+        from vidyagym.gym.traces.format import first_pixels
+
+        pixels = first_pixels(observed.observation)
         digest = hash(pixels.tobytes()) if isinstance(pixels, np.ndarray) else None
         count, previous = self._previous_frame
         self._previous_frame = (observed.frames, digest)
@@ -806,10 +886,11 @@ class VidyaEnv(gym.Env):
     # ------------------------------------------------------------------ observations
 
     def render(self):
-        if isinstance(self._last_raw, dict):
-            frame = self._last_raw.get("pixels")
-            if isinstance(frame, np.ndarray):
-                return frame
+        from vidyagym.gym.traces.format import first_pixels
+
+        frame = first_pixels(self._last_raw)
+        if isinstance(frame, np.ndarray):
+            return frame
         return None
 
     def close(self):
@@ -825,17 +906,36 @@ class VidyaEnv(gym.Env):
         finally:
             self._detach_scoped_if_safe()
 
-    def _present(self, observation: dict[str, Any]) -> Any:
-        return {**observation, "text": self._text(observation.get("state"))}
+    def _present(self, observation: dict[str, Any]) -> dict[str, Any]:
+        per_agent = (
+            observation
+            if self._adapter_agent_obs
+            else {aid: observation for aid in self.agents}
+        )
+        state_arg = (
+            {aid: per_agent[aid].get("state") for aid in self.agents}
+            if self._adapter_agent_obs
+            else observation.get("state")
+        )
+        raw_desc = self.task.describe(state_arg)
+        out: dict[str, Any] = {}
+        for aid in self.agents:
+            if isinstance(raw_desc, dict) and aid in raw_desc:
+                txt = self._validate_text(raw_desc[aid])
+            else:
+                txt = self._validate_text(raw_desc)
+            out[aid] = {**per_agent[aid], "text": txt}
+        return out
 
-    def _text(self, state: Any) -> str:
-        text = self.task.describe(state)
+    def _validate_text(self, text: Any) -> str:
         if not isinstance(text, str) or text not in TEXT_SPACE:
             raise ContractViolation(
-                f"describe() must return 1-{TEXT_SPACE.max_length} printable ASCII "
-                f"characters, got {text!r:.80}"
+                f"describe() must return a non-empty string, got {text!r:.80}"
             )
         return text
+
+    def _text(self, state: Any) -> str:
+        return self._validate_text(self.task.describe(state))
 
     def _check_raw_observation(self, observation: Any, where: str) -> None:
         if not self.adapter.observation_space.contains(observation):

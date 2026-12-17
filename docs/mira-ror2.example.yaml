@@ -1,0 +1,82 @@
+# Design example only. Not accepted by vidyagym wm fit or the upstream Hydra CLI.
+vision: siglip2_b16_naflex  # or dinov3_b16, dinov3_l16
+video: {height: 96, width: 192, fps: 8, frames: 40, prompt: 8}
+codec: {kind: raev2, channels: 32, spatial_stride: 2, temporal_stride: 2}
+decoder: {kind: causal_vit, width: 512, layers: 8, heads: 8}
+dynamics: {kind: mira_flow, width: 512, layers: 8, heads: 8, kv_heads: 2}
+sampler: {kind: euler, steps: 10, schedule: linear, history: full}
+views: {kind: single, players: 1}
+state: {kind: none}
+outcomes: {reward: false, termination: false}
+
+# Proposed registry. Only the selected preset is loaded. Pin the resolved
+# model revision and weight digest in the run manifest before encoding data.
+vision_presets:
+  siglip2_b16_naflex:
+    weights: google/siglip2-base-patch16-naflex
+    preprocessing: naflex_exact_grid
+    patch: 16
+    width: 768
+    taps: [5, 6, 7, 8, 9, 10, 11]
+  dinov3_b16:
+    weights: facebook/dinov3-vitb16-pretrain-lvd1689m
+    preprocessing: dino_imagenet
+    patch: 16
+    width: 768
+    taps: [5, 6, 7, 8, 9, 10, 11]
+  dinov3_l16:
+    weights: facebook/dinov3-vitl16-pretrain-lvd1689m
+    preprocessing: dino_imagenet
+    patch: 16
+    width: 1024
+    taps: [11, 13, 15, 17, 19, 21, 23]
+
+data:
+  source: examples/ror2/train_drift_1212/dataset_g2/dataset_g2
+  split: train
+  episode: 0
+  first_frame: 0
+  include_reset: true
+  control_hz: 8
+  command_mode: recorded_per_tick
+  buttons: [w, a, s, d, space, shift, ctrl, r, e, q, mouse_left, mouse_right]
+  relative_look: [yaw, pitch]
+  look_unit: degrees_per_tick
+
+codec_fit:
+  freeze_vision: true
+  aggregate: mean_plus_last
+  noise_tau: 0.0
+  pixel_l1: 1.0
+  lpips: 1.0
+  feature_consistency: 1.0
+  feature_source: selected_vision
+  perceptual_frame_fraction: 0.25
+  adaptive_weights: true
+
+world_fit:
+  freeze_codec: true
+  initialization: random
+  objective: flow_matching
+  clean_past: true
+  action_dropout: 0.0  # one-clip diagnostic; upstream default is 0.1
+  learned_action_pool: true
+  temporal_attention_every: 4
+  spatial_register: true
+  temporal_registers: 1
+  attention_gating: true
+  adaptive_attention_norm: true
+  optimizer: {kind: adamw, lr: 0.0001, betas: [0.9, 0.99], weight_decay: 0.0}
+  grad_clip: 1.0
+  batch_size: 2
+  warmup_steps: 40
+  schedule: cosine
+  max_steps: 4000
+  seed: 28
+
+evaluation:
+  noise_seeds: [0, 1, 2]
+  histories: [refreshed, full, rolling_4_pairs]
+  controls: [recorded, zero_after_prompt]
+  score_prompt: false
+  allow_policy_training: false

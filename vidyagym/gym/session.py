@@ -15,18 +15,23 @@ import socket
 import subprocess
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from vidyagym.gym.rollout import Episode, Rollout, write_png
+from gymnasium import spaces
+
+from vidyagym.gym.codec import from_wire, to_wire
+from vidyagym.gym.rollout import Episode, Rollout, reward_terms, write_png
+from vidyagym.gym.traces.format import agent_pixels, first_pixels
 from vidyagym.gym.wrappers import Record, next_record_path
 
 SESSION_DIR = Path(".vidyagym/session")
 
 
 def _version_module():
-    return importlib.import_module("vidyagym.package.version")
+    return importlib.import_module("vidyagym.package.package")
 
 
 def code_version(env_id: str) -> str:
@@ -59,6 +64,48 @@ def load_plan(path: Path) -> list[dict[str, Any]]:
     if not segments or any(int(s.get("repeat", 1)) < 1 for s in segments):
         raise SessionError("plan needs at least one segment, each with repeat >= 1")
     return segments
+
+
+def _named_state(state: Any, names: Any) -> dict[str, Any] | None:
+    """Never guess labels or silently truncate a vector with out-of-date metadata."""
+    if isinstance(state, dict):
+        return state
+    if (
+        isinstance(state, list) and isinstance(names, (tuple, list))
+        and len(names) == len(state) and all(isinstance(n, str) and n for n in names)
+        and len(set(names)) == len(names)
+    ):
+        return dict(zip(names, state))
+    return None
+
+
+def _action_space(space: Any) -> Any:
+    """Keep the wire action's nesting, with Gym's range/shape descriptions at the leaves."""
+    if isinstance(space, spaces.Dict):
+        return {key: _action_space(sub) for key, sub in space.spaces.items()}
+    if isinstance(space, spaces.Tuple):
+        return [_action_space(sub) for sub in space.spaces]
+    return str(space)
+
+
+def _field(info: dict, key: str, agents: tuple[str, ...]) -> Any:
+    """Read only the requested field, including adapter reset and agent-specific info."""
+    common = info.get("__common__", {})
+    by_agent = {}
+    for source in (common, info, common.get("reset"), info.get("reset")):
+        if not isinstance(source, dict):
+            continue
+        if key in source:
+            return source[key]
+        for aid in agents:
+            entry = source.get(aid)
+            if not isinstance(entry, dict):
+                continue
+            if key not in entry:
+                entry = entry.get("reset")
+            if isinstance(entry, dict) and key in entry:
+                by_agent[aid] = entry[key]
+    return by_agent or None
 
 
 class Session:
@@ -128,6 +175,28 @@ class Session:
         self.env.path = self.record
         self._saved = len(self.env.saved)
         self.rollout.reset(seed, policy="agent")
+        self._repeat: dict[str, Any] | None = None
+        raw = self.env.unwrapped
+        self._agents = tuple(getattr(raw, "agents", ()) or ())
+        self._names = _field(self.rollout.info, "state_names", self._agents)
+        for source in (raw, getattr(raw, "adapter", None), getattr(raw, "task", None)):
+            if self._names is None:
+                self._names = getattr(source, "state_names", None)
+        self._actions = {
+            "space": _action_space(self.env.action_space),
+            "noop": self._noop(),
+            "active_controls": list(getattr(raw, "active_controls", ()) or ()),
+        }
+        action_map = getattr(self.env, "action_map", None)
+        if getattr(action_map, "tables", None):
+            self._actions["tables"] = action_map.tables
+
+    def _noop(self) -> Any:
+        # Use the wrapped env's no-op in its own (possibly discretized) action space.
+        try:
+            return to_wire(self.env.get_wrapper_attr("noop_action"))
+        except AttributeError:
+            return to_wire(getattr(self.env.unwrapped, "noop_action", None))
 
     def _save(self) -> Path | None:
         """Save the episode (if `Record` has not already, at its end); returns its file."""
@@ -142,7 +211,7 @@ class Session:
     def handle(self, request: dict[str, Any]) -> dict[str, Any]:
         command = request.get("cmd")
         if command == "observe":
-            return self._reply(0.0)
+            return self._reply(0.0, debug=request.get("debug") is True)
         if command == "step":
             return self._step(request.get("action"), int(request.get("repeat", 1)))
         if command == "reset":
@@ -212,8 +281,6 @@ class Session:
         return saved
 
     def _step(self, action: Any, repeat: int) -> dict[str, Any]:
-        from vidyagym.gym.codec import from_wire, to_wire
-
         if self.episode.done:
             raise SessionError(
                 "the episode has ended; `vidyagym session reset` for another attempt, "
@@ -221,39 +288,113 @@ class Session:
             )
         if repeat < 1:
             raise SessionError("repeat must be at least 1")
-        # The wrapped env's no-op, in its own (possibly discretized) action space.
-        try:
-            noop = self.env.get_wrapper_attr("noop_action")
-        except AttributeError:
-            noop = getattr(self.env.unwrapped, "noop_action", None)
+        # Accept the original single-player CLI shorthand as well as agent-keyed actions.
+        space = self.env.action_space
+        if len(self._agents) == 1 and isinstance(space, spaces.Dict) and self._agents[0] in space.spaces:
+            aid = self._agents[0]
+            if not isinstance(action, dict) or (action and aid not in action):
+                action = {aid: action}
+        noop = self._noop()
         if isinstance(action, dict) and isinstance(noop, dict):
-            action = {**to_wire(noop), **action}
-        parsed = from_wire(action, self.env.action_space, "action")
+            action = {**noop, **action}
+            for aid in self._agents:
+                if isinstance(noop.get(aid), dict) and isinstance(action.get(aid), dict):
+                    action[aid] = {**noop[aid], **action[aid]}
+        parsed = from_wire(action, space, "action")
+        episode = self.episode
+        start = episode.steps
+        terms, returns = Counter(), Counter()
+        events = []
         total = 0.0
         for _ in range(repeat):
             total += self.rollout.step(parsed)
-            if self.episode.done:
+            terms.update(reward_terms(episode.info))
+            returns.update(episode.last_agent_rewards)
+            events.extend(to_wire(episode.info.get("events") or []))
+            if episode.done:
                 break
+        self._repeat = {
+            "steps": episode.steps - start,
+            "reward": total,
+            "reward_terms": dict(terms),
+            "agent_returns": dict(returns),
+            "events": events,
+        }
         return self._reply(total)
 
-    def _reply(self, reward: float) -> dict[str, Any]:
-        from vidyagym.gym.codec import to_wire
+    def _view(self) -> dict[str, Any]:
+        """Project the cached observation only. Keep single-player replies flat."""
+        observation = self.rollout.observation
+        names = _field(self.rollout.info, "state_names", self._agents)
+        if names is None:
+            names = self._names
+        if not isinstance(observation, dict):
+            if isinstance(observation, str):
+                observation = {"text": observation}
+            elif first_pixels(observation) is not None:
+                observation = {"pixels": observation}
+            else:
+                observation = {"state": observation}
+        views = {aid: view for aid, view in observation.items() if isinstance(view, dict)}
+        if not views or {"state", "text", "pixels"}.intersection(observation):
+            views = {"": observation}
+        states = {aid: to_wire(view.get("state")) for aid, view in views.items()}
+        texts = {aid: view.get("text") for aid, view in views.items()}
+        named = {
+            aid: _named_state(state, names.get(aid) if isinstance(names, dict) else names)
+            for aid, state in states.items()
+        }
+        if len(views) == 1:
+            aid = next(iter(views))
+            return {"state": states[aid], "text": texts[aid], "named_state": named[aid]}
+        return {"state": states, "text": texts, "named_state": named}
 
-        episode, observation = self.episode, self.rollout.observation
-        frame = write_png(
-            self.directory / f"step{episode.steps:04d}.png", observation["pixels"]
-        )
-        return {
+    def _screenshots(self) -> dict[str, Any]:
+        observation = self.rollout.observation
+        stem = f"step{self.episode.steps:04d}"
+        frames = {}
+        for index, (aid, pixels) in enumerate(agent_pixels(observation).items()):
+            suffix = f"-{index}" if index else ""
+            path = write_png(self.directory / f"{stem}{suffix}.png", pixels)
+            frames[aid] = str(path.resolve())
+        if frames:
+            return {"frame": next(iter(frames.values())), "frames": frames}
+        pixels = first_pixels(observation)
+        frame = write_png(self.directory / f"{stem}.png", pixels) if pixels is not None else None
+        return {"frame": str(frame.resolve()) if frame else None}
+
+    def _reply(self, reward: float, *, debug: bool = False) -> dict[str, Any]:
+        """`reward` is for this request; status retains the last step and repeat separately."""
+        episode, info = self.episode, self.rollout.info
+        actions = dict(self._actions)
+        for key in ("legal_actions", "action_mask"):
+            value = _field(info, key, self._agents)
+            if value is not None:
+                actions[key] = value
+        reply = {
             "step": episode.steps,
             "reward": reward,
+            "last_reward": episode.rewards[-1] if episode.steps else None,
+            "last_agent_rewards": episode.last_agent_rewards,
+            "reward_terms": reward_terms(episode.info),
+            "events": _field(info, "events", self._agents) or [],
+            "progress": _field(info, "progress", self._agents),
+            "repeat": self._repeat,
             "total": episode.ret,
+            "reward_term_totals": episode.reward_term_totals,
+            "agent_returns": episode.agent_returns,
             "done": episode.done,
             "success": episode.success,
             "reason": episode.reason,
-            "text": observation["text"],
-            "state": to_wire(observation.get("state")),
-            "frame": str(frame.resolve()),
+            "actions": actions,
+            **self._view(),
+            **self._screenshots(),
         }
+        if debug:
+            privileged = _field(info, "privileged", self._agents)
+            if privileged is not None:
+                reply["debug"] = {"privileged": privileged}
+        return to_wire(reply)
 
 
 def runs_dir(environment: str) -> Path:
@@ -265,7 +406,7 @@ def runs_dir(environment: str) -> Path:
 def _forget_package(environment: str) -> None:
     """Drop the package's modules so the next make() imports the edited code."""
 
-    top = _task_module(environment).split(".")[0]
+    top = _task_module(environment).__name__.split(".")[0]
     if top != "vidyagym":
         for name in [n for n in sys.modules if n == top or n.startswith(top + ".")]:
             del sys.modules[name]
@@ -364,17 +505,50 @@ def request(command: dict[str, Any], directory: Path = SESSION_DIR) -> dict[str,
     return reply
 
 
+def _compact(value: Any, limit: int = 160) -> str:
+    if isinstance(value, dict):
+        value = {k: float(f"{v:.4g}") if isinstance(v, float) else v for k, v in value.items()}
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    text = " ".join(text.splitlines())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
 def format_reply(reply: dict[str, Any]) -> list[str]:
     """Format an observe/step/reset session reply for human output."""
     if "text" not in reply:
         return []
     end = f"   END {reply['reason']} success={reply['success']}" if reply["done"] else ""
-    return [
-        f"step {reply['step']}   reward {reply['reward']:+.4g}   total {reply['total']:.4g}{end}",
-        f"text:  {reply['text']}",
-        f"state: {json.dumps(reply['state'])}",
-        f"frame: {reply['frame']}",
-    ]
+    repeat = reply.get("repeat")
+    reward = f"reward {reply['reward']:+.4g}"
+    if reply.get("last_reward") is not None:
+        reward = f"last reward {reply['last_reward']:+.4g}"
+    if repeat and repeat["steps"] > 1:
+        reward += f"   repeat ×{repeat['steps']} {repeat['reward']:+.4g}"
+    lines = [f"step {reply['step']}   {reward}   total {reply['total']:.4g}{end}"]
+    if reply.get("progress") is not None:
+        lines.append(f"progress: {_compact(reply['progress'])}")
+    if reply["text"]:
+        lines.append(f"text:  {_compact(reply['text'])}")
+    if reply["state"] is not None:
+        named = reply.get("named_state")
+        if isinstance(reply["text"], dict) and named:
+            named = {aid: labels or reply["state"][aid] for aid, labels in named.items()}
+        lines.append(f"state: {_compact(named or reply['state'])}")
+    if actions := reply.get("actions"):
+        choices = actions.get("legal_actions", actions["active_controls"] or actions["space"])
+        lines.append(f"actions: {_compact(choices)}")
+    if events := (repeat or {}).get("events") or reply.get("events"):
+        kinds = Counter(e.get("kind", "?") if isinstance(e, dict) else str(e) for e in events)
+        summary = ", ".join(f"{kind} ×{n}" if n > 1 else kind for kind, n in kinds.items())
+        lines.append(f"events: {_compact(summary)}")
+    if reply.get("reward_term_totals"):
+        lines.append(f"terms (last): {_compact(reply['reward_terms'])}")
+        if repeat and repeat["steps"] > 1:
+            lines.append(f"terms (repeat): {_compact(repeat['reward_terms'])}")
+        lines.append(f"terms (episode): {_compact(reply['reward_term_totals'])}")
+    if reply["frame"]:
+        lines.append(f"frame: {reply['frame']}")
+    return lines
 
 
 def open_session(

@@ -10,7 +10,6 @@ from vidyagym.package.plugin import BoundGameOperations
 from vidyagym.runtime.bridge import BridgeAdapter
 from vidyagym.runtime.bridge.fake import ACTION_SPACE, OBSERVATION_SPACE, FakeBridgeServer
 from vidyagym.runtime.capture import CaptureError, Frame, WindowCapture, crop_to_aspect, resize
-from vidyagym.runtime.host import HostServer, RemoteHost, auto_approve
 from vidyagym.runtime.host.local import LocalHost
 from vidyagym.schemas import AdapterConfig
 
@@ -112,16 +111,48 @@ def test_bridge_adapter_pixels_come_from_the_window(tmp_path, monkeypatch):
     assert calls == [(16, 16), (16, 16)]
 
 
-def test_sandbox_captures_through_the_host_service(tmp_path, monkeypatch):
-    marker = np.arange(2 * 3 * 3, dtype=np.uint8).reshape(2, 3, 3)
-    monkeypatch.setattr(
-        LocalHost, "capture", lambda self, package, **kw: Frame(marker, 0.0, {"id": 9})
-    )
-    workspace = tmp_path / "ws"
-    write_package(workspace / "vidyagym-fakejump")
-    server = HostServer(workspace, approve=auto_approve, log=lambda message: None).start()
-    try:
-        frame = RemoteHost(server.url, server.token).capture("fakejump", shape=(2, 3))
-    finally:
-        server.stop()
-    assert (frame.pixels == marker).all() and frame.window == {"id": 9}
+def _write_fake_wsi_ring(path, w: int, h: int, fill: int, *, pid: int, seq: int = 2, t_ns: int = 1000):
+    import struct
+
+    stride = w * 3
+    slot_bytes = stride * h
+    hdr = struct.pack(
+        capture_core._WSI_SHM_HEADER_FMT,
+        capture_core._WSI_SHM_MAGIC,
+        capture_core._WSI_SHM_VERSION,
+        w,
+        h,
+        stride,
+        slot_bytes,
+        seq,
+        t_ns,
+        pid,
+    ).ljust(capture_core._WSI_SHM_HEADER_BYTES, b"\x00")
+    slot = np.full((h, w, 3), fill, dtype=np.uint8).tobytes()
+    path.write_bytes(hdr + slot + slot)
+
+
+def test_wsi_shm_discovers_wine_child_swapchain_by_pid(tmp_path, monkeypatch):
+    import os
+
+    my_pid = os.getpid()
+    # Other process's ring (must be ignored)
+    _write_fake_wsi_ring(tmp_path / "vidyagym-wsi-1111.shm", 128, 72, 10, pid=1, t_ns=9999)
+    # Wine child swapchain XID (9999) owned by our game PID (top-level title XID is 5555)
+    child_ring = tmp_path / "vidyagym-wsi-9999.shm"
+    _write_fake_wsi_ring(child_ring, 128, 72, 123, pid=my_pid, seq=4, t_ns=5000)
+
+    monkeypatch.setattr(capture_core, "_WSI_SHM_DIR", str(tmp_path))
+    monkeypatch.setattr(capture_core.sys, "platform", "linux")
+    monkeypatch.delenv("VIDYAGYM_CAPTURE_NO_WSI_SHM", raising=False)
+    monkeypatch.setattr(capture_core, "descendants", lambda roots: {my_pid})
+    backend = Backend([window(5555, my_pid, 1440, 1080)], {})  # X11 backend intentionally has no image!
+    monkeypatch.setattr(capture_core, "_backend", lambda: backend)
+
+    grabber = WindowCapture(lambda: [my_pid])
+    frame = grabber.grab((36, 64))
+    assert frame.backend == "wsi_shm"
+    assert frame.pixels.shape == (36, 64, 3)
+    assert int(frame.pixels.mean()) == 123
+    assert grabber._wsi_shm is not None and grabber._wsi_shm.path == str(child_ring)
+    grabber._wsi_shm.close()

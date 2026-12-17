@@ -20,6 +20,47 @@ class InputStateTracker:
     held: dict[str, int] = field(default_factory=lambda: {k: 0 for k in STANDARD_KEYS})
     rem_x: float = 0.0
     rem_y: float = 0.0
+    rem_scroll: float = 0.0
+
+    def is_cursor_mode(self, action: dict[str, Any], config: InputConfig) -> bool:
+        """True when this step targets absolute window-normalized `(cursor_x, cursor_y)`."""
+
+        allowed = set(config.active_controls) if config.active_controls else None
+        if "cursor_mode" in action and (allowed is None or "cursor_mode" in allowed):
+            return bool(int(action["cursor_mode"]))
+        return bool(config.cursor_mode)
+
+    def compute_cursor_target(
+        self, action: dict[str, Any], config: InputConfig
+    ) -> tuple[float, float] | None:
+        """Return clamped window-normalized `(x, y)` in `[0, 1] x [0, 1]` if in cursor mode."""
+
+        if not self.is_cursor_mode(action, config):
+            return None
+        allowed = set(config.active_controls) if config.active_controls else None
+        has_x = "cursor_x" in action and (allowed is None or "cursor_x" in allowed)
+        has_y = "cursor_y" in action and (allowed is None or "cursor_y" in allowed)
+        if not (has_x or has_y):
+            return None
+        nx = float(action.get("cursor_x", 0.5) if has_x else 0.5)
+        ny = float(action.get("cursor_y", 0.5) if has_y else 0.5)
+        nx = min(1.0, max(0.0, nx))
+        ny = min(1.0, max(0.0, ny))
+        return nx, ny
+
+    def compute_scroll(self, action: dict[str, Any], config: InputConfig) -> int:
+        """Convert continuous `scroll` wheel delta into integer scroll clicks."""
+
+        allowed = set(config.active_controls) if config.active_controls else None
+        raw = (
+            float(action.get("scroll", 0.0) or 0.0)
+            if (allowed is None or "scroll" in allowed)
+            else 0.0
+        )
+        total = raw + self.rem_scroll
+        steps = int(round(total))
+        self.rem_scroll = total - steps
+        return steps
 
     def diff_keys(
         self,
@@ -64,8 +105,11 @@ class InputStateTracker:
         - positive `pitch` looks down (+dy); negative `pitch` looks up (-dy)
         Set `invert_yaw` / `invert_pitch` in `InputConfig` for games with inverted axes.
         Sub-count remainders accumulate across steps so fine mu-law turns never vanish.
+        Returns `(0, 0)` when `cursor_mode` is active for this step.
         """
 
+        if self.is_cursor_mode(action, config):
+            return 0, 0
         allowed = set(config.active_controls) if config.active_controls else None
         yaw = (
             float(action.get("yaw", 0.0) or 0.0)
@@ -98,6 +142,7 @@ class InputStateTracker:
             self.held[key] = 0
         self.rem_x = 0.0
         self.rem_y = 0.0
+        self.rem_scroll = 0.0
         return released
 
 

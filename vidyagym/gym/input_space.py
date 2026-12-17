@@ -65,9 +65,13 @@ STANDARD_MOUSE_BUTTONS: tuple[str, ...] = (
 )
 
 STANDARD_CAMERA_AXES: tuple[str, ...] = ("yaw", "pitch")
+STANDARD_CURSOR_AXES: tuple[str, ...] = ("cursor_x", "cursor_y", "scroll")
+STANDARD_CURSOR_MODE: tuple[str, ...] = ("cursor_mode",)
 
 STANDARD_KEYS: tuple[str, ...] = STANDARD_KEYBOARD_KEYS + STANDARD_MOUSE_BUTTONS
-STANDARD_CONTROLS: tuple[str, ...] = STANDARD_KEYS + STANDARD_CAMERA_AXES
+STANDARD_CONTROLS: tuple[str, ...] = (
+    STANDARD_KEYS + STANDARD_CAMERA_AXES + STANDARD_CURSOR_MODE + STANDARD_CURSOR_AXES
+)
 CORE_STANDARD_CONTROLS: tuple[str, ...] = (
     "w",
     "a",
@@ -78,9 +82,18 @@ CORE_STANDARD_CONTROLS: tuple[str, ...] = (
     "yaw",
     "pitch",
 )
+CORE_CURSOR_CONTROLS: tuple[str, ...] = (
+    "cursor_mode",
+    "cursor_x",
+    "cursor_y",
+    "mouse_left",
+    "mouse_right",
+    "scroll",
+)
 
 DEFAULT_YAW_RANGE: tuple[float, float] = (-30.0, 30.0)
 DEFAULT_PITCH_RANGE: tuple[float, float] = (-15.0, 15.0)
+DEFAULT_SCROLL_RANGE: tuple[float, float] = (-10.0, 10.0)
 
 
 class InputConfigError(ValueError):
@@ -91,22 +104,37 @@ def standard_action_space(
     *,
     yaw_range: tuple[float, float] = DEFAULT_YAW_RANGE,
     pitch_range: tuple[float, float] = DEFAULT_PITCH_RANGE,
+    scroll_range: tuple[float, float] = DEFAULT_SCROLL_RANGE,
 ) -> gym.spaces.Dict:
-    """Build the canonical keyboard + mouse-button + `(yaw, pitch)` Gymnasium Dict space."""
+    """Build the canonical unified keyboard + mouse + relative `(yaw, pitch)` + absolute cursor space.
+
+    - `cursor_mode = 0`: pointer-locked 3D mode (relative `yaw`, `pitch` look deltas).
+    - `cursor_mode = 1`: absolute 2D/UI computer-use mode (`cursor_x`, `cursor_y` in `[0, 1]`
+      normalized inside the game window, compatible with Dexter-1 / CUA / strategy & management UIs).
+    """
 
     yaw_low, yaw_high = float(yaw_range[0]), float(yaw_range[1])
     pitch_low, pitch_high = float(pitch_range[0]), float(pitch_range[1])
+    scroll_low, scroll_high = float(scroll_range[0]), float(scroll_range[1])
     if yaw_low >= yaw_high:
         raise InputConfigError(f"yaw_range low ({yaw_low}) must be below high ({yaw_high})")
     if pitch_low >= pitch_high:
         raise InputConfigError(
             f"pitch_range low ({pitch_low}) must be below high ({pitch_high})"
         )
+    if scroll_low >= scroll_high:
+        raise InputConfigError(
+            f"scroll_range low ({scroll_low}) must be below high ({scroll_high})"
+        )
     return gym.spaces.Dict(
         {
             **{key: gym.spaces.Discrete(2) for key in STANDARD_KEYS},
             "yaw": gym.spaces.Box(yaw_low, yaw_high, shape=(), dtype=np.float32),
             "pitch": gym.spaces.Box(pitch_low, pitch_high, shape=(), dtype=np.float32),
+            "cursor_mode": gym.spaces.Discrete(2),
+            "cursor_x": gym.spaces.Box(0.0, 1.0, shape=(), dtype=np.float32),
+            "cursor_y": gym.spaces.Box(0.0, 1.0, shape=(), dtype=np.float32),
+            "scroll": gym.spaces.Box(scroll_low, scroll_high, shape=(), dtype=np.float32),
         }
     )
 
@@ -114,7 +142,15 @@ def standard_action_space(
 def standard_noop_action() -> dict[str, Any]:
     """The do-nothing action for `STANDARD_ACTION_SPACE`."""
 
-    return {**{key: 0 for key in STANDARD_KEYS}, "yaw": 0.0, "pitch": 0.0}
+    return {
+        **{key: 0 for key in STANDARD_KEYS},
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "cursor_mode": 0,
+        "cursor_x": 0.5,
+        "cursor_y": 0.5,
+        "scroll": 0.0,
+    }
 
 
 STANDARD_ACTION_SPACE: gym.spaces.Dict = standard_action_space()
@@ -148,6 +184,7 @@ class InputConfig:
     invert_pitch: bool = False
     focus_on_reset: bool = True
     center_cursor: bool = True
+    cursor_mode: bool = False
 
     def __post_init__(self) -> None:
         if self.mode not in ("host", "bridge", "hybrid"):
@@ -193,6 +230,7 @@ class InputConfig:
             "invert_pitch": self.invert_pitch,
             "focus_on_reset": self.focus_on_reset,
             "center_cursor": self.center_cursor,
+            "cursor_mode": self.cursor_mode,
         }
 
 
@@ -395,8 +433,10 @@ def sample_masked_action(
 
 
 __all__ = [
+    "CORE_CURSOR_CONTROLS",
     "CORE_STANDARD_CONTROLS",
     "DEFAULT_PITCH_RANGE",
+    "DEFAULT_SCROLL_RANGE",
     "DEFAULT_YAW_RANGE",
     "InputConfig",
     "InputConfigError",
@@ -404,6 +444,8 @@ __all__ = [
     "STANDARD_ACTION_SPACE",
     "STANDARD_CAMERA_AXES",
     "STANDARD_CONTROLS",
+    "STANDARD_CURSOR_AXES",
+    "STANDARD_CURSOR_MODE",
     "STANDARD_KEYBOARD_KEYS",
     "STANDARD_KEYS",
     "STANDARD_MOUSE_BUTTONS",

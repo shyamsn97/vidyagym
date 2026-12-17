@@ -41,38 +41,7 @@ def bridge_check(
         fail(str(exc), code=2)
     except (BridgeError, BridgeProtocolError) as exc:
         fail(str(exc))
-    from vidyagym.builder.progress import record_workspace_progress
-
-    record_workspace_progress("bridge_check", ok=bool(report.passed), detail=str(adapter or ""))
     print_report(report, as_json, ("BRIDGE OK", "BRIDGE FAILED"))
-
-
-@bridge_app.command("send")
-def bridge_send(
-    adapter: Annotated[str | None, typer.Argument(help="Installed adapter id.")] = None,
-    message: Annotated[str | None, typer.Argument(help="JSON command (default: observe).")] = None,
-    port: int | None = None, host: str | None = None, frame: Path | None = None,
-    scale: Annotated[int, typer.Option(min=1)] = 1, watch: float | None = None,
-    interval: Annotated[float, typer.Option(min=0.05)] = 1.0, timeout: float = 30.0,
-) -> None:
-    """Send one command to a running bridge; never launch the game."""
-    from vidyagym.runtime.bridge.client import BridgeError, BridgeProtocolError
-    from vidyagym.runtime.bridge.tools import BridgeArgumentError, run_send
-    from vidyagym.runtime.host import HostError
-
-    try:
-        run_send(
-            adapter, message, port=port, host=host, frame=frame, scale=scale,
-            watch_seconds=watch, interval=interval, timeout=timeout, echo=typer.echo,
-        )
-    except BridgeArgumentError as exc:
-        raise typer.BadParameter(str(exc)) from exc
-    except (ValueError, BridgeError, BridgeProtocolError, HostError) as exc:
-        fail(str(exc))
-    if frame is not None and frame.is_file():
-        from vidyagym.builder.progress import record_workspace_progress
-
-        record_workspace_progress("start_frame", ok=True, detail=str(frame))
 
 
 @bridge_app.command("fake")

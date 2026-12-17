@@ -1,41 +1,24 @@
-"""First-class Modal GPU provider with userspace Vulkan X11 SHM WSI + Wine64/DXVK/vkd3d-proton.
+"""First-class Modal GPU provider backed by a real Dockerfile + declarative YAML layers.
 
-Modal GPU Sandboxes run under gVisor (`runtime="gvisor"`), which exposes full
-NVIDIA Vulkan 1.4 rendering (`/dev/nvidia*`, `/dev/nvidiactl`, `/dev/nvidia-uvm`)
-but omits `/dev/nvidia-modeset` and `/dev/dri`.
-
-`ModalProvider` unlocks full hardware-accelerated Vulkan, 64-bit native Linux
-games, and 64-bit Windows Direct3D 9/10/11/12 (via Wine64 + DXVK + vkd3d-proton)
-on Modal GPUs by:
-  1. Installing our userspace implicit Vulkan WSI layer (`VkLayer_vg_x11_shm`,
-     built from `vidyagym.deploy/bootstrap/wsi/vg_wsi_x11.c`), which allocates real
-     `DEVICE_LOCAL` GPU swapchain images and blits presented frames into X11 via
-     MIT-SHM without touching `/dev/nvidia-modeset` or `/dev/dri`.
-  2. Running headless 60 Hz `Xorg` with `xserver-xorg-video-dummy` + `fluxbox`
-     (giving DXVK/DXGI a real 60 Hz XRandR mode instead of Xvfb's 0 Hz).
-  3. Baking a pre-initialized 64-bit Wine + DXVK + vkd3d-proton prefix, an
-     `umu-run` shim (so core `vidyagym`'s `ProtonLauncher` works unmodified),
-     `vidyagym`, and `vidyagym-capture` into a cached Modal Image.
-  4. Mounting a persistent Modal Volume at `/mnt/vidyagym` symlinked to
-     `~/.local/share/Steam` so fetched Steam games are shared across sandboxes.
-  5. Persisting active sandbox IDs in `~/.config/vidyagym-infra/modal-sandboxes.json`
-     so `vg-infra up`, `status`, `smoke`, `serve`, `run`, `steam fetch`, and
-     `down` work across CLI invocations.
-
-Note: 32-bit x86 Windows binaries remain unsupported under gVisor; use
-`SkyPilotProvider` on GCP L4 for 32-bit titles.
+All OS/Vulkan WSI/Xorg/gVisor/Wine/DXVK files live cleanly under
+`vidyagym/deploy/bootstrap/modal/` and `vidyagym/deploy/bootstrap/wsi/`.
+Per-workload packages, commands, and env vars are layered declaratively from
+`ClusterSpec` (`apt`, `pip`, `setup`, `env`).
 """
 
 from __future__ import annotations
 
 import base64
+import fnmatch
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import tarfile
 import tempfile
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
@@ -51,225 +34,26 @@ from vidyagym.deploy.providers.base import (
     ProviderError,
 )
 
-WSI_DIR = Path(__file__).resolve().parent.parent / "bootstrap" / "wsi"
-SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "bootstrap" / "scripts"
+BOOTSTRAP_DIR = Path(__file__).resolve().parent.parent / "bootstrap"
+WSI_DIR = BOOTSTRAP_DIR / "wsi"
+MODAL_DOCKERFILE = BOOTSTRAP_DIR / "modal" / "Dockerfile"
 DEFAULT_STATE_FILE = Path("~/.config/vidyagym-infra/modal-sandboxes.json")
 DEFAULT_VOLUME_NAME = "vidyagym-steam-cache"
-DXVK_VERSION = "2.6.1"
-VKD3D_PROTON_VERSION = "2.14.1"
-
-XORG_DUMMY_CONF = """Section "ServerFlags"
-    Option "AutoAddDevices" "false"
-    Option "DontVTSwitch" "true"
-    Option "DontZap" "true"
-EndSection
-
-Section "Device"
-    Identifier "DummyCard"
-    Driver "dummy"
-    VideoRam 256000
-EndSection
-
-Section "Monitor"
-    Identifier "DummyMonitor"
-    HorizSync 28.0-120.0
-    VertRefresh 48.0-75.0
-    Modeline "1920x1080_60.00" 148.50 1920 2008 2052 2200 1080 1084 1089 1125 +hsync +vsync
-    Modeline "1280x720_60.00" 74.50 1280 1344 1472 1664 720 723 728 748 -hsync +vsync
-EndSection
-
-Section "Screen"
-    Identifier "DummyScreen"
-    Device "DummyCard"
-    Monitor "DummyMonitor"
-    DefaultDepth 24
-    SubSection "Display"
-        Depth 24
-        Modes "1920x1080_60.00" "1280x720_60.00"
-    EndSubSection
-EndSection
-"""
-
-GVISOR_PIPE2_SHIM_C = r"""#define _GNU_SOURCE
-#include <dlfcn.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <unistd.h>
-
-/* Modal gVisor rejects O_DIRECT on pipe2(2) with EINVAL, which trips Steam's
- * controllerxinput_linux.cpp assert. Retry without O_DIRECT when that happens.
- */
-int pipe2(int pipefd[2], int flags) {
-    static int (*real_pipe2)(int[2], int) = NULL;
-    if (!real_pipe2) {
-        real_pipe2 = dlsym(RTLD_NEXT, "pipe2");
-    }
-    int r = real_pipe2(pipefd, flags);
-    if (r < 0 && errno == EINVAL && (flags & O_DIRECT)) {
-        r = real_pipe2(pipefd, flags & ~O_DIRECT);
-    }
-    return r;
-}
-"""
-
-STEAM_MODAL_SHIM_SH = r"""#!/usr/bin/env bash
-# Modal gVisor wrapper for Valve's 64-bit Linux Steam client (`steamrt64/steam`).
-# Runs natively without bubblewrap/pressure-vessel user namespaces and keeps
-# Steam attached to PulseAudio's dummy null sink (never PULSE_SERVER=nonexistent).
-set -euo pipefail
-STEAM_ROOT="${HOME}/.local/share/Steam"
-if [ ! -x "${STEAM_ROOT}/steamrt64/steam" ]; then
-  echo "64-bit Steam client not installed in ${STEAM_ROOT}/steamrt64. Run 'vg-infra steam sync-offline <cluster>'." >&2
-  exit 1
-fi
-unset PULSE_SERVER
-export STEAM_STEAMRT_RECURSION_GUARD=1
-export LD_LIBRARY_PATH="${STEAM_ROOT}/steamrt64:${STEAM_ROOT}/ubuntu12_64:${LD_LIBRARY_PATH:-}"
-export LD_PRELOAD="/usr/local/lib/libvg_gvisor_pipe2.so${LD_PRELOAD:+:${LD_PRELOAD}}"
-cd "${STEAM_ROOT}"
-exec "${STEAM_ROOT}/steamrt64/steam" -cef-disable-sandbox "$@"
-"""
-
-UMU_SHIM_SH = r"""#!/usr/bin/env bash
-# Modal gVisor shim for `umu-run`: invokes 64-bit Wine with pre-baked DXVK + vkd3d-proton
-# without bubblewrap/pressure-vessel user namespaces, keeping `vidyagym.ProtonLauncher` unmodified.
-set -euo pipefail
-export WINEPREFIX="${WINEPREFIX:-/opt/wp64}"
-export WINEARCH="win64"
-export WINEESYNC=0
-export WINEFSYNC=0
-_VG_DXVK_OVERRIDES="winemenubuilder.exe,winedbg.exe,UnityCrashHandler64.exe,UnityCrashHandler32.exe=d;winhttp,version,d3d12,d3d12core,d3d11,d3d10core,d3d9,dxgi=n,b;mscoree,mshtml="
-if [ -n "${WINEDLLOVERRIDES:-}" ]; then
-  export WINEDLLOVERRIDES="${WINEDLLOVERRIDES};${_VG_DXVK_OVERRIDES}"
-else
-  export WINEDLLOVERRIDES="${_VG_DXVK_OVERRIDES}"
-fi
-export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/etc/vulkan/icd.d/nvidia_icd.json}"
-export VG_X11_SHM_WSI="${VG_X11_SHM_WSI:-1}"
-
-if [ ! -f "${WINEPREFIX}/system.reg" ]; then
-  mkdir -p "$(dirname "${WINEPREFIX}")"
-  cp -a /opt/wp64 "${WINEPREFIX}"
-fi
-
-exec /usr/lib/wine/wine64 "$@"
-"""
-
-MODAL_ENV_SH = r"""export DISPLAY=":99"
-mkdir -p /tmp/runtime-root 2>/dev/null && chmod 700 /tmp/runtime-root 2>/dev/null || true
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/runtime-root}"
-export VK_ICD_FILENAMES="/etc/vulkan/icd.d/nvidia_icd.json"
-export VG_X11_SHM_WSI="1"
-export VG_MODAL_SANDBOX="1"
-export VIDYAGYM_STEAM_OFFLINE="1"
-export WINEPREFIX="${WINEPREFIX:-/opt/wp64}"
-export WINEARCH="win64"
-export WINEESYNC=0
-export WINEFSYNC=0
-export VIDYAGYM_UMU_RUN="/usr/local/bin/umu-run"
-export VIDYAGYM_PROTON_PREFIXES="${HOME}/.vidyagym/prefixes"
-if [ -f /usr/lib/x86_64-linux-gnu/libfreetype.so.6 ]; then
-  case ":${LD_PRELOAD:-}:" in
-    *":/usr/lib/x86_64-linux-gnu/libfreetype.so.6:"*) ;;
-    *) export LD_PRELOAD="/usr/lib/x86_64-linux-gnu/libfreetype.so.6${LD_PRELOAD:+:${LD_PRELOAD}}" ;;
-  esac
-fi
-export PATH="${HOME}/vidyagym-venv/bin:${HOME}/.local/bin:${PATH}"
-"""
-
-MODAL_ENTRYPOINT_SH = r"""set -euo pipefail
-mkdir -p /root/.fluxbox /root/.vidyagym-infra /root/.vidyagym/prefixes /root/.local/share /root/.steam /tmp/.X11-unix /tmp/runtime-root
-chmod 1777 /tmp/.X11-unix
-chmod 700 /tmp/runtime-root
-export XDG_RUNTIME_DIR="/tmp/runtime-root"
-
-# Link Steam library into the mounted persistent Modal Volume when available
-if [ -d /mnt/vidyagym ]; then
-  mkdir -p /mnt/vidyagym/Steam/steamapps/common
-  if [ ! -L /root/.local/share/Steam ]; then
-    rm -rf /root/.local/share/Steam
-    ln -s /mnt/vidyagym/Steam /root/.local/share/Steam
-  fi
-  ln -sfn /mnt/vidyagym/Steam /root/.steam/steam
-  ln -sfn /mnt/vidyagym/Steam /root/.steam/root
-  ln -sfn /mnt/vidyagym/Steam/linux64 /root/.steam/sdk64
-  ln -sfn /mnt/vidyagym/Steam/linux32 /root/.steam/sdk32
-  ln -sfn /mnt/vidyagym/Steam/steamrt64 /root/.steam/bin64
-  if [ -f /mnt/vidyagym/Steam/.vg_registry.vdf ] && [ ! -f /root/.steam/registry.vdf ]; then
-    cp /mnt/vidyagym/Steam/.vg_registry.vdf /root/.steam/registry.vdf
-    chmod 600 /root/.steam/registry.vdf
-  fi
-fi
-
-cat >/root/.fluxbox/init <<'FBEOF'
-session.screen0.toolbar.visible: false
-session.screen0.workspaces: 1
-session.screen0.windowPlacement: RowSmartPlacement
-session.screen0.rootCommand:
-FBEOF
-
-cat >/root/.fluxbox/overlay <<'FBEOF'
-background: flat
-background.color: #111111
-FBEOF
-
-Xorg :99 -config /etc/X11/xorg-dummy.conf -noreset \
-    +extension GLX +extension RANDR +extension RENDER \
-    -logfile /tmp/xorg.log >/tmp/xorg_std.log 2>&1 &
-
-for _ in $(seq 1 30); do
-    if [ -S /tmp/.X11-unix/X99 ]; then break; fi
-    sleep 0.2
-done
-
-export DISPLAY=:99
-fluxbox >/tmp/fluxbox.log 2>&1 &
-pulseaudio --start --exit-idle-time=-1 >/tmp/pa.log 2>&1 || true
-pactl load-module module-null-sink sink_name=vg_null >/dev/null 2>&1 || true
-/usr/lib/wine/wineserver64 -p >/dev/null 2>&1 || true
-
-# Auto-start 64-bit Steam in Offline Mode if offline credentials + client are cached on volume
-if [ -x /root/.local/share/Steam/steamrt64/steam ] \
-   && [ -f /root/.local/share/Steam/local.vdf ] \
-   && [ -f /root/.local/share/Steam/config/loginusers.vdf ]; then
-  rm -f /root/.steam/steam.pid /root/.steam/starting \
-        /root/.local/share/Steam/.crash \
-        /root/.local/share/Steam/logs/steamui_login.txt
-  nohup setsid /usr/local/bin/steam -noverifyfiles -nobootstrapupdate -silent -offline -no-browser -nofriendsui -nochatui >/tmp/steam-offline.log 2>&1 </dev/null &
-  # Watchdog: on cold boot under gVisor, steamwebhelper can occasionally wedge at -steamid=0
-  # (blocking SteamAPI_Init). Restart only actual steamwebhelper procs wedged at 0.
-  (
-    sleep 15
-    for _ in $(seq 1 6); do
-      if ps -eo comm=,args= | awk '$1 == "steamwebhelper" && $0 ~ /-steamid=[1-9][0-9]*/ {found=1} END {exit !found}'; then
-        break
-      fi
-      pids=$(ps -eo pid=,comm=,args= | awk '$2 == "steamwebhelper" && $0 ~ /-steamid=0([[:space:]]|$)/ {print $1}')
-      if [ -n "$pids" ]; then
-        kill -9 $pids 2>/dev/null || true
-      fi
-      sleep 10
-    done
-  ) >/tmp/steam-watchdog.log 2>&1 &
-fi
-
-exec sleep infinity
-"""
 
 
 def _import_modal() -> Any:
+    os.environ.setdefault("MODAL_IMAGE_BUILDER_VERSION", "2025.06")
     try:
         import modal
     except ImportError as exc:
         raise ProviderError(
-            "Modal SDK is not installed. Install with: `uv sync --extra modal`"
+            "Modal SDK is not installed. Install with: `uv sync --extra deploy`"
         ) from exc
     return modal
 
 
 def _remote_shell_path(path: str) -> str:
     """Safely quote a remote path while preserving leading `~/` expansion."""
-
     cleaned = path.rstrip("/") or "/"
     if cleaned == "~":
         return '"$HOME"'
@@ -280,7 +64,6 @@ def _remote_shell_path(path: str) -> str:
 
 def _normalize_modal_gpu(accelerators: str | None) -> str | None:
     """Convert SkyPilot-style `L4:1` accelerator strings to Modal GPU specs (`L4`)."""
-
     if not accelerators:
         return None
     clean = accelerators.strip()
@@ -292,168 +75,51 @@ def _normalize_modal_gpu(accelerators: str | None) -> str | None:
     return clean
 
 
+def _extras_suffix(extras: Sequence[str]) -> str:
+    cleaned = [e.strip() for e in extras if e.strip()]
+    return f"[{','.join(cleaned)}]" if cleaned else ""
+
+
 def build_modal_gpu_image(
     modal: Any,
     spec: ClusterSpec | None = None,
     *,
     staged_vidyagym_dir: Path | None = None,
-    include_wine_dxvk: bool = True,
-    dxvk_version: str = DXVK_VERSION,
-    vkd3d_version: str = VKD3D_PROTON_VERSION,
 ) -> Any:
-    """Build the cached Modal Image with WSI layer, 60 Hz Xorg dummy, Wine64+DXVK/vkd3d, and vidyagym."""
-
-    wsi_c = WSI_DIR / "vg_wsi_x11.c"
-    wsi_json = WSI_DIR / "VkLayer_vg_x11_shm.json"
-    if not wsi_c.is_file() or not wsi_json.is_file():
-        raise ProviderError(f"Missing WSI layer sources under {WSI_DIR}")
-
-    apt_pkgs = [
-        "build-essential",
-        "gcc",
-        "curl",
-        "ca-certificates",
-        "git",
-        "unzip",
-        "zstd",
-        "pkg-config",
-        "libvulkan-dev",
-        "libvulkan1",
-        "vulkan-tools",
-        "libxcb1-dev",
-        "libxcb-shm0-dev",
-        "libxcb-randr0-dev",
-        "libx11-dev",
-        "libx11-xcb-dev",
-        "xserver-xorg-core",
-        "xserver-xorg-video-dummy",
-        "x11-xserver-utils",
-        "x11-utils",
-        "fluxbox",
-        "pulseaudio",
-        "pulseaudio-utils",
-        "mesa-utils",
-        "libgl1",
-        "libegl1",
-        "libgles2",
-        "libwayland-dev",
-        "libgbm-dev",
-        "libdrm-dev",
-        "libegl-dev",
-        "libgl-dev",
-        "libpipewire-0.3-dev",
-        "libclang-dev",
-        "imagemagick",
-        "lsof",
-        "xdotool",
-        "libgtk2.0-0t64",
-        "libxcb-res0",
-        "libopenal1",
-        "libnm0",
-        "libibus-1.0-5",
-        "libnss3",
-        "libnspr4",
-        "libasound2t64",
-        "libatk1.0-0t64",
-        "libatk-bridge2.0-0t64",
-        "libcups2t64",
-        "libxkbcommon0",
-        "libxtst6",
-        "libfreetype6",
-    ]
-    if include_wine_dxvk:
-        apt_pkgs.extend(["wine64", "mingw-w64"])
+    """Build the cached Modal Image from `bootstrap/modal/Dockerfile` + declarative YAML layers."""
+    if not MODAL_DOCKERFILE.is_file():
+        raise ProviderError(f"Missing Modal Dockerfile at {MODAL_DOCKERFILE}")
 
     image = (
-        modal.Image.from_registry("ubuntu:24.04", add_python="3.11")
-        .env(
-            {
-                "DEBIAN_FRONTEND": "noninteractive",
-                "NVIDIA_DRIVER_CAPABILITIES": "all",
-                "DISPLAY": ":99",
-                "XDG_RUNTIME_DIR": "/tmp/runtime-root",
-                "VK_ICD_FILENAMES": "/etc/vulkan/icd.d/nvidia_icd.json",
-                "VG_X11_SHM_WSI": "1",
-                "VG_MODAL_SANDBOX": "1",
-                "VIDYAGYM_STEAM_OFFLINE": "1",
-                "WINEPREFIX": "/opt/wp64",
-                "WINEARCH": "win64",
-                "WINEESYNC": "0",
-                "WINEFSYNC": "0",
-                "WINEDLLOVERRIDES": "winemenubuilder.exe=d;d3d12,d3d12core,d3d11,d3d10core,d3d9,dxgi=n,b;mscoree,mshtml=",
-                "VIDYAGYM_UMU_RUN": "/usr/local/bin/umu-run",
-                "VIDYAGYM_PROTON_PREFIXES": "/root/.vidyagym/prefixes",
-            }
+        modal.Image.from_dockerfile(
+            MODAL_DOCKERFILE,
+            context_dir=BOOTSTRAP_DIR,
+            add_python="3.11",
         )
-        .apt_install(*apt_pkgs)
         .pip_install("pillow", "uv")
-        .add_local_file(str(wsi_c), "/usr/local/src/vg_wsi_x11.c", copy=True)
-        .add_local_file(
-            str(wsi_json),
-            "/etc/vulkan/implicit_layer.d/VkLayer_vg_x11_shm.json",
-            copy=True,
-        )
-        .run_commands(
-            "gcc -O3 -shared -fPIC -Wall -Wextra /usr/local/src/vg_wsi_x11.c "
-            "-o /usr/local/lib/libVkLayer_vg_x11_shm.so "
-            "-lxcb -lxcb-shm -lX11 -lX11-xcb -lpthread -ldl",
-            f"printf '%s' {shlex.quote(base64.b64encode(GVISOR_PIPE2_SHIM_C.encode()).decode())} "
-            "| base64 -d >/usr/local/src/vg_gvisor_pipe2.c "
-            "&& gcc -O2 -shared -fPIC /usr/local/src/vg_gvisor_pipe2.c "
-            "-o /usr/local/lib/libvg_gvisor_pipe2.so -ldl",
-            f"printf '%s' {shlex.quote(base64.b64encode(XORG_DUMMY_CONF.encode()).decode())} "
-            "| base64 -d >/etc/X11/xorg-dummy.conf",
-            f"printf '%s' {shlex.quote(base64.b64encode(UMU_SHIM_SH.encode()).decode())} "
-            "| base64 -d >/usr/local/bin/umu-run && chmod +x /usr/local/bin/umu-run",
-            f"printf '%s' {shlex.quote(base64.b64encode(STEAM_MODAL_SHIM_SH.encode()).decode())} "
-            "| base64 -d >/usr/local/bin/steam && chmod +x /usr/local/bin/steam",
-            f"mkdir -p /root/.vidyagym-infra /tmp/runtime-root && chmod 700 /tmp/runtime-root "
-            f"&& printf '%s' {shlex.quote(base64.b64encode(MODAL_ENV_SH.encode()).decode())} "
-            "| base64 -d >/root/.vidyagym-infra/env.sh",
-        )
     )
 
-    if include_wine_dxvk:
-        dxvk_url = (
-            f"https://github.com/doitsujin/dxvk/releases/download/"
-            f"v{dxvk_version}/dxvk-{dxvk_version}.tar.gz"
-        )
-        vkd3d_url = (
-            f"https://github.com/HansKristian-Work/vkd3d-proton/releases/download/"
-            f"v{vkd3d_version}/vkd3d-proton-{vkd3d_version}.tar.zst"
-        )
-        image = image.run_commands(
-            f"curl -fsSL {dxvk_url} -o /opt/dxvk.tar.gz "
-            f"&& tar -xzf /opt/dxvk.tar.gz -C /opt && rm /opt/dxvk.tar.gz",
-            f"curl -fsSL {vkd3d_url} -o /opt/vkd3d.tar.zst "
-            f"&& tar --zstd -xf /opt/vkd3d.tar.zst -C /opt && rm /opt/vkd3d.tar.zst",
-            "WINEPREFIX=/opt/wp64 WINEARCH=win64 WINEESYNC=0 WINEFSYNC=0 "
-            "WINEDLLOVERRIDES=mscoree,mshtml= WINEDEBUG=-all "
-            "/usr/lib/wine/wine64 wineboot --init && sleep 5 && wineserver -k || true",
-            f"cp /opt/dxvk-{dxvk_version}/x64/*.dll /opt/wp64/drive_c/windows/system32/",
-            f"cp /opt/vkd3d-proton-{vkd3d_version}/x64/*.dll /opt/wp64/drive_c/windows/system32/",
-        )
-
-    # Install core `vidyagym` + `vidyagym-capture` into `/root/vidyagym-venv`
+    # Install core `vidyagym` (+ optional extras + `vidyagym-capture`) into `/root/vidyagym-venv`
     vg_cfg = spec.bootstrap.vidyagym if spec is not None else None
     install_capture = vg_cfg.install_capture if vg_cfg is not None else True
+    extras = _extras_suffix(vg_cfg.extras if vg_cfg is not None else ("train",))
 
     if staged_vidyagym_dir is not None and (staged_vidyagym_dir / "pyproject.toml").is_file():
         image = image.add_local_dir(str(staged_vidyagym_dir), "/root/vidyagym-src", copy=True)
         install_cmds = [
             "uv venv --seed --python 3.11 /root/vidyagym-venv",
-            'CC=gcc LDSHARED="gcc -shared" uv pip install --python /root/vidyagym-venv/bin/python -e /root/vidyagym-src hatchling pytest pillow',
+            f'CC=gcc LDSHARED="gcc -shared" uv pip install --python /root/vidyagym-venv/bin/python -e "/root/vidyagym-src{extras}" hatchling pytest pillow',
             "ln -sf /root/vidyagym-venv/bin/vidyagym /usr/local/bin/vidyagym",
         ]
         if install_capture and (staged_vidyagym_dir / "capture" / "Cargo.toml").is_file():
             install_cmds.append(
                 "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal "
-                "&& export PATH=\"$HOME/.cargo/bin:$PATH\" "
+                '&& export PATH="$HOME/.cargo/bin:$PATH" '
                 "&& uv pip install --python /root/vidyagym-venv/bin/python /root/vidyagym-src/capture"
             )
         image = image.run_commands(*install_cmds)
     elif vg_cfg is not None and vg_cfg.mode in {"git", "pypi"}:
-        pkg_spec = vg_cfg.git_url if vg_cfg.mode == "git" else vg_cfg.spec
+        pkg_spec = vg_cfg.git_url if vg_cfg.mode == "git" else f"{vg_cfg.spec}{extras}"
         install_cmds = [
             "uv venv --seed --python 3.11 /root/vidyagym-venv",
             f'CC=gcc LDSHARED="gcc -shared" uv pip install --python /root/vidyagym-venv/bin/python {shlex.quote(pkg_spec)} hatchling pytest pillow',
@@ -465,12 +131,93 @@ def build_modal_gpu_image(
             )
         image = image.run_commands(*install_cmds)
 
-    # Preload Ubuntu 24.04's system libfreetype6 AFTER apt_install/builds so native Linux
-    # Steam/Source 2 games (e.g. CS2) whose bundled older libfreetype.so.6 lacks
-    # FT_Get_Color_Glyph_Layer do not deadlock when dlopening system libharfbuzz.so.0.
-    image = image.env({"LD_PRELOAD": "/usr/lib/x86_64-linux-gnu/libfreetype.so.6"})
+    # Apply declarative user YAML layers (`apt`, `pip`, `setup`, `env`) cleanly on top of base cache
+    if spec is not None:
+        if spec.apt:
+            image = image.apt_install(*spec.apt)
+        if spec.pip:
+            pkgs = " ".join(shlex.quote(p) for p in spec.pip)
+            image = image.run_commands(f"uv pip install --python /root/vidyagym-venv/bin/python {pkgs}")
+        if spec.setup:
+            image = image.run_commands(*spec.setup)
+        if spec.env:
+            image = image.env(spec.env)
 
-    return image
+    # Snapshot base manual apt packages so `vidyagym package check` catches undeclared session apt installs.
+    image = image.run_commands(
+        "apt-mark showmanual | sort -u > /etc/vidyagym-base-apt-manual.txt"
+    )
+
+    # Preload Ubuntu 24.04 system libfreetype6 AFTER apt/builds so native Source 2 games (CS2)
+    # don't deadlock when dlopening system libharfbuzz.so.0.
+    return image.env({"LD_PRELOAD": "/usr/lib/x86_64-linux-gnu/libfreetype.so.6"})
+
+
+def _workspace_volume_name(cluster_name: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", cluster_name).strip("-") or "default"
+    return f"vidyagym-ws-{slug[:48]}"
+
+
+def _workspace_relpath(remote_path: str) -> str | None:
+    cleaned = remote_path.strip().rstrip("/")
+    for prefix in ("~/vidyagym-workspaces", "/root/vidyagym-workspaces"):
+        if cleaned == prefix:
+            return ""
+        if cleaned.startswith(prefix + "/"):
+            return cleaned[len(prefix) + 1 :]
+    return None
+
+
+def _is_modal_regular_file(entry_type: Any) -> bool:
+    """Return True iff a Modal Volume `FileEntry.type` denotes a regular file."""
+    if entry_type is None:
+        return True
+    name = getattr(entry_type, "name", None)
+    if isinstance(name, str):
+        return name.upper() == "FILE"
+    if isinstance(entry_type, int):
+        return entry_type == 1  # modal.volume.FileEntryType.FILE == 1
+    return str(entry_type).upper().endswith("FILE")
+
+
+def _download_from_modal_volume(
+    modal: Any,
+    volume_name: str,
+    rel_src: str,
+    local_dst: Path,
+    exclude_set: set[str],
+) -> None:
+    """Fallback workspace pull directly from Modal Volume when the sandbox is shutting down."""
+    vol = modal.Volume.from_name(volume_name)
+    prefix = rel_src.strip("/")
+    entries = vol.listdir(prefix or "/", recursive=True)
+    local_dst.mkdir(parents=True, exist_ok=True)
+
+    def _excluded(rel: Path) -> bool:
+        return any(
+            any(fnmatch.fnmatch(part, pat) for pat in exclude_set)
+            for part in rel.parts
+        )
+
+    for entry in entries:
+        entry_path = getattr(entry, "path", "").lstrip("/")
+        entry_type = getattr(entry, "type", None)
+        if not _is_modal_regular_file(entry_type):
+            continue
+        if prefix and entry_path == prefix:
+            rel = Path(Path(entry_path).name)
+        elif prefix and entry_path.startswith(prefix + "/"):
+            rel = Path(entry_path[len(prefix) + 1 :])
+        else:
+            rel = Path(entry_path)
+        if not rel.parts or _excluded(rel):
+            continue
+        target = local_dst / rel
+        if target.is_dir():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with open(target, "wb") as f:
+            vol.read_file_into_fileobj(entry_path, f)
 
 
 class ModalProvider:
@@ -504,8 +251,6 @@ class ModalProvider:
             os.chmod(self.state_file, 0o600)
 
     def has_sandbox(self, name: str) -> bool:
-        """Return True if `name` is tracked in local Modal sandbox state."""
-
         return name in self._sandboxes or name in self._load_state()
 
     def _resolve_sandbox(self, name: str) -> Any:
@@ -515,7 +260,7 @@ class ModalProvider:
         if not entry or not entry.get("object_id"):
             raise ProviderError(
                 f"No Modal sandbox tracked under name {name!r}. "
-                "Start one with `vg-infra up --provider modal --name ...`."
+                "Start one with `vidyagym deploy up -n ...`."
             )
         modal = _import_modal()
         sb = modal.Sandbox.from_id(entry["object_id"])
@@ -526,22 +271,9 @@ class ModalProvider:
         checks: list[CheckItem] = []
         try:
             modal = _import_modal()
-            checks.append(
-                CheckItem(
-                    name="modal_sdk",
-                    ok=True,
-                    detail=f"modal {getattr(modal, '__version__', 'installed')}",
-                )
-            )
+            checks.append(CheckItem(name="modal_sdk", ok=True, detail=f"modal {getattr(modal, '__version__', 'installed')}"))
         except ProviderError as exc:
-            checks.append(
-                CheckItem(
-                    name="modal_sdk",
-                    ok=False,
-                    detail=str(exc),
-                    fix="uv sync --extra modal && modal token new",
-                )
-            )
+            checks.append(CheckItem(name="modal_sdk", ok=False, detail=str(exc), fix="uv sync --extra deploy && modal token new"))
 
         modal_bin = shutil.which("modal")
         token_file = Path.home() / ".modal.toml"
@@ -553,12 +285,12 @@ class ModalProvider:
                 fix="modal token new" if modal_bin else "uv run modal token new",
             )
         )
-        wsi_ok = (WSI_DIR / "vg_wsi_x11.c").is_file() and (WSI_DIR / "VkLayer_vg_x11_shm.json").is_file()
+        wsi_ok = MODAL_DOCKERFILE.is_file() and (WSI_DIR / "vg_wsi_x11.c").is_file()
         checks.append(
             CheckItem(
-                name="vulkan_x11_shm_wsi",
+                name="modal_dockerfile_wsi",
                 ok=wsi_ok,
-                detail="vg_wsi_x11.c + manifest present" if wsi_ok else "missing WSI layer sources",
+                detail="Dockerfile + vg_wsi_x11.c present" if wsi_ok else "missing Modal bootstrap files",
             )
         )
         return CheckReport(checks=checks)
@@ -579,7 +311,6 @@ class ModalProvider:
         timeout_s = max(300, spec.autostop.idle_minutes * 60)
         vol_name = volume_name if volume_name is not None else self.volume_name
 
-        # Stage local vidyagym source cleanly if configured so the Modal image bakes it in.
         tmp_stage: tempfile.TemporaryDirectory[str] | None = None
         staged_vg: Path | None = None
         try:
@@ -605,16 +336,15 @@ class ModalProvider:
                 create_kwargs["encrypted_ports"] = list(encrypted_ports)
             if unencrypted_ports:
                 create_kwargs["unencrypted_ports"] = list(unencrypted_ports)
+            volumes: dict[str, Any] = {}
             if vol_name:
-                vol = modal.Volume.from_name(vol_name, create_if_missing=True)
-                create_kwargs["volumes"] = {"/mnt/vidyagym": vol}
+                volumes["/mnt/vidyagym"] = modal.Volume.from_name(vol_name, create_if_missing=True)
+            ws_vol_name = _workspace_volume_name(spec.name)
+            volumes["/root/vidyagym-workspaces"] = modal.Volume.from_name(ws_vol_name, create_if_missing=True)
+            create_kwargs["volumes"] = volumes
 
-            sandbox = modal.Sandbox.create(
-                "bash",
-                "-lc",
-                MODAL_ENTRYPOINT_SH,
-                **create_kwargs,
-            )
+            entrypoint = ("sleep", "infinity") if no_setup else ("/usr/local/bin/vg-modal-entrypoint",)
+            sandbox = modal.Sandbox.create(*entrypoint, **create_kwargs)
         finally:
             if tmp_stage is not None:
                 tmp_stage.cleanup()
@@ -627,7 +357,9 @@ class ModalProvider:
             "object_id": obj_id,
             "gpu": gpu_arg or "CPU",
             "autostop_minutes": spec.autostop.idle_minutes,
+            "created_at": time.time(),
             "volume": vol_name,
+            "workspace_volume": ws_vol_name,
             "encrypted_ports": list(encrypted_ports),
             "unencrypted_ports": list(unencrypted_ports),
         }
@@ -645,14 +377,10 @@ class ModalProvider:
         )
 
     def tunnels(self, name: str, *, timeout: int = 30) -> dict[int, Any]:
-        """Return active Modal tunnel descriptors (`{port: Tunnel}`)."""
-
-        sb = self._resolve_sandbox(name)
-        return dict(sb.tunnels(timeout=timeout))
+        return dict(self._resolve_sandbox(name).tunnels(timeout=timeout))
 
     def down(self, name: str) -> None:
-        sb = self._resolve_sandbox(name)
-        sb.terminate()
+        self._resolve_sandbox(name).terminate()
         self._sandboxes.pop(name, None)
         state = self._load_state()
         if name in state:
@@ -684,26 +412,20 @@ class ModalProvider:
                 continue
         return out
 
-    def exec(
-        self,
-        name: str,
-        command: str,
-        *,
-        env: dict[str, str] | None = None,
-    ) -> ExecResult:
-        sb = self._resolve_sandbox(name)
-        merged_env = {
+    def _base_env(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        return {
             "DISPLAY": ":99",
             "VK_ICD_FILENAMES": "/etc/vulkan/icd.d/nvidia_icd.json",
             "VG_X11_SHM_WSI": "1",
             "VG_MODAL_SANDBOX": "1",
-            **(env or {}),
+            **(extra or {}),
         }
-        proc = sb.exec("bash", "-lc", command, env=merged_env)
+
+    def exec(self, name: str, command: str, *, env: dict[str, str] | None = None) -> ExecResult:
+        proc = self._resolve_sandbox(name).exec("bash", "-lc", command, env=self._base_env(env))
         stdout = proc.stdout.read()
         stderr = proc.stderr.read()
-        rc = proc.wait()
-        return ExecResult(returncode=int(rc), stdout=str(stdout), stderr=str(stderr))
+        return ExecResult(returncode=int(proc.wait()), stdout=str(stdout), stderr=str(stderr))
 
     def launch_job(
         self,
@@ -719,21 +441,19 @@ class ModalProvider:
         if workdir is not None:
             remote_wd = f"/tmp/vg-job-{os.getpid()}-{int.from_bytes(os.urandom(3), 'big'):x}"
             self.rsync(name, str(workdir), remote_wd, direction="up")
-
         if file_mounts:
             for remote_dst, local_src in file_mounts.items():
                 self.rsync(name, local_src, remote_dst, direction="up")
 
         full_script = f"cd {shlex.quote(remote_wd)}\n{script}" if remote_wd else script
-        sb = self._resolve_sandbox(name)
-        merged_env = {
-            "DISPLAY": ":99",
-            "VK_ICD_FILENAMES": "/etc/vulkan/icd.d/nvidia_icd.json",
-            "VG_X11_SHM_WSI": "1",
-            "VG_MODAL_SANDBOX": "1",
-            **(env or {}),
-        }
-        proc = sb.exec("bash", "-lc", full_script, env=merged_env)
+        if not capture_output:
+            full_script = f"(\n{full_script}\n) 2>&1"
+        proc = self._resolve_sandbox(name).exec("bash", "-lc", full_script, env=self._base_env(env))
+        try:
+            proc.stdin.write_eof()
+            proc.stdin.drain()
+        except Exception:
+            pass
         chunks: list[str] = []
         for line in proc.stdout:
             if capture_output:
@@ -765,8 +485,7 @@ class ModalProvider:
         direction: Literal["up", "down"],
         excludes: Sequence[str] = (),
     ) -> None:
-        """Transfer files or directories to/from a Modal Sandbox over tar-via-exec (no SSH needed)."""
-
+        """Transfer files or directories to/from a Modal Sandbox over tar-via-exec."""
         sb = self._resolve_sandbox(name)
         exclude_set = {e.rstrip("/") for e in excludes}
 
@@ -775,105 +494,101 @@ class ModalProvider:
             if not src_path.exists():
                 raise ProviderError(f"Local source path does not exist: {src_path}")
 
-            # Handle single-file upload cleanly (e.g. DepotDownloader.config, appmanifest_*.acf)
             if src_path.is_file():
                 dst_clean = dst.rstrip("/")
-                dst_dir = str(Path(dst_clean).parent)
-                dst_name = Path(dst_clean).name
+                q_dir = _remote_shell_path(str(Path(dst_clean).parent))
                 buf = io.BytesIO()
                 with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-                    tf.add(src_path, arcname=dst_name)
-                q_dir = _remote_shell_path(dst_dir)
-                proc = sb.exec(
-                    "bash",
-                    "-lc",
-                    f"mkdir -p {q_dir} && tar -xzf - -C {q_dir}",
-                )
+                    tf.add(src_path, arcname=Path(dst_clean).name)
+                proc = sb.exec("bash", "-lc", f"mkdir -p {q_dir} && tar -xzf - -C {q_dir}")
                 proc.stdin.write(buf.getvalue())
                 proc.stdin.write_eof()
                 proc.stdin.drain()
                 rc = int(proc.wait())
                 if rc != 0:
-                    raise ProviderError(
-                        f"Modal file upload to {dst} failed (exit {rc}): {proc.stderr.read()}"
-                    )
+                    raise ProviderError(f"Modal file upload to {dst} failed (exit {rc}): {proc.stderr.read()}")
                 return
 
             buf = io.BytesIO()
             with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+                def _excluded(seg: str) -> bool:
+                    return any(fnmatch.fnmatch(seg, pat) for pat in exclude_set)
 
                 def _filter(ti: tarfile.TarInfo) -> tarfile.TarInfo | None:
-                    parts = Path(ti.name).parts
-                    if any(p in exclude_set for p in parts):
-                        return None
-                    return ti
+                    return None if any(_excluded(p) for p in Path(ti.name).parts) else ti
 
                 for child in src_path.iterdir():
-                    if child.name in exclude_set:
-                        continue
-                    tf.add(child, arcname=child.name, filter=_filter)
+                    if not _excluded(child.name):
+                        tf.add(child, arcname=child.name, filter=_filter)
 
             q_dst = _remote_shell_path(dst)
-            proc = sb.exec(
-                "bash",
-                "-lc",
-                f"mkdir -p {q_dst} && tar -xzf - -C {q_dst}",
-            )
-            proc.stdin.write(buf.getvalue())
+            proc = sb.exec("bash", "-lc", f"mkdir -p {q_dst} && tar -xzf - -C {q_dst}")
+            data = buf.getvalue()
+            for off in range(0, len(data), 512 * 1024):
+                proc.stdin.write(data[off : off + 512 * 1024])
+                proc.stdin.drain()
             proc.stdin.write_eof()
             proc.stdin.drain()
             rc = int(proc.wait())
             if rc != 0:
-                raise ProviderError(
-                    f"Modal dir upload to {dst} failed (exit {rc}): {proc.stderr.read()}"
-                )
+                raise ProviderError(f"Modal dir upload to {dst} failed (exit {rc}): {proc.stderr.read()}")
             return
 
-        # direction == "down": handle both single remote file and directory cleanly
         local_dst = Path(dst).expanduser().resolve()
         q_src = _remote_shell_path(src)
-        probe = sb.exec(
-            "bash",
-            "-lc",
-            f"if [ -f {q_src} ]; then echo FILE; elif [ -d {q_src} ]; then echo DIR; else echo MISSING; fi",
-        )
-        kind = probe.stdout.read().strip()
-        probe.wait()
-        if kind == "MISSING":
-            raise ProviderError(f"Remote path does not exist on {name!r}: {src}")
-        if kind == "FILE":
-            proc = sb.exec("bash", "-lc", f"base64 -w0 {q_src}")
-            b64_payload = proc.stdout.read().strip()
-            err = proc.stderr.read()
-            rc = int(proc.wait())
-            if rc != 0:
-                raise ProviderError(f"Modal file download from {src} failed (exit {rc}): {err}")
-            target = local_dst / Path(src).name if local_dst.is_dir() else local_dst
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(base64.b64decode(b64_payload) if b64_payload else b"")
-            return
+        try:
+            probe = sb.exec("bash", "-lc", f"if [ -f {q_src} ]; then echo FILE; elif [ -d {q_src} ]; then echo DIR; else echo MISSING; fi")
+            kind = probe.stdout.read().strip()
+            probe.wait()
+            if kind == "MISSING":
+                raise ProviderError(f"Remote path does not exist on {name!r}: {src}")
+            if kind == "FILE":
+                proc = sb.exec("bash", "-lc", f"base64 -w0 {q_src}")
+                b64 = proc.stdout.read().strip()
+                err = proc.stderr.read()
+                if int(proc.wait()) != 0:
+                    raise ProviderError(f"Modal file download from {src} failed: {err}")
+                target = local_dst / Path(src).name if local_dst.is_dir() else local_dst
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(base64.b64decode(b64) if b64 else b"")
+                return
 
-        local_dst.mkdir(parents=True, exist_ok=True)
-        proc = sb.exec(
-            "bash",
-            "-lc",
-            f"tar -czf - -C {q_src} . | base64 -w0",
-        )
-        b64_payload = proc.stdout.read().strip()
-        err = proc.stderr.read()
-        rc = int(proc.wait())
-        if rc != 0:
-            raise ProviderError(f"Modal download from {src} failed (exit {rc}): {err}")
-        if not b64_payload:
-            return
-        raw = base64.b64decode(b64_payload)
-        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tf:
-            tf.extractall(local_dst)
+            local_dst.mkdir(parents=True, exist_ok=True)
+            exclude_flags = " ".join(
+                f"--exclude={shlex.quote(pat)}" for pat in sorted(exclude_set) if pat
+            )
+            tar_cmd = f"tar -czf - {exclude_flags} -C {q_src} . | base64 -w0" if exclude_flags else f"tar -czf - -C {q_src} . | base64 -w0"
+            proc = sb.exec("bash", "-lc", tar_cmd)
+            b64 = proc.stdout.read().strip()
+            err = proc.stderr.read()
+            if int(proc.wait()) != 0:
+                raise ProviderError(f"Modal download from {src} failed: {err}")
+            if b64:
+                with tarfile.open(fileobj=io.BytesIO(base64.b64decode(b64)), mode="r:gz") as tf:
+                    tf.extractall(local_dst)
+        except Exception:
+            # If the sandbox shut down / hit autostop, pull directly from its isolated workspace volume
+            rel = _workspace_relpath(src)
+            ws_vol = self._load_state().get(name, {}).get("workspace_volume")
+            if rel is not None and ws_vol:
+                _download_from_modal_volume(_import_modal(), ws_vol, rel, local_dst, exclude_set)
+                return
+            raise
 
     def ssh_target(self, name: str) -> str:
         raise ProviderError("Modal sandboxes do not expose direct SSH; use `exec()` or `tunnels()` instead.")
 
+    def remaining_seconds(self, name: str) -> int | None:
+        """Estimated seconds remaining before this Modal sandbox hits its hard timeout."""
+        entry = self._load_state().get(name) or {}
+        mins = entry.get("autostop_minutes")
+        if not mins:
+            return None
+        total_s = max(300, int(mins) * 60)
+        created_at = entry.get("created_at")
+        if isinstance(created_at, (int, float)):
+            return max(0, int(total_s - (time.time() - float(created_at))))
+        return total_s
+
     def set_autostop(self, name: str, idle_minutes: int, *, down: bool = True) -> None:
-        raise ProviderError(
-            "Modal sandbox timeout is fixed at creation time via `ClusterSpec.autostop.idle_minutes`."
-        )
+        raise ProviderError("Modal sandbox timeout is fixed at creation time via `ClusterSpec.autostop.idle_minutes`.")

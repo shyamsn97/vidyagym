@@ -475,8 +475,14 @@ class ModDeployer:
                 if not installs:
                     continue
                 latest = InstallReceipt.model_validate(installs[-1])
+                known_ids = {
+                    InstallReceipt.model_validate(snapshot).install_id
+                    for snapshot in installs
+                }
                 current = self.receipts.read_raw(adapter_id)
-                if current is None or current.install_id != latest.install_id:
+                if current is None:
+                    continue
+                if current.install_id != latest.install_id and current.install_id not in known_ids:
                     raise InstallError(
                         "E_INSTALL_FAILED",
                         f"{adapter_id}: provisional receipt changed before build commit",

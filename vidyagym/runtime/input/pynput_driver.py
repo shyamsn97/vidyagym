@@ -82,6 +82,25 @@ def _focus_window(pids: Iterable[int]) -> None:
             pass
 
 
+def _window_rect(pids: Iterable[int]) -> tuple[float, float, float, float] | None:
+    """Return `(x, y, width, height)` of the game's largest visible window, if found."""
+
+    try:
+        from vidyagym.runtime.capture.core import game_window
+
+        win = game_window(pids)
+        if win and int(win.get("width", 0)) > 0 and int(win.get("height", 0)) > 0:
+            return (
+                float(win.get("x", 0)),
+                float(win.get("y", 0)),
+                float(win["width"]),
+                float(win["height"]),
+            )
+    except Exception:
+        pass
+    return None
+
+
 def _build_key_map(key_enum: Any) -> dict[str, Any]:
     """Map canonical `STANDARD_KEYBOARD_KEYS` names to `pynput.keyboard.Key` or char."""
 
@@ -184,6 +203,24 @@ class PynputInputDriver:
         else:
             self._kb.release(key)
 
+    def _move_cursor_normalized(
+        self, nx: float, ny: float, *, pids: Iterable[int]
+    ) -> None:
+        rect = _window_rect(pids)
+        if rect is None:
+            return
+        wx, wy, ww, wh = rect
+        abs_x = int(round(wx + nx * ww))
+        abs_y = int(round(wy + ny * wh))
+        self._mouse.position = (abs_x, abs_y)
+
+    def _scroll(self, dy: int) -> None:
+        if not dy:
+            return
+        scroll_fn = getattr(self._mouse, "scroll", None)
+        if callable(scroll_fn):
+            scroll_fn(0, dy)
+
     def focus(self, *, pids: Iterable[int]) -> None:
         _focus_window(pids)
         self._focused_once = True
@@ -198,15 +235,25 @@ class PynputInputDriver:
     ) -> None:
         if focus or not self._focused_once:
             self.focus(pids=pids)
+        cursor_target = self._tracker.compute_cursor_target(action, config)
+        if cursor_target is not None:
+            self._move_cursor_normalized(cursor_target[0], cursor_target[1], pids=pids)
         pressed, released = self._tracker.diff_keys(
             action, active_controls=config.active_controls or None
         )
         dx, dy = self._tracker.compute_mouse_delta(action, config)
+        scroll = self._tracker.compute_scroll(action, config)
         for name in released:
             self._press_or_release(name, is_press=False)
         for name in pressed:
             self._press_or_release(name, is_press=True)
         self._move_relative(dx, dy)
+        self._scroll(scroll)
+        type_text = action.get("type_text")
+        if isinstance(type_text, str) and type_text:
+            type_fn = getattr(self._kb, "type", None)
+            if callable(type_fn):
+                type_fn(type_text)
 
     def release_all(self) -> None:
         for name in self._tracker.clear_held():

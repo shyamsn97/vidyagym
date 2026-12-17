@@ -1,1 +1,0 @@
-"""VidyaGym environment package."""

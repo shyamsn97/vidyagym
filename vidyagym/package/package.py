@@ -167,11 +167,6 @@ class Package:
 
         return check_package(self.root, require_qualification=require_qualification)
 
-    def write_docs(self) -> list[Path]:
-        from vidyagym.package.docs import write_docs
-
-        return write_docs(self.root)
-
 
 def _manifest_paths(root: Path, depth: int) -> Iterator[Path]:
     if (root / MANIFEST_NAME).is_file():
@@ -181,3 +176,34 @@ def _manifest_paths(root: Path, depth: int) -> Iterator[Path]:
     for child in sorted(root.iterdir()):
         if child.is_dir() and child.name not in SKIP_DIRS and not child.is_symlink():
             yield from _manifest_paths(child, depth - 1)
+
+
+def task_module(env_id: str) -> Any:
+    """Locate the task source, not the shared SimplePlugin implementation."""
+    from vidyagym.gym.contracts import SimplePlugin
+    from vidyagym.gym.registry import get_plugin
+
+    adapter_id, _, task_id = env_id.partition("/")
+    plugin = get_plugin(adapter_id)
+    if isinstance(plugin, SimplePlugin):
+        factory = plugin._tasks.get(task_id or next(iter(plugin._tasks), ""))
+        if getattr(factory, "__module__", None):
+            return importlib.import_module(factory.__module__)
+    return importlib.import_module(type(plugin).__module__)
+
+
+def package_root(env_id: str) -> Path:
+    """Nearest ancestor directory containing `vidyagym.yaml` for `env_id`, else the task directory."""
+    mod = task_module(env_id)
+    path = Path(getattr(mod, "__file__", ".")).resolve()
+    for parent in (path.parent, *path.parents):
+        if (parent / MANIFEST_NAME).is_file():
+            return parent
+    return path.parent
+
+
+def code_version(env_id: str) -> str:
+    """Source tree SHA-256 fingerprint for the package defining `env_id`."""
+    from vidyagym.package.fingerprints import source_fingerprint
+
+    return source_fingerprint(package_root(env_id)).sha256

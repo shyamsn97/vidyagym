@@ -28,8 +28,7 @@ from vidyagym.gym.qualification.runner import Qualification
 from vidyagym.package.manifest import load_manifest
 from vidyagym.package.plugin import plugin_from_manifest
 from vidyagym.runtime.bridge.adapter import BridgeAdapter
-from vidyagym.runtime.host.remote import RemoteHost
-from vidyagym.runtime.host.server import HostServer, auto_approve
+from vidyagym.runtime.host.local import LocalHost
 from vidyagym.runtime.input import InputStateTracker, NullInputDriver, create_input_driver
 from vidyagym.runtime.specs import BridgeSpec, InputOptions, ReleaseInputOptions
 from vidyagym.schemas import AdapterConfig, TaskResult
@@ -372,6 +371,7 @@ def test_action_effect_respects_active_controls_for_standard_space():
 
     def _make_qual(active: tuple[str, ...]) -> Qualification:
         q = object.__new__(Qualification)
+        q.plugin = None
         q.factory = lambda *_a, **_kw: DiscreteActions(_ToyStandardEnv(active))  # type: ignore[method-assign]
         return q
 
@@ -389,6 +389,61 @@ def test_action_effect_respects_active_controls_for_standard_space():
     q_default = _make_qual(())
     res_default = q_default.action_effect()
     assert res_default["w"] is True and res_default["yaw"] is True
+
+
+@pytest.mark.parametrize(
+    ("mode", "failure"),
+    [
+        ("working", None),
+        ("echo_only", "no native effect"),
+        ("unreachable", "not moving"),
+        ("automatic", "native effect also occurred with noop"),
+        ("skip", "no valid start"),
+    ],
+)
+def test_action_effect_requires_native_effect_in_context(mode, failure):
+    from types import SimpleNamespace
+
+    from vidyagym.checks import Skip
+
+    class MovingEnv(gym.Env):
+        agents = ("player",)
+        action_space = gym.spaces.Dict({"player": STANDARD_ACTION_SPACE})
+        noop_action = {"player": STANDARD_NOOP_ACTION}
+        active_controls = ("w", "shift")
+
+        def reset(self, *, seed=None, options=None):
+            self.moving = False
+            return {"player": {"state": {"speed": 0}}}, {}
+
+        def step(self, action):
+            keys = action["player"]
+            moving = bool(keys["w"]) and mode != "unreachable"
+            fast = self.moving and (mode == "automatic" or (mode == "working" and keys["shift"]))
+            self.moving = moving
+            state = {"speed": (2 if fast else 1) if moving else 0, "shift_down": keys["shift"]}
+            return {"player": {"state": state}}, 0, False, False, {"action": action}
+
+    def walking(env, obs, info):
+        if mode == "skip":
+            raise Skip("no valid start")
+        noop = env.noop_action
+        obs, _, _, _, _ = env.step({"player": {**noop["player"], "w": 1}})
+        if not obs["player"]["state"]["speed"]:
+            raise ValueError("not moving")
+        return {"w": 1}
+
+    q = object.__new__(Qualification)
+    q.factory = lambda: DiscreteActions(MovingEnv())
+    q.plugin = SimpleNamespace(control_probes={"shift": (walking, lambda s: s["speed"] > 1)})
+    if failure:
+        with pytest.raises(AssertionError, match=f"shift not demonstrated: {failure}"):
+            q.action_effect()
+    else:
+        assert q.action_effect() == {"w": True, "shift": True}
+        MovingEnv.active_controls = ("w", "shift", "f")
+        with pytest.raises(AssertionError, match="dead control.*f"):
+            q.action_effect()
 
 
 def test_host_server_and_remote_host_input_roundtrip(tmp_path: Path, monkeypatch):
@@ -409,21 +464,16 @@ def test_host_server_and_remote_host_input_roundtrip(tmp_path: Path, monkeypatch
     )
     assert load_manifest(pkg_dir).input["mode"] == "host"
 
-    server = HostServer(tmp_path, approve=auto_approve, log=lambda _msg: None)
-    server.start()
-    try:
-        remote = RemoteHost(url=f"http://127.0.0.1:{server.port}", token=server.token)
-        reply = remote.send_input(
-            "shooter",
-            port=7795,
-            action={"w": 1, "mouse_left": 1, "yaw": 3.0, "pitch": -1.0},
-            focus=True,
-        )
-        assert reply == {"ok": True}
-        rel = remote.release_input("shooter", port=7795)
-        assert rel == {"ok": True}
-    finally:
-        server.stop()
+    local = LocalHost(tmp_path)
+    reply = local.send_input(
+        "shooter",
+        port=7795,
+        action={"w": 1, "mouse_left": 1, "yaw": 3.0, "pitch": -1.0},
+        focus=True,
+    )
+    assert reply == {"ok": True}
+    rel = local.release_input("shooter", port=7795)
+    assert rel == {"ok": True}
 
 
 def test_dynamic_and_static_action_mask_filters_sample_action_and_host_input():
@@ -593,141 +643,6 @@ def test_host_input_driver_blocks_inactive_controls_and_releases_when_deactivate
     assert mouse_log == [("move", (20, 0))]  # yaw blocked in menu mode
 
 
-def test_build_step_fails_gate_when_require_solvable_has_no_winning_run(tmp_path: Path, monkeypatch):
-    from vidyagym.builder import steps as steps_mod
-    from vidyagym.builder.pipeline import PipelineState
-    from vidyagym.builder.steps import AgentRunResult, BuildStep, GateResult, StepContext
-    from vidyagym.builder.workflow import StepSpec, WorkflowSpec
-
-    pkg_dir = tmp_path / "vidyagym-demo"
-    pkg_dir.mkdir()
-    (pkg_dir / "vidyagym.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "id": "demo",
-                "platform": "any",
-                "port": 7796,
-                "launch": ["python3", "bridge.py"],
-                "tasks": {"aim": "Aim task."},
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    monkeypatch.setattr(steps_mod, "gate_build", lambda *a, **kw: GateResult(ok=True, detail="ok"))
-    step_def = StepSpec(id="build", uses="build", config={"include_solve": True})
-    wf = WorkflowSpec(name="test", steps=(step_def,))
-    ctx = StepContext(
-        workspace=tmp_path,
-        step=step_def,
-        workflow=wf,
-        state=PipelineState(run_id="r1", prompt="test", harness="claude"),
-        prototypes=[],
-        require_solvable=True,
-        log=lambda _msg: None,
-        _invoke_fn=lambda *_a, **_kw: AgentRunResult(exit_code=0, elapsed_s=10.0),
-        _remaining_budget_fn=lambda: None,
-        _remaining_timeout_fn=lambda: None,
-    )
-    res = BuildStep().run(ctx)
-    assert res.ok is False
-    assert "no verified winning run" in res.detail
-
-
-def test_has_verified_winning_run_handles_unloaded_editable_pkg(tmp_path: Path, monkeypatch):
-    import json
-
-    from vidyagym.builder.gates import _source_code_version, has_verified_winning_run
-    from vidyagym.gym.evidence import RunStore
-
-    pkg_dir = tmp_path / "vidyagym-fresh"
-    src_pkg = pkg_dir / "src" / "vidyagym_fresh"
-    src_pkg.mkdir(parents=True)
-    (src_pkg / "__init__.py").write_text("", encoding="utf-8")
-    (src_pkg / "tasks.py").write_text("X = 1\n", encoding="utf-8")
-    (pkg_dir / "vidyagym.yaml").write_text(
-        yaml.safe_dump(
-            {
-                "id": "fresh",
-                "platform": "any",
-                "port": 7797,
-                "launch": ["python3", "bridge.py"],
-                "tasks": {"main": "Main task."},
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    code_hash = _source_code_version(pkg_dir)
-    assert code_hash is not None
-
-    runs_dir = pkg_dir / "evidence" / "runs"
-    runs_dir.mkdir(parents=True)
-    rec_path = runs_dir / "fresh-main-seed0.json"
-    rec_path.write_text(
-        json.dumps(
-            {
-                "environment": "fresh/main",
-                "seed": 0,
-                "success": True,
-                "recorded_by": "vidyagym play 0.1.0a0",
-                "code": code_hash,
-                "timing": {"step_hz": 10, "until": "period"},
-                "trace": [
-                    {
-                        "type": "header",
-                        "environment": "fresh/main",
-                        "seed": 0,
-                        "code": code_hash,
-                        "timing": {"step_hz": 10, "until": "period"},
-                        "timing_sources": ["defaults", "manifest"],
-                    },
-                    {"type": "reset", "epoch": 1, "tick": 0, "t": 0.0, "observation": {"state": {"x": 0}}},
-                    {
-                        "type": "step",
-                        "epoch": 1,
-                        "action_seq": 0,
-                        "tick": 1,
-                        "t": 0.1,
-                        "action": {},
-                        "reward": 1.0,
-                        "terminated": True,
-                        "truncated": False,
-                        "reason": None,
-                        "error": None,
-                        "observation": {"state": {"x": 1}},
-                        "events": [],
-                        "timing": {
-                            "inference_duration": 0.001,
-                            "join_duration": 0.1,
-                            "send_control_duration": 0.005,
-                            "get_obs_duration": 0.005,
-                            "step_duration": 0.1,
-                            "time_step_duration": None,
-                            "frame_age": 0.002,
-                            "frame_interval": None,
-                            "distinct_frames": None,
-                            "obs_age": 0.005,
-                            "latency": None,
-                            "late": False,
-                            "ok": True,
-                        },
-                    },
-                ],
-            }
-        ),
-        encoding="utf-8",
-    )
-    RunStore(runs_dir).append(rec_path, environment="fresh/main", code=code_hash)
-
-    # Simulate a freshly installed editable package whose .pth was not loaded at process startup.
-    monkeypatch.setattr(
-        "vidyagym.gym.registry.get_plugin",
-        lambda _id: (_ for _ in ()).throw(ModuleNotFoundError("No module named 'vidyagym_fresh'")),
-    )
-    assert has_verified_winning_run(pkg_dir) is True
-
-
 def test_speed_scales_period_and_is_injected_into_reset(monkeypatch):
     from vidyagym.gym.timing import Timing, TimingError
 
@@ -763,5 +678,75 @@ def test_speed_scales_period_and_is_injected_into_reset(monkeypatch):
         pass
     adapter.capabilities = CapabilitySet(timescale=True)
     assert adapter.reset(seed=0, options={"speed": 4.0})["options"] == {"speed": 4.0}
+
+
+def test_cursor_mode_absolute_cursor_and_scroll(monkeypatch):
+    from types import SimpleNamespace
+    from vidyagym.gym.env import TEXT_SPACE, UnboundedText
+    from vidyagym.runtime.input import PynputInputDriver
+
+    # 1. UnboundedText accepts arbitrarily long full-UTF-8 strings
+    assert isinstance(TEXT_SPACE, UnboundedText)
+    long_utf8 = "FM27 Squad: " + ("Ødegaard • Saka • Gabriel — " * 400)
+    assert len(long_utf8) > 10_000
+    assert TEXT_SPACE.contains(long_utf8)
+    assert not TEXT_SPACE.contains("")
+    assert isinstance(TEXT_SPACE.sample(), str) and len(TEXT_SPACE.sample()) >= 1
+
+    # 2. PynputInputDriver in cursor_mode moves absolute cursor before click and scrolls
+    mouse_log: list[tuple[str, Any]] = []
+
+    class _FakeKb:
+        def press(self, key): ...
+        def release(self, key): ...
+
+    class _FakeMouse:
+        @property
+        def position(self):
+            return (0, 0)
+
+        @position.setter
+        def position(self, val):
+            mouse_log.append(("pos", val))
+
+        def press(self, btn):
+            mouse_log.append(("press", btn))
+
+        def release(self, btn):
+            mouse_log.append(("release", btn))
+
+        def move(self, dx, dy):
+            mouse_log.append(("move", (dx, dy)))
+
+        def scroll(self, dx, dy):
+            mouse_log.append(("scroll", (dx, dy)))
+
+    key_enum = SimpleNamespace(
+        space="SPACE", shift_l="SHIFT", ctrl_l="CTRL", alt_l="ALT",
+        tab="TAB", esc="ESC", enter="ENTER", up="UP", down="DOWN", left="LEFT", right="RIGHT",
+    )
+    btn_enum = SimpleNamespace(left="BTN_L", right="BTN_R", middle="BTN_M")
+    driver = PynputInputDriver(
+        keyboard=_FakeKb(), mouse=_FakeMouse(), key_enum=key_enum, button_enum=btn_enum
+    )
+    monkeypatch.setattr(driver, "_window_rect", lambda pids: (100, 200, 1280, 720))
+
+    cfg = InputConfig(
+        mode="host",
+        cursor_mode=True,
+        active_controls=("cursor_mode", "cursor_x", "cursor_y", "mouse_left", "scroll"),
+    )
+    driver.apply(
+        {"cursor_mode": 1, "cursor_x": 0.5, "cursor_y": 0.25, "mouse_left": 1, "scroll": -3.0, "yaw": 10.0},
+        pids=[999],
+        config=cfg,
+    )
+    # Absolute position set FIRST (100 + 0.5*1280 = 740, 200 + 0.25*720 = 380), then click, then scroll; NO relative move
+    assert mouse_log == [
+        ("pos", (740, 380)),
+        ("press", "BTN_L"),
+        ("scroll", (0, -3)),
+    ]
+
 
 

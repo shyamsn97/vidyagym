@@ -33,7 +33,6 @@ from vidyagym.schemas import (
     Report,
     SourceFingerprint,
 )
-from vidyagym.vendor.universal_modder import REVISION
 
 from .fingerprints import (
     artifact_fingerprints,
@@ -134,7 +133,7 @@ def record_creation_step(
         created_at=existing.created_at if existing else now,
         updated_at=now,
         vidyagym_version=__version__,
-        vendor_revision=REVISION,
+        vendor_revision="none",
         source_fingerprint=src_fp or (existing.source_fingerprint if existing else None),
         game_fingerprint=game_fp or (existing.game_fingerprint if existing else None),
         steps=(*(existing.steps if existing else ()), step),

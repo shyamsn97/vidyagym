@@ -6,7 +6,8 @@ name = "vidyagym"
 requires-python = ">=3.11"
 readme = "README.md"
 version = "0.1.0a0"
-license = "MIT"
+license = "MIT AND Apache-2.0"
+license-files = ["LICENSE", "vidyagym/train/wm/backbones/mira/LICENSE"]
 authors = [
     { name = "Shyam Sudhakaran", email = "shyamsnair@protonmail.com" }
 ]
@@ -41,8 +42,17 @@ jev = [
 ]
 train = [
     "torch>=2.2",
-    "stable-baselines3>=2.4",
-    "sb3-contrib>=2.4",
+]
+wm = [
+    "diffusers>=0.32",
+    "einops>=0.8",
+    "huggingface-hub>=0.26",
+    "pyarrow>=17",
+    "safetensors>=0.4",
+    "torch>=2.4,<2.9; sys_platform == 'darwin'",
+    "torch>=2.4; sys_platform != 'darwin'",
+    "transformers>=4.46",
+    "wandb>=0.18",
 ]
 windows = [
     "pillow>=10",
@@ -62,18 +72,11 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["vidyagym"]
 
-[tool.ruff]
-exclude = ["vidyagym/vendor"]
-
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
 
-[tool.black]
-extend-exclude = "vidyagym/vendor/"
-
 [tool.isort]
 profile = "black"
-skip_glob = ["vidyagym/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

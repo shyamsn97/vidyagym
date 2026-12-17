@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from vidyagym._version import __version__
+from vidyagym.integrity import sha256_file
 from vidyagym.package.fingerprints import (
     artifact_fingerprints,
     manifest_game_fingerprint,
@@ -286,14 +287,23 @@ class QualificationFreshness:
                 format_error=f"{task}: invalid qualification identity: {exc}",
             )
 
-        stale = tuple(self.stale_reasons_for_identity(identity, check_receipt=True))
+        stale = self.stale_reasons_for_identity(identity, check_receipt=True)
+        if any(
+            c.get("name") == "forensics" and c.get("tier") == "required"
+            for c in report.get("checks", [])
+        ):
+            directory = self.root / "evidence" / "forensics"
+            if len(self.manifest.tasks) > 1:
+                directory /= task
+            if not _media_matches(directory, report):
+                stale.append("required media missing, changed or mismatched to scored attempt")
         return TaskQualificationStatus(
             task=task,
             relative_path=relative,
             report_path=path,
             exists=True,
             passed=not stale,
-            stale_reasons=stale,
+            stale_reasons=tuple(stale),
         )
 
     def evaluate_all(self) -> dict[str, TaskQualificationStatus]:
@@ -305,6 +315,38 @@ class QualificationFreshness:
             for task, status in self.evaluate_all().items()
             if not status.is_fresh_pass
         ]
+
+
+def _media_matches(directory: Path, report: dict[str, Any]) -> bool:
+    """Check saved evidence without playing another episode or invoking an encoder."""
+    try:
+        media = report["recording"]
+        paths = media["paths"]
+        needed = {"mp4", "motion_strip", "contact_sheet", "forensics_path"}
+        if media.get("multi_pov"):
+            needed.update(("pov_grid", "multiview_mp4"))
+        if not media["ok"] or media["partial"] or not needed.issubset(paths):
+            return False
+        for key in needed:
+            path = directory / paths[key]
+            if path.parent != directory or path.is_symlink() or not path.is_file():
+                return False
+            if sha256_file(path) != media["sha256"][key]:
+                return False
+        stats = json.loads((directory / paths["forensics_path"]).read_text(encoding="utf-8"))
+        attempt = report["teacher_attempts"][media["attempt"] - 1]
+        return (
+            attempt["complete"]
+            and media["step_range"] == [0, attempt["steps"]]
+            and stats["environment"] == f"{report['adapter_id']}/{report['task']}"
+            and stats["identity"] == report["identity"]
+            and stats["profile"] == report["profile"]
+            and all(stats[k] == media[k] == attempt[k] for k in (
+                "attempt", "seed", "steps", "success", "terminated", "truncated", "reason"
+            ))
+        )
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return False
 
 
 __all__ = ["QualificationFreshness", "TaskQualificationStatus"]

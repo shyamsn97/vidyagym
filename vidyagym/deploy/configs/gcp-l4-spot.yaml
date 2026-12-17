@@ -20,5 +20,4 @@ bootstrap:
   install_smoke_deps: false
   vidyagym:
     mode: local
-    path: /Users/shyam/Code/vidyagym
     install_capture: true

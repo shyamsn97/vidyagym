@@ -1,7 +1,7 @@
 """Unified run-evidence store (`<package>/evidence/runs/` and `index.jsonl`).
 
 Single source of truth for reading, verifying, and selecting recorded agent runs across
-`vidyagym session`, `vidyagym qualify`, `vidyagym package check`, and `vidyagym build`.
+`vidyagym session`, `vidyagym qualify`, `vidyagym forensics`, and `vidyagym package check`.
 """
 
 from __future__ import annotations
@@ -17,6 +17,14 @@ from vidyagym.integrity import sha256_file
 
 RUN_LOG = "index.jsonl"
 RECORDERS = ("vidyagym session", "vidyagym play")
+EXECUTION_ONLY_OPTIONS = frozenset({"speed", "fps", "timing"})
+
+
+def normalize_run_options(options: dict[str, Any] | None) -> dict[str, Any]:
+    """Strip execution-speed knobs (`speed`, `fps`, `timing`) while keeping task options strict."""
+    if not options:
+        return {}
+    return {k: v for k, v in options.items() if k not in EXECUTION_ONLY_OPTIONS}
 
 
 @dataclass(frozen=True)
@@ -90,6 +98,7 @@ class RunSelection:
     active: tuple[LoadedRun, ...]
     superseded: tuple[LoadedRun, ...] = ()
     using_older_fallback: bool = False
+    skipped_options: int = 0
 
     def active_records(self) -> list[dict[str, Any]]:
         return [run.to_record() for run in self.active]
@@ -198,9 +207,10 @@ class RunStore:
         """Load recordings for `environment`, returning `(runs, skipped_outdated_count)`."""
         selected: list[RunEntry] = []
         skipped = 0
+        want_options = normalize_run_options(options) if options is not None else None
         for entry in self.entries(environment):
             if (code is not None and entry.code != code) or (
-                options is not None and (entry.options or {}) != options
+                want_options is not None and normalize_run_options(entry.options) != want_options
             ):
                 skipped += 1
                 continue
@@ -247,9 +257,9 @@ class RunStore:
         options: dict[str, Any] | None = None,
     ) -> RunSelection:
         """Select runs to judge during `qualify` (current-code-first, older-code fallback)."""
-        all_runs, _ = self.load(environment, code=None, options=options)
+        all_runs, skipped_options = self.load(environment, code=None, options=options)
         if not current_code:
-            return RunSelection(active=tuple(all_runs))
+            return RunSelection(active=tuple(all_runs), skipped_options=skipped_options)
 
         current: list[LoadedRun] = []
         older: list[LoadedRun] = []
@@ -264,11 +274,13 @@ class RunStore:
                 active=tuple(current),
                 superseded=tuple(older),
                 using_older_fallback=False,
+                skipped_options=skipped_options,
             )
         return RunSelection(
             active=tuple(older),
             superseded=(),
             using_older_fallback=bool(older),
+            skipped_options=skipped_options,
         )
 
     def has_verified_win(
@@ -326,10 +338,12 @@ class RunStore:
 
 
 __all__ = [
+    "EXECUTION_ONLY_OPTIONS",
     "LoadedRun",
     "RECORDERS",
     "RUN_LOG",
     "RunEntry",
     "RunSelection",
     "RunStore",
+    "normalize_run_options",
 ]

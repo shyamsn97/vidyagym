@@ -38,7 +38,6 @@ from vidyagym.gym.traces import (
 )
 from vidyagym.gym.traces.verify import verify_trace
 from vidyagym.gym.wrappers import Record
-from vidyagym.package.docs import space_text
 from vidyagym.runtime.bridge.fake import FakeBridgeServer
 from vidyagym.schemas import AdapterConfig
 
@@ -371,12 +370,6 @@ def test_play_with_a_policy_records_each_attempt(tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- other fixes
 
 
-def test_text_spaces_are_described_without_control_characters():
-    text = space_text(gym.spaces.Text(max_length=64, charset=string.printable))
-    assert "\r" not in text and "\n" not in text and "\x0b" not in text
-    assert "letters" in text and "digits" in text
-
-
 def test_multi_file_install_places_every_file(tmp_path):
     from vidyagym.package.install import place
     from vidyagym.package.manifest import load_manifest
@@ -415,60 +408,6 @@ def test_qualify_show_prints_a_saved_report(tmp_path):
     assert shown.exit_code == 1
     assert "no recorded agent runs" in shown.output and "FAILED" in shown.output
     assert runner.invoke(app, ["qualify"]).exit_code != 0
-
-
-# --------------------------------------------------------------------------- bridge send
-
-
-def test_bridge_send_and_watch(tmp_path, monkeypatch):
-    from tests.test_bridge import write_package
-    from vidyagym.package import load_manifest
-
-    with FakeBridgeServer() as server:
-        port = str(server.port)
-        hello = runner.invoke(app, ["bridge", "send", '{"cmd": "hello", "protocol": 3}', "--port", port])
-        assert hello.exit_code == 0, hello.output
-        assert json.loads(hello.output)["game"] == "fake-jump"
-    with FakeBridgeServer() as server:
-        manifest = load_manifest(write_package(tmp_path, port=server.port))
-        monkeypatch.setattr("vidyagym.runtime.bridge.tools.package_manifest", lambda adapter: manifest)
-        monkeypatch.setattr(
-            "vidyagym.runtime.bridge.tools.package_manifest",
-            lambda adapter: manifest,
-        )
-        frame = tmp_path / "f.png"
-        observed = runner.invoke(app, ["bridge", "send", "fakejump", "--frame", str(frame)])
-        assert observed.exit_code == 0, observed.output
-        assert '"state"' in observed.output and frame.is_file()
-    with FakeBridgeServer() as server:
-        watched = runner.invoke(
-            app,
-            ["bridge", "send", "--port", str(server.port), "--watch", "0.3", "--interval", "0.1"],
-        )
-        assert watched.exit_code == 0, watched.output
-        assert watched.output.count("tick=") >= 2
-    refused = runner.invoke(app, ["bridge", "send", "--port", "1"])
-    assert refused.exit_code == 1 and "nothing accepts connections" in refused.output
-
-
-def test_watch_flags_a_window_that_stops_following_the_game():
-    from vidyagym.runtime.bridge.tools import watch
-
-    frame = np.zeros((2, 2, 3), np.uint8)
-
-    def rows(replies, seconds=10.0):
-        client = SimpleNamespace(request=lambda message: next(replies))
-        found = []
-        for row in watch(client, seconds, 0.0, capture=lambda: frame, sleep=lambda s: None):
-            found.append(row)
-            if len(found) == 4:
-                break
-        return found
-
-    replies = iter([{"frames": n} for n in range(1, 10)])
-    assert len(rows(replies, seconds=0.0)) == 1
-    assert [row["frozen"] for row in rows(replies)] == [False, False, True, True]
-    assert not any(row["frozen"] for row in rows(iter([{"frames": 5}] * 4)))
 
 
 def test_um_passthrough_reaches_the_knowledge_base():
@@ -591,79 +530,6 @@ def test_systemone_policy_only_queries_active_controls_and_masks():
     assert set(seen[0]) == {"mouse_left", "yaw"}
     assert set(seen[0]["yaw"].criteria) == {"1", "2", "3"}
     assert act2 == {"w": 0, "mouse_left": 1, "yaw": 3, "pitch": 2}
-
-
-def test_build_budget_flags_and_timeout_parser(tmp_path):
-    from vidyagym.builder.workspace import WorkspaceBuilder, parse_timeout
-
-    assert parse_timeout("30m") == 1800.0
-    assert parse_timeout("1.5h") == 5400.0
-    assert parse_timeout("45s") == 45.0
-    assert parse_timeout("120") == 120.0
-    with pytest.raises(ValueError):
-        parse_timeout("0m")
-
-    builder = WorkspaceBuilder(tmp_path)
-    cmd = builder.command("claude", prompt="build it", interactive=False, max_budget_usd=5.0)
-    assert "--max-budget-usd" in cmd and "5.0" in cmd
-
-
-def test_build_timeout_stops_running_instances(tmp_path, monkeypatch):
-    import subprocess
-    import vidyagym.builder.workspace as ws_mod
-    import vidyagym.runtime.host as host_mod
-    from vidyagym.builder.workspace import WorkspaceBuilder
-
-    stopped: list[str] = []
-
-    class FakeHost:
-        def instances(self):
-            return {
-                "instances": [
-                    {"instance": "balatro-7795", "package": "balatro", "alive": True},
-                    {"instance": "minecraft-7796", "package": "minecraft", "alive": True},
-                ]
-            }
-
-        def stop(self, instance: str):
-            stopped.append(instance)
-            return {"instance": instance, "stopped": True}
-
-    def boom(*args, **kwargs):
-        raise subprocess.TimeoutExpired(cmd="claude", timeout=1.0)
-
-    monkeypatch.setattr(ws_mod, "_run_with_log_trail", boom)
-    monkeypatch.setattr(host_mod, "host", lambda: FakeHost())
-
-    builder = WorkspaceBuilder(tmp_path)
-    code = builder.launch("claude", prompt="build it", interactive=False, timeout_s=1.0)
-    assert code == 124
-    assert stopped == ["balatro-7795", "minecraft-7796"]
-
-
-def test_format_stream_event_clean_trail():
-    from vidyagym.builder.workspace import _format_stream_event
-
-    ev = {
-        "type": "assistant",
-        "message": {
-            "content": [
-                {"type": "text", "text": "Checking game files.\nMore detail."},
-                {"type": "tool_use", "name": "Bash", "input": {"command": "vidyagym games list\necho hi"}},
-                {"type": "tool_use", "name": "Write", "input": {"file_path": "bridge/mod.lua"}},
-            ]
-        },
-    }
-    lines = _format_stream_event(ev)
-    assert lines == [
-        "agent: Checking game files.",
-        "Bash: vidyagym games list",
-        "Write: bridge/mod.lua",
-    ]
-    res = _format_stream_event(
-        {"type": "result", "subtype": "success", "num_turns": 42, "total_cost_usd": 3.5, "duration_ms": 95000}
-    )
-    assert res == ["result: success turns=42 cost=$3.50 duration=95s"]
 
 
 def test_format_report_hides_unclaimed_skipped_checks():

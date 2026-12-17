@@ -189,7 +189,7 @@ def scan_via_host(query: str, log: Callable[[str], None] = print) -> dict[str, A
 def scanned_fields(report: dict[str, Any]) -> dict[str, Any]:
     """The vidyagym.yaml fields a `games scan` report determines."""
 
-    draft_manifest = importlib.import_module("vidyagym.builder.discovery").draft_manifest
+    draft_manifest = importlib.import_module("vidyagym.package.discovery").draft_manifest
     draft = draft_manifest(report)
     fields: dict[str, Any] = {}
     if draft.steam_app is not None:
@@ -246,7 +246,6 @@ def scaffold(
     if platform is None:
         platform = _detect_platform(adapter_id, game_dir, log) if game_dir else "any"
     from vidyagym.runtime.bridge import __file__ as bridge_init
-    from vidyagym.package.docs import write_docs
 
     manifest_game_dir = (
         [portable_path(explicit_game_dir)]
@@ -291,7 +290,7 @@ def scaffold(
         for path in root.rglob("*")
         if path.is_file() and path.name not in GENERATED
     )
-    return written + write_docs(root)
+    return written
 
 
 def copy_package(
@@ -308,8 +307,6 @@ def copy_package(
     names (mod id, instance folder, install paths) only the bridge's author can rename.
     """
 
-    from vidyagym.package.docs import write_docs
-
     old = load_manifest(source)
     target = Path(directory or old.root.parent / f"vidyagym-{adapter_id}")
     target = target.expanduser().resolve()
@@ -321,7 +318,6 @@ def copy_package(
         values["display_name"] = display_name
     _set(target / MANIFEST_NAME, values)
     load_manifest(target)
-    write_docs(target)
 
     new_module = module_name(adapter_id)
 

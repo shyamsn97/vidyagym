@@ -1,4 +1,4 @@
-"""Host, runtime, platform, and sandbox commands."""
+"""Host, runtime, and platform commands."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ from vidyagym.cli.common import JsonFlag, current_host, dump, emit, fail, host_c
 
 host_app = typer.Typer(help="Launch and inspect games on the host.", no_args_is_help=True)
 runtime_app = typer.Typer(help="Check native, Steam, or Proton runtime needs.", no_args_is_help=True)
-sandbox_app = typer.Typer(help="The Docker builder sandbox.", no_args_is_help=True)
-InstallList = Annotated[list[str] | None, typer.Option("--install")]
 
 
 def doctor(adapter: Annotated[str | None, typer.Argument()] = None, as_json: JsonFlag = False) -> None:
@@ -41,25 +39,6 @@ def runtime_setup(target: Annotated[str | None, typer.Argument()] = None, as_jso
     """Set up runtime requirements, including native Steam."""
     log = (lambda _line: None) if as_json else typer.echo
     print_report(host_call(current_host().runtime_setup, target, log=log), as_json, ("READY", "NOT READY"))
-
-
-@host_app.command("serve")
-def host_serve(
-    workspace: Annotated[Path, typer.Option(help="Directory containing packages.")],
-    port: int = 8765, bind: str = "127.0.0.1", token: str | None = None, approve: str = "prompt",
-) -> None:
-    """Serve host operations for packages in a workspace."""
-    from vidyagym.runtime.host import HostServer, auto_approve, prompt_approve
-
-    server = HostServer(
-        workspace, approve=auto_approve if approve == "auto" else prompt_approve,
-        host=bind, port=port, token=token,
-    )
-    typer.echo(f"VIDYAGYM_HOST_URL={server.url}\nVIDYAGYM_HOST_TOKEN={server.token}")
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        server.stop()
 
 
 @host_app.command("packages")
@@ -152,40 +131,3 @@ def platform_command(
         errors=(LaunchError, FileNotFoundError, ValueError),
     )
     emit(result, format_platform(result), as_json)
-
-
-@sandbox_app.command("image")
-def sandbox_image(install: InstallList = None, rebuild: bool = False) -> None:
-    """Build the builder image."""
-    from vidyagym.builder.sandbox import SandboxError, ensure_image
-
-    typer.echo(run_guarded(ensure_image, install or [], rebuild=rebuild, echo=typer.echo, errors=(SandboxError,)))
-
-
-@sandbox_app.command("shell")
-def sandbox_shell(
-    workspace: Annotated[Path, typer.Option(help="Host directory mounted at /workspace.")],
-    command: Annotated[str | None, typer.Option("--command", "-c")] = None,
-    install: InstallList = None, env: list[str] | None = None,
-    approve: str | None = None, rebuild_image: bool = False, interactive: bool = False,
-    harness: Annotated[
-        str | None,
-        typer.Option(help="Coding-agent harness whose skill directory to target (default: all)."),
-    ] = None,
-) -> None:
-    """Open the builder sandbox for a coding agent."""
-    from vidyagym.builder.harnesses import resolve_harnesses
-    from vidyagym.builder.sandbox import SandboxError, run_sandbox
-
-    selected_harnesses = (
-        run_guarded(resolve_harnesses, harness, errors=(ValueError,))
-        if harness
-        else None
-    )
-    code = run_guarded(
-        run_sandbox, workspace, command=command, installs=install or [], env=env or [],
-        approve=approve, rebuild=rebuild_image, ask_user=interactive, echo=typer.echo,
-        harnesses=selected_harnesses,
-        errors=(SandboxError,),
-    )
-    raise typer.Exit(code)

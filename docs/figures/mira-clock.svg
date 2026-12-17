@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="490" viewBox="0 0 960 490" role="img" aria-labelledby="title desc">
+  <title id="title">The prompt ends at frame seven</title>
+  <desc id="desc">Eight real frames form four latent pairs. Actions seven and eight produce frames eight and nine. Actions nine and ten produce frames ten and eleven. For live decisions the agent cannot react to a frame that has yet to be displayed.</desc>
+  <defs>
+    <style>
+      text{font-family:Arial,Helvetica,sans-serif;fill:#162b3d}
+      .h{font-size:28px;font-weight:bold}.tag{font-size:15px;letter-spacing:1px;font-weight:bold;fill:#516474}
+      .t{font-size:19px;font-weight:bold}.s{font-size:17px;fill:#466076}.green{fill:#096b60}
+      .p{fill:#dfe8ef}.g{fill:#cceee6}.link{fill:none;stroke:#187969;stroke-width:2;marker-end:url(#a)}
+    </style>
+    <marker id="a" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 7 3.5 0 7Z" fill="#187969"/></marker>
+  </defs>
+  <rect width="960" height="490" fill="#f6f9fa"/>
+  <text x="34" y="42" class="h">Which action predicts which frame?</text>
+  <text x="926" y="40" text-anchor="end" class="tag">03 / 8 HZ REPLAY</text>
+  <path d="M34 61H926" stroke="#ccd8de"/>
+  <text x="34" y="92" class="tag">PROMPT · 8 REAL FRAMES</text>
+  <text x="399" y="92" class="tag green">ROLLOUT · 32 GENERATED FRAMES</text>
+  <rect x="34" y="108" width="172" height="29" rx="4" class="p"/>
+  <rect x="214" y="108" width="712" height="29" rx="4" class="g"/>
+  <path d="M75 108v29 M120 108v29 M165 108v29 M255 108v29 M300 108v29 M345 108v29 M390 108v29 M435 108v29 M480 108v29 M525 108v29 M570 108v29 M615 108v29 M660 108v29 M705 108v29 M750 108v29 M795 108v29 M840 108v29 M885 108v29" stroke="#f6f9fa" stroke-width="5"/>
+  <text x="34" y="160" class="s">0 s</text><text x="210" y="160" text-anchor="middle" class="s">1 s</text>
+  <text x="926" y="160" text-anchor="end" class="s">5 s</text>
+  <text x="570" y="160" text-anchor="middle" class="s">One bar = one pair = 250 ms</text>
+  <rect x="34" y="185" width="892" height="190" rx="12" fill="#fff" stroke="#c7d5dd"/>
+  <text x="54" y="217" class="tag">AT THE BOUNDARY</text>
+  <path d="M388 202V353" stroke="#688493" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <text x="54" y="252" class="s">Action</text>
+  <text x="54" y="303" class="s">Frame</text>
+  <text x="54" y="351" class="s">Latent</text>
+  <rect x="157" y="274" width="102" height="45" rx="6" class="p"/><rect x="277" y="274" width="102" height="45" rx="6" class="p"/>
+  <rect x="397" y="274" width="102" height="45" rx="6" class="g"/><rect x="517" y="274" width="102" height="45" rx="6" class="g"/>
+  <rect x="637" y="274" width="102" height="45" rx="6" class="g"/><rect x="757" y="274" width="102" height="45" rx="6" class="g"/>
+  <g text-anchor="middle" class="t">
+    <text x="208" y="303">6</text><text x="328" y="303">7</text>
+    <text x="448" y="303" class="green">8</text><text x="568" y="303" class="green">9</text>
+    <text x="688" y="303" class="green">10</text><text x="808" y="303" class="green">11</text>
+    <text x="268" y="351">z3 · last real</text>
+    <text x="508" y="351" class="green">z4 · first prediction</text>
+    <text x="748" y="351" class="green">z5 · next prediction</text>
+    <text x="268" y="248">6</text><text x="388" y="248" class="green" stroke="white" stroke-width="6" paint-order="stroke">7</text>
+    <text x="508" y="248" class="green">8</text><text x="628" y="248" class="green">9</text><text x="748" y="248" class="green">10</text>
+  </g>
+  <path d="M208 269V257H328V269" class="link"/><path d="M328 269V257H448V269" class="link"/>
+  <path d="M448 269V257H568V269" class="link"/><path d="M568 269V257H688V269" class="link"/>
+  <path d="M688 269V257H808V269" class="link"/>
+  <text x="34" y="415" class="t">Offline replay</text>
+  <text x="199" y="415" class="s">Use recorded actions 7 and 8 together to generate frames 8 and 9.</text>
+  <text x="34" y="454" class="t">Live policy</text>
+  <text x="199" y="454" class="s">Commit both ticks up front at 4 Hz, or train a one-frame codec for 8 Hz.</text>
+</svg>

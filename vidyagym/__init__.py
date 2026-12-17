@@ -1,6 +1,8 @@
 """VidyaGym: agent-built, qualified Gymnasium environments for games you own."""
 
 from ._version import __version__
+from .data import Dataset, VidyaDataset, collect, record
+from ._models import world_model
 from .gym.api import make
 from .gym.contracts import (
     AdapterPlugin,
@@ -19,7 +21,7 @@ from .gym.input_space import (
     standard_action_space,
 )
 from .gym.timing import Limits, Timing
-from .run import build, play, qualify
+from .run import play, qualify
 from .schemas import (
     AdapterConfig,
     AdapterDescriptor,
@@ -39,6 +41,7 @@ from .schemas import (
     Transition,
 )
 
+
 __all__ = [
     "AdapterConfig",
     "AdapterDescriptor",
@@ -49,6 +52,7 @@ __all__ = [
     "ContractViolation",
     "CreationStep",
     "CreationTrace",
+    "Dataset",
     "DetachReport",
     "GameAdapter",
     "GameEvent",
@@ -69,11 +73,14 @@ __all__ = [
     "TaskResult",
     "Timing",
     "Transition",
+    "VidyaDataset",
     "VidyaEnv",
     "__version__",
-    "build",
+    "collect",
     "make",
     "play",
     "qualify",
+    "record",
     "standard_action_space",
+    "world_model",
 ]

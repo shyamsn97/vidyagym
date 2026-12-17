@@ -152,6 +152,9 @@ class Observed:
     """The game's running count of rendered frames, if known."""
     tick: int | None = None
     info: dict[str, Any] = field(default_factory=dict)
+    observe_rpc_duration: float | None = None
+    capture_duration: float | None = None
+    """Optional host-side portions of observe, in seconds (capture includes resizing)."""
 
 
 @dataclass(frozen=True)
@@ -174,17 +177,53 @@ class Transition:
 
 @dataclass(frozen=True)
 class TaskResult:
-    reward_terms: dict[str, float] = field(default_factory=dict)
-    terminated: bool = False
+    reward_terms: dict[str, Any] = field(default_factory=dict)
+    terminated: bool | dict[str, bool] = False
     reason: str | None = None
     metrics: dict[str, float] = field(default_factory=dict)
     # Fraction of the way to success in [0, 1], separate from the reward; 1.0 iff success.
-    progress: float | None = None
-    success: bool = False
+    progress: float | dict[str, float] | None = None
+    success: bool | dict[str, bool] = False
+    done: bool | None = None
+
+    @property
+    def is_done(self) -> bool:
+        if self.done is not None:
+            return bool(self.done)
+        if isinstance(self.terminated, dict):
+            if "__all__" in self.terminated:
+                return bool(self.terminated["__all__"])
+            return bool(self.terminated) and all(self.terminated.values())
+        return bool(self.terminated)
+
+    def rewards(self, agents: tuple[str, ...]) -> dict[str, float]:
+        if any(isinstance(v, dict) for v in self.reward_terms.values()):
+            return {
+                aid: float(sum(float(x) for x in (self.reward_terms.get(aid) or {}).values()))
+                for aid in agents
+            }
+        scalar = float(sum(float(x) for x in self.reward_terms.values()))
+        return {aid: scalar for aid in agents}
+
+    def terminated_map(self, agents: tuple[str, ...]) -> dict[str, bool]:
+        if isinstance(self.terminated, dict):
+            out = {aid: bool(self.terminated.get(aid, self.is_done)) for aid in agents}
+        else:
+            out = {aid: bool(self.terminated) for aid in agents}
+        out["__all__"] = self.is_done
+        return out
+
+    def success_map(self, agents: tuple[str, ...]) -> dict[str, bool]:
+        if isinstance(self.success, dict):
+            return {aid: bool(self.success.get(aid, False)) for aid in agents}
+        return {aid: bool(self.success) for aid in agents}
 
     @property
     def reward(self) -> float:
-        return float(sum(self.reward_terms.values()))
+        if any(isinstance(v, dict) for v in self.reward_terms.values()):
+            first = next(iter(self.reward_terms.values()), {})
+            return float(sum(float(x) for x in first.values()))
+        return float(sum(float(x) for x in self.reward_terms.values()))
 
 
 class CheckStatus(StrEnum):
@@ -244,6 +283,10 @@ class QualificationIdentity(StrictModel):
 class QualificationReport(Report):
     adapter_id: str
     task: str | None = None
+    profile: dict[str, Any] = Field(default_factory=dict)
+    teacher_attempts: list[dict[str, Any]] = Field(default_factory=list)
+    recording: dict[str, Any] | None = None
+    """Selected scored attempt, with paths relative to the task's forensics directory."""
     vidyagym_version: str | None = None
     qualification_schema_version: int = 2
     identity: QualificationIdentity | None = None

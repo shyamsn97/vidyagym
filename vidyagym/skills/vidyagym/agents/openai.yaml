@@ -1,0 +1,4 @@
+interface:
+  display_name: "VidyaGym"
+  short_description: "Build, install, qualify, and record real-game Gymnasium environments with real RGB frames and deterministic verification gates"
+  default_prompt: "Use $vidyagym to scan the installed game, build a real-game VidyaGym environment package with real rendered frames and a smooth scripted teacher, and verify it with vidyagym qualify and vidyagym forensics."

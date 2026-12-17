@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 import zipfile
 from pathlib import Path
 
 import numpy as np
 
-from vidyagym.checks import CheckSuite, Fail, check
+from vidyagym.checks import CheckSuite, Fail, Skip, check
 from vidyagym.gym.frames import frame_digest
 from vidyagym.gym.traces.io import read_trace
 from vidyagym.package.manifest import (
@@ -20,6 +22,7 @@ from vidyagym.package.package import Package
 from vidyagym.schemas import Report
 
 IGNORED_DIRS = {
+    ".deps",
     ".git",
     ".gradle",
     "build",
@@ -59,6 +62,15 @@ RETAIL_SUFFIXES = {
     ".vpk",
     ".gcf",
     ".pck",
+    ".nav",
+    ".bsp",
+    ".vmdl",
+    ".vtex",
+    ".vmat",
+    ".glb",
+    ".gltf",
+    ".wem",
+    ".bnk",
 }
 MAX_FILE_BYTES = 25 * 1024 * 1024
 SECRET_PATTERNS = [
@@ -69,7 +81,7 @@ SECRET_PATTERNS = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 ]
 ABSOLUTE_PATH = re.compile(
-    r"(/Users/[^/\s\"']+|/home/[^/\s\"']+|[A-Za-z]:\\\\?Users\\\\?[^\\\s\"']+)"
+    r"(/Users/[^/\s\"']+|/home/[^/\s\"']+|/root/[^/\s\"']+|[A-Za-z]:\\\\?Users\\\\?[^\\\s\"']+)"
 )
 TEXT_SUFFIXES = {
     ".py",
@@ -118,11 +130,18 @@ def _verify_evidence_frames(path: Path) -> str | None:
         lines = read_trace(parent)
     except Exception as exc:
         return f"cannot read sibling trace {parent.name}: {exc}"
-    expected = {
-        line["frame"]
-        for line in lines
-        if isinstance(line, dict) and isinstance(line.get("frame"), str)
-    }
+    expected: set[str] = set()
+    for line in lines:
+        if not isinstance(line, dict):
+            continue
+        frame_hash = line.get("frame")
+        if isinstance(frame_hash, str):
+            expected.add(frame_hash)
+        per_agent = line.get("frames")
+        if isinstance(per_agent, dict):
+            for agent_hash in per_agent.values():
+                if isinstance(agent_hash, str):
+                    expected.add(agent_hash)
     if not expected:
         return f"sibling trace {parent.name} references no frame hashes"
     try:
@@ -269,17 +288,30 @@ class PackageChecks(CheckSuite):
         return f"{scanned} files scanned"
 
     @check("package")
-    def docs_current(self) -> str:
-        from vidyagym.package.docs import render_docs
-
-        stale = []
-        for name, text in render_docs(self.root).items():
-            path = self.root / name
-            if not path.is_file() or path.read_text(encoding="utf-8") != text:
-                stale.append(name)
-        if stale:
-            raise Fail(f"{stale} out of date; run `vidyagym docs {self.root}`")
-        return "README.md, INSTALLATION.md, AGENTS.md, EVIDENCE.md current"
+    def system_deps(self) -> str:
+        snapshot = Path("/etc/vidyagym-base-apt-manual.txt")
+        if not snapshot.is_file() or not shutil.which("apt-mark"):
+            raise Skip("no container base apt snapshot present")
+        base = {
+            line.strip()
+            for line in snapshot.read_text(encoding="utf-8", errors="ignore").splitlines()
+            if line.strip()
+        }
+        now = {
+            line.strip()
+            for line in subprocess.check_output(["apt-mark", "showmanual"], text=True).splitlines()
+            if line.strip()
+        }
+        declared = {
+            p.split("=", 1)[0].split(":", 1)[0].strip() for p in self.manifest.apt
+        }
+        undeclared = sorted(now - base - declared)
+        if undeclared:
+            raise Fail(
+                f"undeclared apt package(s) installed during session: {undeclared}; "
+                "add them to `apt:` in vidyagym.yaml so `vidyagym install` works on a fresh machine"
+            )
+        return f"{len(declared)} apt package(s) declared, 0 undeclared"
 
     @check("package")
     def qualification(self) -> str:

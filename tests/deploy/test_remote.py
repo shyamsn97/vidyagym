@@ -1,12 +1,10 @@
-"""Tests for Mode A (`serve`) and Mode B (`run`) in `vidyagym.deploy.remote`."""
+"""Tests for Mode B (`run_remote_job`) and Modal helpers in `vidyagym.deploy.remote`."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Literal
-
-import pytest
+from typing import Literal
 
 from vidyagym.deploy import remote
 from vidyagym.deploy.providers.base import ExecResult, JobResult
@@ -23,8 +21,6 @@ class FakeProvider:
 
     def exec(self, name: str, command: str, *, env: dict[str, str] | None = None) -> ExecResult:
         self.exec_calls.append(command)
-        if "pgrep -nf" in command:
-            return ExecResult(returncode=0, stdout="4242\n", stderr="")
         if "find . -maxdepth 4 -type d -name evidence" in command:
             return ExecResult(returncode=0, stdout="./vidyagym-sts2/evidence\n", stderr="")
         return ExecResult(returncode=0, stdout="", stderr="")
@@ -54,57 +50,6 @@ class FakeProvider:
         return JobResult(job_id=9, status="SUCCEEDED", output="", exit_code=0)
 
 
-def test_mode_a_serve_loopback_and_cleanup(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    ws = tmp_path / "sts2"
-    (ws / "vidyagym-sts2").mkdir(parents=True)
-    (ws / "vidyagym-sts2" / "vidyagym.yaml").write_text("id: sts2\nport: 7791\n", encoding="utf-8")
-
-    provider = FakeProvider()
-    tunnel_events: list[str] = []
-
-    class FakeTunnel:
-        def __init__(self, target: str, forwards: list[Any]) -> None:
-            self.target = target
-            self.forwards = forwards
-            self._alive = False
-
-        def start(self, **kwargs: Any) -> FakeTunnel:
-            self._alive = True
-            tunnel_events.append("start")
-            return self
-
-        def is_alive(self) -> bool:
-            return self._alive
-
-        def stop(self) -> None:
-            self._alive = False
-            tunnel_events.append("stop")
-
-    monkeypatch.setattr(remote, "SSHTunnel", FakeTunnel)
-    monkeypatch.setattr(remote, "pick_free_local_port", lambda p=None: p or 18765)
-    monkeypatch.setattr(
-        remote,
-        "_probe_host_server",
-        lambda url, token: {"workspace": "/home/u/ws", "packages": {"sts2": "vidyagym-sts2"}},
-    )
-
-    with remote.start_remote_host_session(provider, "dev", ws) as sess:
-        assert sess.host_url == "http://127.0.0.1:8765"
-        assert sess.bridge_host == "127.0.0.1"
-        assert len(sess.host_token) >= 20
-        assert [f.remote_port for f in sess.forwards] == [8765, 7791]
-        assert "VIDYAGYM_HOST_URL=http://127.0.0.1:8765" in sess.export_shell_snippet()
-        # Security guardrail: HostServer must always bind loopback 127.0.0.1
-        serve_cmd = next(c for c in provider.exec_calls if "vidyagym host serve" in c)
-        assert "--bind 127.0.0.1" in serve_cmd
-        assert "0.0.0.0" not in serve_cmd
-
-    assert tunnel_events == ["start", "stop"]
-    assert any("kill 4242" in c for c in provider.exec_calls)
-
-
 def test_mode_b_run_remote_job_syncs_workspace_and_evidence(tmp_path: Path) -> None:
     ws = tmp_path / "sts2"
     ws.mkdir()
@@ -124,37 +69,7 @@ def test_mode_b_run_remote_job_syncs_workspace_and_evidence(tmp_path: Path) -> N
     assert len(pulled) == 1
     assert pulled[0].name == "evidence"
     assert "vidyagym qualify sts2/boss_fight" in provider.job_calls[0]
-
-
-def test_mode_a_serve_modal_encrypted_tunnel(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    from types import SimpleNamespace
-
-    class FakeModalProvider(FakeProvider):
-        def tunnels(self, name: str) -> dict[int, Any]:
-            return {8765: SimpleNamespace(url="https://abc123.modal.run")}
-
-        def status(self, name: str | None = None, *, refresh: bool = True) -> list[Any]:
-            return [SimpleNamespace(name=name or "m1", status="UP")]
-
-    ws = tmp_path / "sts2"
-    ws.mkdir()
-    provider = FakeModalProvider()
-
-    monkeypatch.setattr(
-        remote,
-        "_probe_host_server",
-        lambda url, token: {"workspace": "/root/ws", "packages": {"sts2": "vidyagym-sts2"}},
-    )
-
-    with remote.start_remote_host_session(provider, "m1", ws) as sess:
-        assert sess.host_url == "https://abc123.modal.run"
-        assert sess.tunnel.is_alive() is True
-        serve_cmd = next(c for c in provider.exec_calls if "vidyagym host serve" in c)
-        assert "--bind 0.0.0.0" in serve_cmd
-
-    assert any("kill 4242" in c for c in provider.exec_calls)
+    assert "VIDYAGYM_OPTIMIZE_UNTIL_EPOCH" not in provider.job_calls[0]
 
 
 def test_modal_helpers_shell_path_and_gpu() -> None:
@@ -171,3 +86,94 @@ def test_modal_helpers_shell_path_and_gpu() -> None:
     assert _remote_shell_path("~/vidyagym-workspaces/sts2/") == '"$HOME"/vidyagym-workspaces/sts2'
     assert _remote_shell_path("/tmp/foo bar/") == "'/tmp/foo bar'"
 
+
+def test_run_remote_job_syncs_full_workspace_even_on_failure(tmp_path: Path) -> None:
+    ws = tmp_path / "new_ror2_ws"  # does not exist yet
+    provider = FakeProvider()
+
+    def _failing_job(*args, **kwargs):
+        provider.job_calls.append(args[1])
+        return JobResult(job_id=10, status="FAILED", output="quota exceeded", exit_code=1)
+
+    provider.launch_job = _failing_job  # type: ignore[method-assign]
+
+    result, pulled = remote.run_remote_job(
+        provider,
+        "dev",
+        ["codex", "exec", "..."],
+        workspace=ws,
+        sync_workspace=True,
+    )
+
+    assert not result.ok
+    assert ws.is_dir()
+    assert any(d == "up" for d, _, _ in provider.rsync_calls)
+    assert any(d == "down" and "new_ror2_ws" in src for d, src, _ in provider.rsync_calls)
+    assert pulled == [ws.resolve()]
+
+
+def test_download_from_modal_volume_skips_intenum_directories(tmp_path: Path) -> None:
+    from enum import IntEnum
+    from types import SimpleNamespace
+
+    from vidyagym.deploy.providers.modal_provider import _download_from_modal_volume
+
+    class FakeFileEntryType(IntEnum):
+        FILE = 1
+        DIRECTORY = 2
+        SYMLINK = 3
+
+    entries = [
+        SimpleNamespace(path="ws/.claude", type=FakeFileEntryType.DIRECTORY),
+        SimpleNamespace(path="ws/.claude/skills", type=FakeFileEntryType.DIRECTORY),
+        SimpleNamespace(path="ws/.claude/skills/SKILL.md", type=FakeFileEntryType.FILE),
+        SimpleNamespace(path="ws/vidyagym-cs2/NOTES.md", type=FakeFileEntryType.FILE),
+        SimpleNamespace(path="ws/notes/big.frames.npz", type=FakeFileEntryType.FILE),
+        SimpleNamespace(path="ws/link", type=FakeFileEntryType.SYMLINK),
+    ]
+    payloads = {
+        "ws/.claude/skills/SKILL.md": b"skill",
+        "ws/vidyagym-cs2/NOTES.md": b"notes",
+        "ws/notes/big.frames.npz": b"huge",
+    }
+
+    class FakeVol:
+        def listdir(self, prefix: str, recursive: bool = False):
+            return entries
+
+        def read_file_into_fileobj(self, path: str, f) -> None:
+            assert path in payloads, f"tried to read non-file: {path}"
+            f.write(payloads[path])
+
+    fake_modal = SimpleNamespace(Volume=SimpleNamespace(from_name=lambda name: FakeVol()))
+    _download_from_modal_volume(fake_modal, "vol", "ws", tmp_path, {"*.frames.npz"})
+
+    assert (tmp_path / ".claude/skills/SKILL.md").read_bytes() == b"skill"
+    assert (tmp_path / "vidyagym-cs2/NOTES.md").read_bytes() == b"notes"
+    assert not (tmp_path / "notes/big.frames.npz").exists()
+    assert not (tmp_path / "link").exists()
+
+
+def test_run_remote_job_injects_soft_deadline_and_timeout(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(remote.time, "time", lambda: 10000)
+    ws = tmp_path / "cs2"
+    ws.mkdir()
+    provider = FakeProvider()
+    provider.remaining_seconds = lambda name: 5400  # type: ignore[attr-defined]
+
+    remote.run_remote_job(provider, "dev", ["echo", "hi"], workspace=ws, sync_workspace=True)
+    script = provider.job_calls[0]
+    assert "VIDYAGYM_DEADLINE_EPOCH=15220" in script
+    assert "VIDYAGYM_OPTIMIZE_UNTIL_EPOCH=14020" in script
+    assert "VIDYAGYM_BUDGET_MINUTES=87" in script
+    assert "timeout --signal=TERM --kill-after=30 5220" in script
+
+
+def test_short_budget_reserves_remaining_time_for_verification(monkeypatch) -> None:
+    monkeypatch.setattr(remote.time, "time", lambda: 10000)
+    provider = FakeProvider()
+    provider.remaining_seconds = lambda name: 600  # type: ignore[attr-defined]
+    remote.run_remote_job(provider, "dev", ["echo", "hi"])
+    script = provider.job_calls[0]
+    assert "VIDYAGYM_OPTIMIZE_UNTIL_EPOCH=10000" in script
+    assert "VIDYAGYM_DEADLINE_EPOCH=10420" in script

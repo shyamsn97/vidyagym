@@ -23,7 +23,6 @@ from vidyagym.ownership import (
 )
 from vidyagym.package.bundle import EnvBundle, bundle
 from vidyagym.package.check import check_package
-from vidyagym.package.docs import write_docs
 from vidyagym.package.install import finalize_build_run
 from vidyagym.package.manifest import qualification_path
 from vidyagym.package.scaffold import scaffold
@@ -168,7 +167,7 @@ def _make_fake_game_and_bundle(
             ),
             encoding="utf-8",
         )
-    write_docs(pkg_dir)
+    # docs generation removed; no-op
     return game_dir, pkg_dir
 
 
@@ -184,7 +183,7 @@ def _write_qualified_report(env_bundle: EnvBundle, task: str = "arena") -> Path:
         "checks": [{"name": "reset", "stage": "protocol", "status": "passed", "detail": "ok"}],
     }
     report_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    write_docs(env_bundle.root)
+    # docs generation removed; no-op
     return report_path
 
 
@@ -208,7 +207,7 @@ def test_make_is_single_public_surface_with_scoped_mod_lifecycle(tmp_path, monke
 
         # reset() auto-builds + auto-attaches for the lifetime of `env`, backing up original file.
         obs, _ = env.reset(seed=0)
-        assert isinstance(obs["pixels"], np.ndarray)
+        assert isinstance(obs["agent_0"]["pixels"], np.ndarray)
         assert target_mod.read_bytes() == b"bridge-v1"
         assert env.attachment is not None and env.attachment.is_attached
         snap = env.inspect()
@@ -216,7 +215,7 @@ def test_make_is_single_public_surface_with_scoped_mod_lifecycle(tmp_path, monke
         assert [s.stage for s in snap.trace.steps] == ["scaffold", "build", "attach"]
 
         obs, _, _, _, _ = env.step(env.action_space.sample())
-        assert isinstance(obs["text"], str)
+        assert isinstance(obs["agent_0"]["text"], str)
 
     # Exiting `with vidyagym.make(...) as env:` stops the env AND auto-detaches the scoped mod!
     assert target_mod.read_bytes() == b"original-user-mod"
@@ -352,7 +351,7 @@ def test_qualification_identity_detects_source_artifact_game_and_protocol_drift(
     ok_report = check_package(pkg_dir)
     assert not ok_report.failed(), [(c.name, c.detail) for c in ok_report.failed()]
 
-    write_docs(pkg_dir)
+    # docs generation removed; no-op
     assert not check_package(pkg_dir).failed()
 
     # 1) Mutate Python adapter source -> stale source_fingerprint.
@@ -394,7 +393,7 @@ def test_qualification_identity_detects_source_artifact_game_and_protocol_drift(
     saved = json.loads(report_path.read_text(encoding="utf-8"))
     saved["identity"]["protocol_version"] = "99.0"
     report_path.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
-    write_docs(pkg_dir)
+    # docs generation removed; no-op
     stale_proto = check_package(pkg_dir)
     assert any(
         c.name == "qualification" and "protocol_version" in (c.detail or "")
@@ -405,7 +404,7 @@ def test_qualification_identity_detects_source_artifact_game_and_protocol_drift(
     saved.pop("identity", None)
     saved.pop("qualification_schema_version", None)
     report_path.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
-    write_docs(pkg_dir)
+    # docs generation removed; no-op
     missing_id = check_package(pkg_dir)
     assert any(
         c.name == "qualification" and "lacks v2 identity binding" in (c.detail or "")

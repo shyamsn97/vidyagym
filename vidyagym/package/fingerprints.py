@@ -15,9 +15,11 @@ from vidyagym.schemas import (
     GameFingerprint,
     SourceFingerprint,
 )
-from vidyagym.vendor.universal_modder import REVISION, VERSION
 
 from .manifest import MANIFEST_NAME, load_manifest
+
+VENDOR_VERSION = "none"
+VENDOR_REVISION = "none"
 
 if TYPE_CHECKING:
     from .manifest import Manifest
@@ -57,6 +59,7 @@ LOCK_INPUTS = {
 IGNORED_PARTS = {
     # Tool caches and game run directories (as in `package check`): never authored inputs, and
     # rewritten by every build or launch.
+    ".deps",
     ".gradle",
     ".vidyagym",
     "logs",
@@ -157,8 +160,8 @@ def source_fingerprint(root: str | Path) -> SourceFingerprint:
     files = tuple(_logical_file(path, root) for path in _source_inputs(root))
     versions = {
         "vidyagym": __version__,
-        "vendor_version": VERSION,
-        "vendor_revision": REVISION,
+        "vendor_version": VENDOR_VERSION,
+        "vendor_revision": VENDOR_REVISION,
     }
     sha256 = canonical_sha256(
         {
@@ -173,8 +176,8 @@ def source_fingerprint(root: str | Path) -> SourceFingerprint:
         sha256=sha256,
         files=files,
         vidyagym_version=__version__,
-        vendor_version=VERSION,
-        vendor_revision=REVISION,
+        vendor_version=VENDOR_VERSION,
+        vendor_revision=VENDOR_REVISION,
     )
 
 

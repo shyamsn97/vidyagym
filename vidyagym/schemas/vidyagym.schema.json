@@ -68,6 +68,47 @@
       "title": "Compatibility",
       "type": "object"
     },
+    "DownloadSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "description": "HTTP(S) URL to fetch at install/build time.",
+          "title": "Url",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "Expected SHA-256 hex digest of the downloaded payload.",
+          "pattern": "^[0-9a-fA-F]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "to": {
+          "description": "Destination path relative to the package root (file path or extraction dir).",
+          "title": "To",
+          "type": "string"
+        },
+        "extract": {
+          "default": false,
+          "description": "Extract zip/tar archive into `to` (with path-traversal protection).",
+          "title": "Extract",
+          "type": "boolean"
+        },
+        "strip_components": {
+          "default": 0,
+          "description": "When extracting an archive, strip N leading path components.",
+          "minimum": 0,
+          "title": "Strip Components",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "url",
+        "sha256",
+        "to"
+      ],
+      "title": "DownloadSpec",
+      "type": "object"
+    },
     "FileFingerprint": {
       "additionalProperties": false,
       "description": "A content identity with a logical, never host-absolute, path.",
@@ -286,12 +327,36 @@
       "title": "Requires",
       "type": "array"
     },
+    "apt": {
+      "description": "Optional Debian/Ubuntu apt packages required to build or run the bridge (auto-installed on Linux containers).",
+      "items": {
+        "type": "string"
+      },
+      "title": "Apt",
+      "type": "array"
+    },
+    "brew": {
+      "description": "Optional Homebrew formulae required on macOS.",
+      "items": {
+        "type": "string"
+      },
+      "title": "Brew",
+      "type": "array"
+    },
     "game_dir": {
       "description": "Candidate game install directories; '~' and $VARS are expanded.",
       "items": {
         "type": "string"
       },
       "title": "Game Dir",
+      "type": "array"
+    },
+    "downloads": {
+      "description": "Optional checksum-pinned external dependencies fetched by VidyaGym before build/install.",
+      "items": {
+        "$ref": "#/$defs/DownloadSpec"
+      },
+      "title": "Downloads",
       "type": "array"
     },
     "build": {
@@ -504,6 +569,12 @@
       "description": "Task id to one-line description.",
       "minProperties": 1,
       "title": "Tasks",
+      "type": "object"
+    },
+    "verify_options": {
+      "additionalProperties": true,
+      "description": "Optional default make()/reset options merged into `vidyagym verify` so long-horizon environments (e.g. full multi-round matches) can verify quickly while keeping the full game as the default for `vidyagym.make()`.",
+      "title": "Verify Options",
       "type": "object"
     },
     "notes": {

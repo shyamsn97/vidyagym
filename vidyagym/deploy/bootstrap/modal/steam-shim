@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Modal gVisor wrapper for Valve's 64-bit Linux Steam client (`steamrt64/steam`).
+set -euo pipefail
+STEAM_ROOT="${HOME}/.local/share/Steam"
+if [ ! -x "${STEAM_ROOT}/steamrt64/steam" ]; then
+  echo "64-bit Steam client not installed in ${STEAM_ROOT}/steamrt64." >&2
+  exit 1
+fi
+unset PULSE_SERVER
+export STEAM_STEAMRT_RECURSION_GUARD=1
+export LD_LIBRARY_PATH="${STEAM_ROOT}/steamrt64:${STEAM_ROOT}/ubuntu12_64:${LD_LIBRARY_PATH:-}"
+export LD_PRELOAD="/usr/local/lib/libvg_gvisor_pipe2.so${LD_PRELOAD:+:${LD_PRELOAD}}"
+cd "${STEAM_ROOT}"
+# Keep Steam in Offline Mode by default (`VIDYAGYM_STEAM_OFFLINE=1`) so multiple sandboxes
+# can run concurrently on the same account without colliding.
+_extra_args=()
+if [ "${VIDYAGYM_STEAM_OFFLINE:-1}" = "1" ]; then
+  _add_offline=1
+  for _arg in "$@"; do
+    case "$_arg" in
+      -offline|-shutdown|steam://*)
+        _add_offline=0
+        ;;
+    esac
+  done
+  if [ "$_add_offline" = "1" ]; then
+    _extra_args+=(-offline)
+  fi
+fi
+exec "${STEAM_ROOT}/steamrt64/steam" -cef-disable-sandbox "${_extra_args[@]}" "$@"

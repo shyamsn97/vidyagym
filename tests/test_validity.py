@@ -161,7 +161,6 @@ def test_session_reset_reloads_edited_package_code(tmp_path, monkeypatch):
 
     monkeypatch.setattr("vidyagym.gym.api.get_plugin", find)
     monkeypatch.setattr("vidyagym.gym.registry.get_plugin", find)
-    monkeypatch.setattr("vidyagym.package.version.get_plugin", find)
     session = Session(
         "dummy/counter", 0, str(tmp_path / "runs" / "r.json"), {}, str(tmp_path / "f")
     )
@@ -179,7 +178,7 @@ def test_session_reset_reloads_edited_package_code(tmp_path, monkeypatch):
 @pytest.mark.slow
 def test_runs_with_other_code_or_options_are_ignored(tmp_path, monkeypatch):
     from vidyagym.gym.session import load_runs
-    from vidyagym.package.version import code_version
+    from vidyagym.package.package import code_version
 
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
@@ -349,3 +348,90 @@ def test_play_plan_accepts_existing_recording(tmp_path, monkeypatch):
     )
     assert replayed.exit_code == 0, replayed.stdout
     assert "success=True" in replayed.stdout
+
+
+def test_run_store_ignores_execution_only_options(tmp_path):
+    from vidyagym.gym.evidence import RunStore
+
+    store = RunStore(tmp_path)
+    rec = tmp_path / "teacher.json"
+    rec.write_text(json.dumps({"success": True, "rewards": [1.0, 2.0]}), encoding="utf-8")
+    store.append(
+        rec,
+        environment="ror2/stage",
+        code="abc123",
+        options={"task_kwargs": {"objective": "activate", "max_steps": 480}},
+    )
+
+    loaded, skipped = store.load(
+        "ror2/stage",
+        options={
+            "speed": 3.0,
+            "fps": 60,
+            "timing": {"step_hz": 60},
+            "task_kwargs": {"objective": "activate", "max_steps": 480},
+        },
+    )
+    assert len(loaded) == 1 and skipped == 0
+
+    sel = store.select_for_qualification(
+        "ror2/stage",
+        current_code="abc123",
+        options={"task_kwargs": {"objective": "stage_clear"}},
+    )
+    assert sel.active == () and sel.skipped_options == 1
+
+
+def test_idle_reward_breakdown_uses_scored_episode_without_replaying():
+    from vidyagym.checks import Fail
+    from vidyagym.gym.qualification.validity import Episode, TaskValidity, _Evidence
+
+    suite = TaskValidity(factory=lambda: pytest.fail("must not reset again"))
+    suite._evidence = _Evidence(
+        noop=Episode(seed=500, rewards=[0, 1.2, -0.2], reward_term_hits={"drift": 1, "damage": 1},
+                     reward_term_totals={"drift": 1.2, "damage": -0.2}),
+        random=[Episode(seed=1, rewards=[0])], runs=[], replayed=[], steps_per_s=5,
+    )
+    with pytest.raises(Fail, match=r"steps=3.*drift=\+1.2"):
+        suite.random_signal()
+    measured = suite.measurements()
+    assert measured["do_nothing_return"] == 1
+    assert measured["do_nothing"] == {
+        "seed": 500, "steps": 3, "first_positive_step": 2, "agent_returns": {},
+        "reward_term_hits": {"drift": 1, "damage": 1},
+        "reward_term_totals": {"drift": 1.2, "damage": -0.2},
+    }
+
+
+def test_agent_runs_accepts_live_teacher_win_without_recorded_runs():
+    from vidyagym.gym.qualification.validity import Episode, TaskValidity, ValidityConfig, _Evidence
+
+    def make_suite(teacher_ep: Episode) -> TaskValidity:
+        suite = TaskValidity(
+            factory=lambda: None,  # type: ignore[arg-type]
+            config=ValidityConfig(require_solvable=True),
+            runs=(),
+        )
+        suite._evidence = _Evidence(
+            noop=Episode(policy="noop", seed=0, rewards=[0.0, 0.0], terminated=False, truncated=True, success=False),
+            random=[
+                Episode(policy="random", seed=1, rewards=[-1.0, -1.0], terminated=False, truncated=True, success=False)
+            ],
+            runs=[],
+            replayed=[],
+            steps_per_s=10.0,
+            teacher=[teacher_ep],
+        )
+        return suite
+
+    passing = make_suite(
+        Episode(policy="teacher", seed=500, rewards=[10.0, 40.0], terminated=True, truncated=False, success=True)
+    )
+    res = passing.agent_runs()
+    assert res == {"runs": 1.0, "wins": 1.0, "min_win": 50.0}
+
+    failing = make_suite(
+        Episode(policy="teacher", seed=500, rewards=[1.0, 2.0], terminated=False, truncated=True, success=False)
+    )
+    with pytest.raises(Exception, match="0 wins"):
+        failing.agent_runs()

@@ -43,7 +43,7 @@ class Limits:
     max_inference_ms: float | None = None
     """Default: one period (with `until: period`; unchecked with `until: ready`)."""
     min_fps: float | None = None
-    """Default: 3 x step_hz, so every observation has a new frame (needs frame times)."""
+    """Default: 3 x step_hz for free-running games only. Explicit limits apply in any mode."""
     max_frame_age_ms: float | None = None
     """Default: one period (frame ages come from the window capture)."""
     max_latency_ms: float | None = None
@@ -145,8 +145,10 @@ class Timing:
             return self.limits.max_inference_ms / 1000
         return self.period if self.until == "period" else None
 
-    def min_fps(self) -> float:
-        return self.limits.min_fps if self.limits.min_fps is not None else 3 * self.step_hz
+    def min_fps(self) -> float | None:
+        if self.limits.min_fps is not None:
+            return self.limits.min_fps
+        return 3 * self.step_hz if self.until == "period" else None
 
     def max_frame_age(self) -> float:
         if self.limits.max_frame_age_ms is not None:

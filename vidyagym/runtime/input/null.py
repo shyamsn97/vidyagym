@@ -17,6 +17,8 @@ class RecordedInput:
     dx: int
     dy: int
     focused: bool
+    cursor_target: tuple[float, float] | None = None
+    scroll: int = 0
 
 
 class NullInputDriver:
@@ -41,11 +43,15 @@ class NullInputDriver:
     ) -> None:
         if focus:
             self.focus(pids=pids)
+        cursor_target = self._tracker.compute_cursor_target(action, config)
         pressed, released = self._tracker.diff_keys(
             action, active_controls=config.active_controls or None
         )
         dx, dy = self._tracker.compute_mouse_delta(action, config)
-        self.events.append(RecordedInput(pressed, released, dx, dy, focus))
+        scroll = self._tracker.compute_scroll(action, config)
+        self.events.append(
+            RecordedInput(pressed, released, dx, dy, focus, cursor_target, scroll)
+        )
 
     def release_all(self) -> None:
         self.release_calls += 1

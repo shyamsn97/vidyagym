@@ -24,6 +24,28 @@ def qualification_path(task: str) -> str:
     return f"evidence/qualification/{task}.json"
 
 
+class DownloadSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(description="HTTP(S) URL to fetch at install/build time.")
+    sha256: str = Field(
+        pattern=r"^[0-9a-fA-F]{64}$",
+        description="Expected SHA-256 hex digest of the downloaded payload.",
+    )
+    to: str = Field(
+        description="Destination path relative to the package root (file path or extraction dir).",
+    )
+    extract: bool = Field(
+        default=False,
+        description="Extract zip/tar archive into `to` (with path-traversal protection).",
+    )
+    strip_components: int = Field(
+        default=0,
+        ge=0,
+        description="When extracting an archive, strip N leading path components.",
+    )
+
+
 class InstallStep(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -61,9 +83,21 @@ class Manifest(BaseModel):
         default_factory=list,
         description="Host tools checked by install/doctor, e.g. 'java>=21'.",
     )
+    apt: list[str] = Field(
+        default_factory=list,
+        description="Optional Debian/Ubuntu apt packages required to build or run the bridge (auto-installed on Linux containers).",
+    )
+    brew: list[str] = Field(
+        default_factory=list,
+        description="Optional Homebrew formulae required on macOS.",
+    )
     game_dir: list[str] = Field(
         default_factory=list,
         description="Candidate game install directories; '~' and $VARS are expanded.",
+    )
+    downloads: list[DownloadSpec] = Field(
+        default_factory=list,
+        description="Optional checksum-pinned external dependencies fetched by VidyaGym before build/install.",
     )
     build: list[str] | None = Field(
         default=None,
@@ -263,6 +297,14 @@ class Manifest(BaseModel):
         return value
     tasks: dict[str, str] = Field(
         min_length=1, description="Task id to one-line description."
+    )
+    verify_options: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "Optional default make()/reset options merged into `vidyagym verify` so long-horizon "
+            "environments (e.g. full multi-round matches) can verify quickly while keeping the "
+            "full game as the default for `vidyagym.make()`."
+        ),
     )
     notes: list[str] = Field(
         default_factory=list, description="Known limitations shown in generated docs."

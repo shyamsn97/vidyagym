@@ -141,41 +141,6 @@ def test_fetch_steam_game_always_wipes_transient_token(tmp_path: Path) -> None:
     assert any("rm -rf /tmp/vg-steam-tok-abc123" in c for c in exec_cmds)
 
 
-def test_steam_offline_vdf_helpers() -> None:
-    from vidyagym.deploy.steam.offline import (
-        parse_primary_loginuser,
-        render_offline_loginusers_vdf,
-        render_offline_registry_vdf,
-    )
-
-    sample = '''"users"
-{
-\t"76561198032590387"
-\t{
-\t\t"AccountName"\t\t"kilbanshee"
-\t\t"RememberPassword"\t\t"0"
-\t\t"WantsOfflineMode"\t\t"0"
-\t\t"SkipOfflineModeWarning"\t\t"0"
-\t\t"AllowAutoLogin"\t\t"0"
-\t\t"MostRecent"\t\t"1"
-\t}
-}
-'''
-    sid64, acct, aid3 = parse_primary_loginuser(sample)
-    assert sid64 == "76561198032590387"
-    assert acct == "kilbanshee"
-    assert aid3 == 72324659
-
-    rewritten = render_offline_loginusers_vdf(sample)
-    assert '"WantsOfflineMode"\t\t"1"' in rewritten
-    assert '"SkipOfflineModeWarning"\t\t"1"' in rewritten
-    assert '"AllowAutoLogin"\t\t"1"' in rewritten
-    assert '"RememberPassword"\t\t"1"' in rewritten
-
-    reg = render_offline_registry_vdf("kilbanshee")
-    assert '"AutoLoginUser"\t\t"kilbanshee"' in reg
-
-
 def test_fetch_steam_workshop_pubfile(tmp_path: Path) -> None:
     store = SteamAuthStore(tmp_path / "steam-auth")
     store.ensure_dir()
@@ -227,20 +192,22 @@ def test_fetch_steam_workshop_pubfile(tmp_path: Path) -> None:
 
 
 def test_modal_provider_baked_1080p_and_steam_shims() -> None:
-    from vidyagym.deploy.providers.modal_provider import (
-        GVISOR_PIPE2_SHIM_C,
-        MODAL_ENTRYPOINT_SH,
-        MODAL_ENV_SH,
-        STEAM_MODAL_SHIM_SH,
-        XORG_DUMMY_CONF,
-    )
+    from vidyagym.deploy.providers.modal_provider import BOOTSTRAP_DIR, MODAL_DOCKERFILE
 
-    assert "1920x1080_60.00" in XORG_DUMMY_CONF
-    assert "O_DIRECT" in GVISOR_PIPE2_SHIM_C
-    assert "STEAM_STEAMRT_RECURSION_GUARD=1" in STEAM_MODAL_SHIM_SH
-    assert "unset PULSE_SERVER" in STEAM_MODAL_SHIM_SH
-    assert "/usr/local/bin/steam -noverifyfiles -nobootstrapupdate -silent -offline" in MODAL_ENTRYPOINT_SH
-    assert "XDG_RUNTIME_DIR" in MODAL_ENV_SH
-    assert "/tmp/runtime-root" in MODAL_ENV_SH
-    assert "/tmp/runtime-root" in MODAL_ENTRYPOINT_SH
-    assert "/usr/lib/x86_64-linux-gnu/libfreetype.so.6" in MODAL_ENV_SH
+    modal_dir = BOOTSTRAP_DIR / "modal"
+    assert MODAL_DOCKERFILE.is_file()
+    xorg = (modal_dir / "xorg-dummy.conf").read_text(encoding="utf-8")
+    pipe2 = (modal_dir / "vg_gvisor_pipe2.c").read_text(encoding="utf-8")
+    steam_shim = (modal_dir / "steam-shim").read_text(encoding="utf-8")
+    entrypoint = (modal_dir / "entrypoint.sh").read_text(encoding="utf-8")
+    env_sh = (modal_dir / "env.sh").read_text(encoding="utf-8")
+
+    assert "1920x1080_60.00" in xorg
+    assert "O_DIRECT" in pipe2
+    assert "STEAM_STEAMRT_RECURSION_GUARD=1" in steam_shim
+    assert "unset PULSE_SERVER" in steam_shim
+    assert "/usr/local/bin/steam -noverifyfiles -nobootstrapupdate -silent -offline" in entrypoint
+    assert "XDG_RUNTIME_DIR" in env_sh
+    assert "/tmp/runtime-root" in env_sh
+    assert "/tmp/runtime-root" in entrypoint
+    assert "/usr/lib/x86_64-linux-gnu/libfreetype.so.6" in env_sh

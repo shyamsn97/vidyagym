@@ -5,17 +5,19 @@ from __future__ import annotations
 
 import time
 import warnings
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 import vidyagym
 from tests.test_bridge import COURSE, Cross, make_env, write_package
-from vidyagym.gym.calibrate import calibrate, suggest
+from vidyagym.checks import Fail
 from vidyagym.gym.clock import ElasticClock, now
 from vidyagym.gym.env import VidyaEnv, with_frame
+from vidyagym.gym.meter import Meter
 from vidyagym.gym.probe import probe_latency
+from vidyagym.gym.qualification.runner import Qualification
+from vidyagym.gym.qualification.timing import TimingChecks
 from vidyagym.gym.timing import (
     Limits,
     Timing,
@@ -39,9 +41,9 @@ def run(env, steps, action=1, think=0.0):
     for _ in range(steps):
         if think:
             time.sleep(think)
-        *_, terminated, truncated, info = env.step(action)
+        *_, terminated, truncated, info = env.step({"agent_0": action})
         infos.append(info)
-        if terminated or truncated:
+        if terminated["__all__"] or truncated["__all__"]:
             env.reset(seed=0)
     return infos
 
@@ -78,11 +80,11 @@ def test_agent_that_thinks_too_long_makes_steps_late():
     env = vidyagym.make("dummy/counter", timing={"step_hz": 50})
     try:
         env.reset(seed=0)
-        env.step(0)
+        env.step({"agent_0": 0})
         time.sleep(0.07)
-        *_, info = env.step(0)
+        *_, info = env.step({"agent_0": 0})
         assert info["timing"]["inference_duration"] > 0.06
-        *_, info = env.step(0)
+        *_, info = env.step({"agent_0": 0})
         assert info["timing"]["late"]
         assert "inference" not in info["timing"].get("violations", [])
     finally:
@@ -99,9 +101,9 @@ def test_on_violation(mode):
             warnings.simplefilter("always")
             infos = []
             for _ in range(4):
-                *_, truncated, info = env.step(0)
+                *_, truncated, info = env.step({"agent_0": 0})
                 infos.append(info)
-                if truncated:
+                if truncated["__all__"]:
                     break
         broken = [i for i in infos if not i["timing"]["ok"]]
         assert broken and "late" in broken[0]["timing"]["violations"]
@@ -153,6 +155,45 @@ def test_timing_validation():
     assert Timing(step_hz=20).min_fps() == 60
     assert Timing(until="ready").max_inference() is None
     assert Timing().replace({"limits": {"window": 10}}).limits == Limits(window=10)
+
+
+@pytest.mark.parametrize("until", ["lockstep", "ready", "period"])
+@pytest.mark.parametrize("explicit", [None, 20])
+def test_live_and_qualification_fps_limits_agree(until, explicit):
+    timing = Timing(until=until, step_hz=5, limits=Limits(min_fps=explicit))
+    step = Meter(timing).record({"frame_interval": 0.2, "distinct_frames": 1})
+    checks = TimingChecks(factory=lambda: None)
+    checks.timing = timing
+    checks.runs = {"noop": ([step], [])}
+    if until == "period" or explicit is not None:
+        assert step["violations"] == ["fps"]
+        with pytest.raises(Fail, match="under min_fps"):
+            checks.frame_rate()
+    else:
+        assert step["ok"]
+        assert checks.frame_rate() == {"fps": 5}
+
+
+def test_lockstep_qualification_rejects_missing_capability():
+    checks = TimingChecks(factory=lambda: None)
+    checks.timing = Timing(until="lockstep")
+    checks.runs = {}
+    with pytest.raises(Fail, match="capabilities.lockstep"):
+        checks.lockstep()
+
+
+def test_targeted_timescale_reuses_reset_capabilities(monkeypatch):
+    qualification = Qualification("dummy", task="counter", only=["timescale"], validity=False)
+
+    def probe():
+        assert qualification.timing_checks.capabilities is qualification.capabilities
+        assert qualification.timing_checks.timing.until == "period"
+        assert "runs" not in vars(qualification.timing_checks)
+        return "inspected reset"
+
+    monkeypatch.setattr(qualification.timing_checks, "timescale", probe)
+    report = qualification.run()
+    assert report.passed and any(c.detail == "inspected reset" for c in report.checks), report
 
 
 def test_timing_precedence(tmp_path):
@@ -253,34 +294,6 @@ def test_fps_cap_needs_a_mechanism(tmp_path):
     assert Game(capped, fps_cap=30).command(7777)[-1] == "--fps=30"
 
 
-def test_calibrate_suggests_a_rate_and_writes_the_host_file(tmp_path, monkeypatch):
-    from typer.testing import CliRunner
-
-    from vidyagym.cli import app
-
-    env = vidyagym.make("dummy/counter")
-    try:
-        result = calibrate(env, seconds=0.25)
-    finally:
-        env.close()
-    assert result["suggestion"]["fits"] and result["measured"]["latency_ms"] is not None
-    slow = {"get_obs_p95_ms": 20.0, "send_control_p95_ms": 1.0, "fps": 60.0}
-    advice = suggest(slow, Timing(step_hz=30))
-    assert not advice["fits"] and advice["suggested_step_hz"] == 10
-    assert "act + observe" in advice["reasons"][0]
-
-    monkeypatch.setenv("VIDYAGYM_HOME", str(tmp_path))
-    result = CliRunner().invoke(
-        app,
-        ["timing", "calibrate", "dummy/counter", "--seconds", "0.25", "-o", "fault=slow_observe", "--write"],
-    )
-    assert result.exit_code == 0, result.stdout
-    assert "SUGGEST: step_hz" in result.stdout
-    shown = CliRunner().invoke(app, ["timing", "show", "dummy/counter"])
-    assert "host:dummy" in shown.stdout
-    assert Path(tmp_path / "timing.yaml").is_file()
-
-
 def test_lockstep_timing_steps_without_waiting():
     import time
 
@@ -293,8 +306,8 @@ def test_lockstep_timing_steps_without_waiting():
         t0 = time.perf_counter()
         env.reset(seed=0)
         for _ in range(3):
-            _, _, terminated, truncated, info = env.step(1)
-            if terminated or truncated:
+            _, _, terminated, truncated, info = env.step({"agent_0": 1})
+            if terminated["__all__"] or truncated["__all__"]:
                 break
         elapsed = time.perf_counter() - t0
         assert elapsed < 0.5

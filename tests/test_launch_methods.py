@@ -16,12 +16,11 @@ from vidyagym.cli import app
 from vidyagym.gym.env import with_frame
 from vidyagym.package.manifest import Manifest, Platform, load_manifest, parse_resolution
 from vidyagym.paths import games_dir
-from vidyagym.runtime.host import HostServer, LocalHost, RemoteHost, auto_approve
+from vidyagym.runtime.host import LocalHost
 from vidyagym.runtime.launch import game as game_module
 from vidyagym.runtime.launch import methods, runtime
 from vidyagym.runtime.launch.game import Game, LaunchError, _running
 from vidyagym.runtime.launch.launchers import UnsupportedPlatform
-from vidyagym.vendor.universal_modder.um import scan as um_scan
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
 
@@ -183,31 +182,6 @@ def test_local_host_start_status_logs_stop(tmp_path, steam_here):
     assert not local.status("envgame-47124")["alive"]
 
 
-def test_host_service_methods_launch_via_args_window_and_scan_limits(tmp_path, steam_here):
-    package_dir = env_package(tmp_path, argv=', "{width}x{height}"')
-    server = HostServer(package_dir.parent, approve=auto_approve, log=lambda m: None).start()
-    try:
-        client = RemoteHost(server.url, server.token)
-        listed = client.methods("envgame")
-        assert listed["recommended"] == "native-steam"
-        reply = client.start("envgame", via="native", args=["--windowed"])
-        assert reply["method"] == "native" and reply["command"][-1] == "--windowed"
-        assert read_env(tmp_path)["argv"] == ["1280x720", "--windowed"]
-        stopped = client.stop(reply["instance"])
-        assert stopped["terminal_state"] == "CLEAN" and not stopped["alive"]
-        (tmp_path / "env.json").unlink()
-        reply = client.start("envgame", via="native", window="1024x576")
-        assert read_env(tmp_path)["argv"] == ["1024x576"]
-        client.stop(reply["instance"])
-        elsewhere = tmp_path / "elsewhere"
-        elsewhere.mkdir()
-        with pytest.raises(LaunchError, match="403"):
-            client.scan(str(elsewhere))
-        assert client.scan(str(tmp_path / "Game"))["path"] == str(tmp_path / "Game")
-    finally:
-        server.stop()
-
-
 # --------------------------------------------------------------------------- resolution
 
 
@@ -271,15 +245,14 @@ def steam_library(tmp_path, monkeypatch):
         '"AppState"\n{\n\t"appid"\t\t"4242"\n\t"name"\t\t"Fake Game 2"\n'
         '\t"installdir"\t\t"Fake Game 2"\n}\n'
     )
-    monkeypatch.setattr(um_scan, "steam_roots", lambda: [root])
-    monkeypatch.setattr(um_scan, "is_mac", lambda: True)
+    monkeypatch.setattr(runtime, "_steam_library_roots", lambda: [root])
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "user"))
     (tmp_path / "user" / "Library/Application Support/FakeGame2").mkdir(parents=True)
     return game
 
 
 def test_scan_finds_app_id_bundle_executable_and_compact_settings(steam_library, steam_here):
-    from vidyagym.builder.discovery import list_games, scan_game
+    from vidyagym.package.discovery import list_games, scan_game
 
     assert [g["appid"] for g in list_games()] == ["4242"]
     report = scan_game("fake game 2")
@@ -306,14 +279,6 @@ def test_new_from_game_fills_the_manifest(steam_library, steam_here, tmp_path, m
     assert missing.exit_code == 1 and "no installed game" in missing.output
 
 
-def test_known_games_skip_sequels():
-    assert um_scan.known_game("slay the spire") is not None
-    assert um_scan.known_game("slay the spire 2") is not None
-    assert um_scan.known_game("slay the spire 2") != um_scan.known_game("slay the spire")
-    assert um_scan.known_game("slay the spire 3") is None
-    assert um_scan.known_game("terraria: journey's end") is not None
-
-
 def test_symlinked_steam_root_stays_portable(tmp_path, monkeypatch):
     from vidyagym.package.scaffold import portable_path
 
@@ -326,12 +291,8 @@ def test_symlinked_steam_root_stays_portable(tmp_path, monkeypatch):
     (home / ".steam" / "steam").symlink_to(vol_steam)
 
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
-    monkeypatch.setattr(um_scan, "is_windows", lambda: False)
-    monkeypatch.setattr(um_scan, "is_wsl", lambda: False)
-    monkeypatch.setattr(um_scan, "is_mac", lambda: False)
-    monkeypatch.setattr(um_scan, "steam_registry_root", lambda: None)
 
-    roots = um_scan.steam_roots()
+    roots = runtime._steam_library_roots()
     assert roots == [home / ".local" / "share" / "Steam"]
     assert (
         portable_path(str(roots[0] / "steamapps" / "common" / "CS2"))
@@ -432,11 +393,11 @@ def test_platform_aware_discovery_finds_minecraft_prism_and_standalone_apps(
     tmp_path, monkeypatch
 ):
     import plistlib
-    from vidyagym.builder import discovery
+    from vidyagym.package import discovery
 
     home = tmp_path / "home"
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
-    monkeypatch.setattr(um_scan, "all_games", lambda: [])
+    monkeypatch.setattr(runtime, "steam_games", lambda: [])
     monkeypatch.setattr(discovery, "host_os", lambda: Platform.MACOS)
 
     # Official macOS Minecraft data directory + Fabric jar
@@ -495,7 +456,7 @@ def test_platform_aware_discovery_finds_minecraft_prism_and_standalone_apps(
     assert report["store"] == "minecraft"
     assert report["host_supported"] is True
     assert "host_support_error" not in report
-    assert report["routes"][0]["playbook"] == "minecraft.md"
+    assert report["engine"]["key"] == "jvm"
 
     cli = CliRunner().invoke(app, ["games", "search", "parkour"])
     assert cli.exit_code == 0, cli.stdout
@@ -512,11 +473,11 @@ def test_platform_aware_discovery_finds_minecraft_prism_and_standalone_apps(
 def test_platform_aware_discovery_linux_and_windows_minecraft_paths(
     tmp_path, monkeypatch, platform_val, rel_mc
 ):
-    from vidyagym.builder import discovery
+    from vidyagym.package import discovery
 
     home = tmp_path / "home"
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
-    monkeypatch.setattr(um_scan, "all_games", lambda: [])
+    monkeypatch.setattr(runtime, "steam_games", lambda: [])
     monkeypatch.setattr(discovery, "host_os", lambda: platform_val)
 
     mc = home / rel_mc
@@ -610,5 +571,36 @@ time.sleep(60)
                 os.kill(p, signal.SIGKILL)
             except OSError:
                 pass
+
+
+def test_scan_game_reports_inspection_tier_and_valid_routes(tmp_path):
+    from vidyagym.package.discovery import format_scan, scan_game
+
+    cases = [
+        ("unity_mono", ["Game_Data/Managed/Assembly-CSharp.dll"], "unity", "decompile", "ilspycmd"),
+        ("unity_il2cpp", ["UnityPlayer.dll", "GameAssembly.dll"], "unity", "schema", "Il2CppDumper"),
+        ("source2_game", ["game/bin/linuxsteamrt64/libengine2.so"], "source2", "schema", "Source2Viewer"),
+        ("xna_game", ["FNA.dll"], "xna", "decompile", "ilspycmd"),
+        ("native_game", ["game.bin"], "native", "opaque", "configs/logs"),
+    ]
+    for name, files, expected_engine, expected_tier, expected_tool in cases:
+        gdir = tmp_path / name
+        gdir.mkdir()
+        for rel in files:
+            target = gdir / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"stub")
+
+        report = scan_game(str(gdir))
+        assert report["engine"]["key"] == expected_engine
+        assert report["inspection"]["tier"] == expected_tier
+        assert expected_tool in report["inspection"]["tool"]
+        assert report["routes"]
+        assert all(r["reference"] == "references/bridge-and-capture.md" for r in report["routes"])
+
+        formatted = format_scan(report)
+        assert "inspection:" in formatted
+        assert "references/bridge-and-capture.md" in formatted
+        assert "references/engines/" not in formatted
 
 

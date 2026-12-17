@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640" role="img" aria-labelledby="title desc">
+  <title id="title">Inside the eight-block MIRA predictor</title>
+  <desc id="desc">At each flow step, add projections of the noisy pair and previous latent. Condition every block on actions and denoising time. All eight blocks use spatial attention and feed-forward layers; blocks one, five and eight also attend to earlier latents. Integrate velocity ten times before committing history.</desc>
+  <defs>
+    <style>
+      text{font-family:Arial,Helvetica,sans-serif;fill:#f3f7fc}
+      .h{font-size:28px;font-weight:bold}.tag{font-size:15px;letter-spacing:1px;font-weight:bold;fill:#a4bfd0}
+      .t{font-size:20px;font-weight:bold}.s{font-size:17px;fill:#cbdae7}.accent{fill:#74e1c6}
+      .box{fill:#1b374c;stroke:#456278;stroke-width:1.4}
+      .line{fill:none;stroke:#b7cddc;stroke-width:2;marker-end:url(#arrow)}
+      .loop{fill:none;stroke:#74e1c6;stroke-width:2.3;stroke-dasharray:7 5;marker-end:url(#green)}
+    </style>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#b7cddc"/></marker>
+    <marker id="green" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#74e1c6"/></marker>
+    <g id="spatial"><rect width="66" height="38" rx="6" fill="#385d77"/><text x="33" y="25" text-anchor="middle" class="t">S</text></g>
+    <g id="temporal"><rect width="66" height="38" rx="6" fill="#74e1c6"/><text x="33" y="25" text-anchor="middle" class="t" style="fill:#102b3a">T</text></g>
+    <g id="mlp"><rect width="66" height="38" rx="6" fill="#273e54" stroke="#5a748b"/><text x="33" y="25" text-anchor="middle" class="t">F</text></g>
+    <g id="skip"><path d="M33 2V36" stroke="#6f90a7" stroke-width="2" stroke-dasharray="4 4"/></g>
+  </defs>
+  <rect width="960" height="640" fill="#102538"/>
+  <text x="34" y="42" class="h">Inside a single prediction</text>
+  <text x="926" y="40" class="tag" text-anchor="end">02 / MIRA · SMALL PRESET</text>
+  <path d="M34 61H926" stroke="#415b70"/>
+  <rect x="66" y="85" width="396" height="82" rx="10" class="box"/>
+  <rect x="486" y="85" width="440" height="82" rx="10" class="box"/>
+  <text x="84" y="117" class="t">Noisy target + previous latent</text>
+  <text x="84" y="145" class="s">Project separately, then add at width 512</text>
+  <text x="505" y="117" class="t">Controls + denoising time τ</text>
+  <text x="505" y="145" class="s">Modulate each block via adaptive normalization</text>
+  <path d="M264 167V205" class="line"/><path d="M705 167V205" class="line"/>
+  <rect x="66" y="207" width="860" height="272" rx="12" fill="#152e42" stroke="#456278"/>
+  <text x="88" y="239" class="t">8 transformer blocks</text>
+  <text x="904" y="239" class="s" text-anchor="end">8 query heads · 2 key/value heads</text>
+  <g text-anchor="middle" class="s">
+    <text x="323" y="271">1</text><text x="400" y="271">2</text><text x="477" y="271">3</text><text x="554" y="271">4</text>
+    <text x="631" y="271">5</text><text x="708" y="271">6</text><text x="785" y="271">7</text><text x="862" y="271">8</text>
+  </g>
+  <text x="88" y="306" class="s">Spatial attention</text>
+  <text x="88" y="354" class="s accent">Causal time attention</text>
+  <text x="88" y="402" class="s">Feed-forward</text>
+  <g xmlns:xlink="http://www.w3.org/1999/xlink">
+    <g transform="translate(290 281)">
+      <use xlink:href="#spatial"/><use xlink:href="#spatial" x="77"/><use xlink:href="#spatial" x="154"/><use xlink:href="#spatial" x="231"/>
+      <use xlink:href="#spatial" x="308"/><use xlink:href="#spatial" x="385"/><use xlink:href="#spatial" x="462"/><use xlink:href="#spatial" x="539"/>
+    </g>
+    <g transform="translate(290 329)">
+      <use xlink:href="#temporal"/><use xlink:href="#skip" x="77"/><use xlink:href="#skip" x="154"/><use xlink:href="#skip" x="231"/>
+      <use xlink:href="#temporal" x="308"/><use xlink:href="#skip" x="385"/><use xlink:href="#skip" x="462"/><use xlink:href="#temporal" x="539"/>
+    </g>
+    <g transform="translate(290 377)">
+      <use xlink:href="#mlp"/><use xlink:href="#mlp" x="77"/><use xlink:href="#mlp" x="154"/><use xlink:href="#mlp" x="231"/>
+      <use xlink:href="#mlp" x="308"/><use xlink:href="#mlp" x="385"/><use xlink:href="#mlp" x="462"/><use xlink:href="#mlp" x="539"/>
+    </g>
+  </g>
+  <text x="88" y="452" class="s">Read each column top to bottom. Only blocks 1, 5 and 8 look back across time.</text>
+  <path d="M230 479V515" class="line"/>
+  <rect x="66" y="517" width="356" height="72" rx="10" class="box"/>
+  <text x="85" y="546" class="t">Predict velocity v</text>
+  <text x="85" y="572" class="s">Euler step: x ← x + 0.1 × v</text>
+  <path d="M422 553H557" class="line"/>
+  <text x="490" y="539" text-anchor="middle" class="s">After 10</text>
+  <rect x="560" y="517" width="366" height="72" rx="10" class="box"/>
+  <text x="578" y="546" class="t">Commit one latent pair</text>
+  <text x="578" y="572" class="s">Update history once · render 2 frames</text>
+  <path d="M66 553H32V126H64" class="loop"/>
+  <text x="66" y="620" class="s accent">Within a pair, only x and τ advance. Game history stays fixed until the pair is complete.</text>
+</svg>

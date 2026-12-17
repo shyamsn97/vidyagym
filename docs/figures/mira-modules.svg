@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="700" viewBox="0 0 960 700" role="img" aria-labelledby="title desc">
+  <title id="title">VidyaGym: one simulation step</title>
+  <desc id="desc">The prompt enters a frozen DINOv3 or SigLIP 2 encoder and a trained video bottleneck. MIRA takes latent history, actions and noise. Its prediction goes back to history and feeds an RGB decoder and optional state and reward heads.</desc>
+  <defs>
+    <style>
+      text{font-family:Arial,Helvetica,sans-serif;fill:#162b3d}
+      .h{font-size:28px;font-weight:bold}.tag{font-size:15px;font-weight:bold;letter-spacing:1.2px;fill:#516474}
+      .name{font-weight:bold;font-size:21px}.note{font-size:17px;fill:#466076}
+      .box{fill:white;stroke:#b8c8d0;stroke-width:1.6}.ice{fill:#e6f5f2;stroke:#208173;stroke-width:1.8}
+      .wire{stroke:#426074;stroke-width:2.3;fill:none;marker-end:url(#arrow)}
+      .loop{stroke:#147c70;stroke-width:2.8;stroke-dasharray:8 5;fill:none;marker-end:url(#back)}
+      .green{fill:#096b60}.white{fill:#fff}.light{fill:#d3e6f0}
+    </style>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 8 4 0 8Z" fill="#426074"/></marker>
+    <marker id="back" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0 7 3.5 0 7Z" fill="#147c70"/></marker>
+  </defs>
+  <rect width="960" height="700" fill="#f6f9fa"/>
+  <text x="34" y="42" class="h">One world model, two ways to see</text>
+  <text x="925" y="40" text-anchor="end" class="tag">01 / PROPOSED ROR2 PRESET</text>
+  <path d="M34 61H926" stroke="#ccd8de"/>
+  <text x="92" y="91" class="tag">ONCE · 8 PROMPT FRAMES</text>
+  <text x="532" y="91" class="tag">EACH STEP · 2 CONTROL TICKS</text>
+  <rect x="92" y="107" width="388" height="114" rx="12" class="ice"/>
+  <text x="112" y="136" class="name green">Frozen vision encoder</text>
+  <text x="112" y="163" class="note">Choose one · same 16 px patch size</text>
+  <rect x="112" y="176" width="158" height="32" rx="6" fill="#fff"/>
+  <rect x="299" y="176" width="160" height="32" rx="6" fill="#fff"/>
+  <g text-anchor="middle" font-size="17" font-weight="bold">
+    <text x="191" y="198" class="green">SigLIP 2 B/16</text><text x="379" y="198" class="green">DINOv3 B or L</text>
+    <text x="284" y="197" font-size="14" class="green">or</text>
+  </g>
+  <rect x="532" y="107" width="394" height="114" rx="12" class="box"/>
+  <text x="552" y="136" class="name">Game adapter</text>
+  <text x="552" y="164" class="note">12 buttons + yaw and pitch deltas</text>
+  <text x="552" y="192" class="note">Optional: prior state, never future state</text>
+  <path d="M286 221V255" class="wire"/><path d="M729 221V255" class="wire"/>
+  <rect x="92" y="257" width="388" height="76" rx="10" class="box"/>
+  <rect x="532" y="257" width="394" height="76" rx="10" class="box"/>
+  <text x="112" y="287" class="name">Learned compression</text>
+  <text x="112" y="314" class="note">2 frames → one 3 × 6 × 32 latent grid</text>
+  <text x="552" y="287" class="name">Action encoder</text>
+  <text x="552" y="314" class="note">Pool two ticks → 512 values per player</text>
+  <path d="M286 333V372" class="wire"/><path d="M729 333V372" class="wire"/>
+  <text x="305" y="358" class="note">History</text><text x="748" y="358" class="note">Condition</text>
+  <rect x="92" y="374" width="834" height="98" rx="12" fill="#173952"/>
+  <text x="116" y="410" class="name white" style="font-size:24px">MIRA dynamics · one joint prediction</text>
+  <text x="116" y="444" class="note light">Start from noise. Use history and commands to predict the next latent grid.</text>
+  <g fill="#90dfce">
+    <rect x="742" y="394" width="12" height="23" rx="2"/><rect x="762" y="394" width="12" height="23" rx="2" opacity=".4"/>
+    <rect x="782" y="394" width="12" height="23" rx="2" opacity=".4"/><rect x="802" y="394" width="12" height="23" rx="2" opacity=".4"/>
+    <rect x="822" y="394" width="12" height="23" rx="2"/><rect x="842" y="394" width="12" height="23" rx="2" opacity=".4"/>
+    <rect x="862" y="394" width="12" height="23" rx="2" opacity=".4"/><rect x="882" y="394" width="12" height="23" rx="2"/>
+  </g>
+  <path d="M509 472V505H286V547" class="wire"/><path d="M509 505H729V547" class="wire"/>
+  <circle cx="509" cy="505" r="4" fill="#426074"/>
+  <path d="M286 505H48V351H268Q286 351 286 370" class="loop"/>
+  <text x="92" y="493" class="note green">Append to history</text>
+  <text x="527" y="495" class="note">New latent</text>
+  <rect x="92" y="549" width="388" height="89" rx="10" class="box"/>
+  <rect x="532" y="549" width="394" height="89" rx="10" class="box" stroke-dasharray="7 4"/>
+  <text x="112" y="581" class="name">Causal video decoder</text>
+  <text x="112" y="610" class="note">2 RGB frames per view · 192 × 96</text>
+  <text x="552" y="581" class="name">Optional transition heads</text>
+  <text x="552" y="610" class="note">State update · reward · termination</text>
+  <text x="92" y="674" class="note green">Only the prompt uses real images. The loop runs on predicted latents, not decoded pixels.</text>
+</svg>

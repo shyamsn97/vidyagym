@@ -1,0 +1,10 @@
+# Composable Modal L4 machine config with Codex CLI layered cleanly via YAML.
+extends: modal-l4-dev.yaml
+name: cs2-dust2-l4
+
+autostop:
+  idle_minutes: 90
+
+setup:
+  - curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs
+  - npm install -g @openai/codex@latest

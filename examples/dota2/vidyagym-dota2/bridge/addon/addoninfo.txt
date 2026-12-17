@@ -1,5 +1,0 @@
-"AddonInfo"
-{
-	"maps"		"dota"
-	"IsPlayable"	"1"
-}

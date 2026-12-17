@@ -6,7 +6,7 @@ same protocol, so VidyaGym's generic `BridgeAdapter` can drive any of them.
 
 Print this document with `vidyagym bridge spec`. Test a running bridge with
 `vidyagym bridge check <adapter-id>` (or `--port N --action '<json>'`). A complete reference
-implementation in Python is `vidyagym/bridge/fake.py` (`python -m vidyagym.bridge.fake`).
+real-time example is `vidyagym/runtime/bridge/fake.py` (`vidyagym bridge fake`).
 
 ## Transport
 
@@ -22,15 +22,22 @@ implementation in Python is `vidyagym/bridge/fake.py` (`python -m vidyagym.bridg
   observation, scaled to the manifest's `frame` size. A reply with a `pixels` key is rejected.
 - Errors: reply `{"error": "message"}`. VidyaGym ends the episode as truncated and reports it.
 - After a client disconnects, keep listening so a new client can connect.
-- Answer quickly: `act` and `observe` sit inside VidyaGym's decision period (100 ms at the
-  default 10 Hz). Never block a reply on the game's next frame; reply with what you have.
+- `observe` reads the latest complete state without advancing the simulation. In lockstep,
+  finish the requested work in `act`, not `observe`.
 
 ## Time
 
-The game runs at its own speed by default and the bridge never pauses, slows, or advances it
-unless explicitly told to. VidyaGym owns the decision clock: it sends `act` at the start of each
-period and `observe` near its end. The bridge only applies inputs and reports what the game
-shows, with how old it is.
+VidyaGym schedules decisions and captures RGB. The bridge controls native simulation and
+publishes the corresponding state. Choose `timing.until` in `vidyagym.yaml`:
+
+- `period` (runtime default): the game runs freely. VidyaGym sends `act` at the start of
+  each period and `observe` near its end. Acknowledge inputs promptly.
+- `lockstep`: freeze at reset and between actions. Advance exactly `act.ticks` native
+  simulation ticks, present the resulting frame and freeze before acknowledging `act`.
+  The first `observe` must already match the action. Repeated observes must not advance
+  `tick`. Report integer `tick` on reset and observe, and `info.sim_t` in game seconds
+  when available. Changing `speed` changes wall time, **not** ticks per action.
+- `ready`: for decisions separated by turns or animations (below). No fixed tick count.
 
 **Configurable training speedup.** `reset` options may include `"speed"` (a positive float,
 default `1.0`). When the engine exposes a speed lever (`host_timescale`, `Time.timeScale`,
@@ -74,6 +81,7 @@ then reads the observation. Report `ready: true` only when the game accepts inpu
 | `deterministic` | bool | same seed + same timed actions gives the same observations |
 | `snapshot` | bool | the optional `snapshot` and `restore` commands are supported |
 | `ready` | bool | `observe` replies carry `ready` |
+| `lockstep` | bool | implements frozen stepping via `act.ticks` |
 | `frame_times` | bool | `observe` replies carry `frame_interval_ms` |
 | `timescale` | bool | `reset` honors `options.speed` (training speedup; `1.0` default) |
 
@@ -102,8 +110,7 @@ then reads the observation. Report `ready: true` only when the game accepts inpu
   built layout. Two resets with the same seed and options must give the same fingerprint;
   different layouts must give different fingerprints.
 - `state` is a JSON object matching the environment's `state` observation space.
-- `tick` (optional) is the game's own frame or tick counter, if it has one. It is logged, never
-  relied on.
+- Include `tick` (the native simulation counter; `null` if unavailable outside lockstep).
 
 ### `act`
 
@@ -112,8 +119,10 @@ then reads the observation. Report `ready: true` only when the game accepts inpu
 ← {"seq": 17}
 ```
 
-- Hold `action` from the game's next frame until the next `act`. Reply at once; do not wait for
-  the action to take effect.
+- Without `ticks`, hold `action` from the next update until the next `act`. Reply at once.
+- With `ticks`, complete the step before replying. For example, at 60 native ticks/s and
+  5 decisions/game-second, `{"cmd":"act","seq":0,"ticks":12,"action":{"forward":1}}`
+  receives `{"seq":0}`. From reset tick 0, the next `observe` reports `seq: 0, tick: 12`.
 - Echo `seq` exactly. `seq` starts at 0 after every reset and restore, and increases by one.
 
 ### `observe`
@@ -125,9 +134,12 @@ then reads the observation. Report `ready: true` only when the game accepts inpu
    "frame_interval_ms": 16.7, "frames": 412, "ready": true, "info": {}}
 ```
 
+- Optional `info.native_timing_ms` contains measured wall milliseconds for `simulation`,
+  `render` and/or `state` (state extraction) for this decision. Omit unknown fields.
+  They may overlap host-side `act` and `observe` durations.
 - `seq` is the newest action the game had applied when this state was read (`null` before the
   first). VidyaGym checks that it is the action it sent last: an older one means the
-  observation is stale. If an `act(seq)` is still pending on a brief engine frame hitch, wait
+  observation is stale. In `period` mode, if an `act(seq)` is pending on a frame hitch, wait
   briefly (up to `step_timeout_s`) for the game tick to apply it before replying so a single
   hitch does not trigger a spurious `ContractViolation`.
 - `events` are facts that happened since the previous `observe` (or reset), never rewards; each

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 from typing import Any
 
@@ -15,6 +16,7 @@ from vidyagym.runtime.bridge.client import (
 )
 from vidyagym.gym.codec import BridgeProtocolError, from_wire, to_wire
 from vidyagym.runtime.bridge.connection import BridgeConnection
+from vidyagym.runtime.bridge.diagnostics import diagnose
 from vidyagym.runtime.bridge.poll import observe_until_applied
 from vidyagym.runtime.launch.game import GameHandle
 from vidyagym.runtime.launch.run import CLEAN
@@ -97,6 +99,8 @@ class BridgeAdapter:
         self.connections = 0
         """Bridge connections opened so far; a change between episodes means the game restarted."""
         self._connection: BridgeConnection | None = None
+        self._last_pixels = None
+        self._last_completed: str | None = None
         self._seq = -1
         self._epoch: int | None = None
 
@@ -130,17 +134,21 @@ class BridgeAdapter:
         self, seed: int | None = None, options: dict | None = None
     ) -> ResetResult:
         self._release_host_input()
-        self._ensure_connected()
-        reply = self._client().reset(seed, options or {}, timeout=self.spec.reset_timeout_s)
-        self._needs_focus = self.input_config.focus_on_reset
-        speed = float((options or {}).get("speed", 1.0) or 1.0)
-        if speed != 1.0 and self.capabilities is not None and not self.capabilities.timescale:
-            raise BridgeError(
-                f"speed={speed:g} requested but bridge {self.spec.adapter_id!r} does not "
-                "claim capabilities.timescale; implement options['speed'] in reset() and set "
-                '"timescale": true in hello.capabilities, or train at speed=1.0'
-            )
-        return self._started(reply)
+        self._ensure_connected(seed, options)
+        with diagnose("reset", previous=self._last_completed, game=self.game,
+                      seed=seed, options=options, pixels=self._last_pixels):
+            reply = self._client().reset(seed, options or {}, timeout=self.spec.reset_timeout_s)
+            self._needs_focus = self.input_config.focus_on_reset
+            speed = float((options or {}).get("speed", 1.0) or 1.0)
+            if speed != 1.0 and self.capabilities is not None and not self.capabilities.timescale:
+                raise BridgeError(
+                    f"speed={speed:g} requested but bridge {self.spec.id!r} does not "
+                    "claim capabilities.timescale; implement options['speed'] in reset() and set "
+                    '"timescale": true in hello.capabilities, or train at speed=1.0'
+                )
+            result = self._started(reply)
+            self._last_completed = "reset"
+            return result
 
     def snapshot(self) -> str:
         reply = self._request({"cmd": "snapshot"})
@@ -154,7 +162,7 @@ class BridgeAdapter:
     def _started(self, reply: dict[str, Any]) -> ResetResult:
         self._seq = -1
         self._epoch = reply.get("epoch")
-        observation, _ = self._observation(reply)
+        observation, _, _ = self._observation(reply)
         return ResetResult(
             observation=observation,
             info=dict(reply.get("info", {})),
@@ -186,23 +194,26 @@ class BridgeAdapter:
             seq, bridge_action, ticks=ticks, timeout=self.spec.step_timeout_s
         )
         self._seq = seq
+        self._last_completed = "act"
         return seq
 
     def observe(self, *, ready_after: int | None = None, pixels: bool = True) -> Observed:
         polled = self._wait_ready(ready_after) if ready_after is not None else []
+        start = time.perf_counter()
         reply, t = self._client().observe(timeout=self.spec.step_timeout_s)
-        observation, shown = self._observation(reply) if pixels else (None, None)
+        rpc = time.perf_counter() - start
+        observation, shown, capture = self._observation(reply) if pixels else (None, None, None)
         frame_age = t - shown if shown is not None else None
         observed = observed_from_reply(reply, t, observation, self._epoch, frame_age)
-        if polled:
-            observed = replace(observed, events=(*polled, *observed.events))
-        return observed
+        self._last_completed = "observe"
+        return replace(
+            observed, events=(*polled, *observed.events),
+            observe_rpc_duration=rpc, capture_duration=capture,
+        )
 
     def _wait_ready(self, seq: int) -> list[GameEvent]:
         """Poll until the game applied `seq` and accepts input; returns the events those polls
         drained."""
-
-        import time
 
         def observe() -> tuple[dict[str, Any], float]:
             reply, received = self._client().observe(timeout=self.spec.step_timeout_s)
@@ -252,7 +263,7 @@ class BridgeAdapter:
             return result
         return None
 
-    def _ensure_connected(self) -> None:
+    def _ensure_connected(self, seed: int | None = None, options: dict | None = None) -> None:
         if self._connection is not None and self._connection.connected:
             return
         game = self.detach()
@@ -265,6 +276,8 @@ class BridgeAdapter:
             via=self.config.options.get("via"),
             window=parse_resolution(window) if window else None,
             fps_cap=self.fps_cap,
+            reset_seed=seed,
+            reset_options=options,
         )
         self.connections += 1
         if game is not None:
@@ -279,6 +292,8 @@ class BridgeAdapter:
                     )
         self.hello = self._connection.hello
         self.capabilities = self._connection.capabilities
+        self._last_completed = "hello"
+        self._last_pixels = None
 
     def _client(self) -> BridgeClient:
         if self._connection is None:
@@ -305,23 +320,25 @@ class BridgeAdapter:
             raise BridgeError(f"capturing the game window: {exc}") from exc
         return frame
 
-    def _observation(self, reply: dict[str, Any]) -> tuple[Any, float | None]:
-        """The observation for `reply`, with `pixels` captured from the game window, and the
-        host time the window was captured (`None` without pixels)."""
+    def _observation(self, reply: dict[str, Any]) -> tuple[Any, float | None, float | None]:
+        """Return the observation, capture timestamp and capture duration in seconds."""
 
         space = self.observation_space
         if not isinstance(space, gym.spaces.Dict) or not (
             {"pixels", "state"} & set(space.spaces)
         ):
-            return from_wire(reply.get("state"), space), None
+            return from_wire(reply.get("state"), space), None, None
         observation: dict[str, Any] = {}
-        shown = None
+        shown = capture = None
         for key, sub in space.spaces.items():
             if key == "pixels":
+                start = time.perf_counter()
                 frame = self.capture_window(sub.shape[:2])
+                capture = time.perf_counter() - start
                 observation[key], shown = frame.pixels, frame.t
+                self._last_pixels = frame.pixels
             elif key == "state":
                 observation[key] = from_wire(reply.get("state"), sub)
             else:
                 observation[key] = from_wire(reply.get(key), sub, key)
-        return observation, shown
+        return observation, shown, capture

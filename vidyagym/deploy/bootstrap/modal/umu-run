@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Modal gVisor shim for `umu-run`: invokes GE-Proton (for full Wine->Linux Steam IPC via
+# lsteamclient + DXVK/vkd3d-proton) without bubblewrap/pressure-vessel user namespaces.
+set -euo pipefail
+export VK_ICD_FILENAMES="${VK_ICD_FILENAMES:-/etc/vulkan/icd.d/nvidia_icd.json}"
+export VG_X11_SHM_WSI="${VG_X11_SHM_WSI:-1}"
+export LD_PRELOAD="/usr/local/lib/libvg_gvisor_segv.so${LD_PRELOAD:+:${LD_PRELOAD}}"
+
+if [ -x /opt/ge-proton/proton ]; then
+  export STEAM_COMPAT_CLIENT_INSTALL_PATH="${STEAM_COMPAT_CLIENT_INSTALL_PATH:-${HOME}/.local/share/Steam}"
+  export STEAM_COMPAT_DATA_PATH="${STEAM_COMPAT_DATA_PATH:-${WINEPREFIX:-/opt/ge-compat}}"
+  unset WINEPREFIX
+  export PROTON_NO_ESYNC=1
+  export PROTON_NO_FSYNC=1
+  export WINEESYNC=0
+  export WINEFSYNC=0
+  _VG_OVERRIDES="winemenubuilder.exe,winedbg.exe,UnityCrashHandler64.exe,UnityCrashHandler32.exe=d;winhttp,version=n,b"
+  if [ -n "${WINEDLLOVERRIDES:-}" ]; then
+    export WINEDLLOVERRIDES="${WINEDLLOVERRIDES};${_VG_OVERRIDES}"
+  else
+    export WINEDLLOVERRIDES="${_VG_OVERRIDES}"
+  fi
+
+  if [ -n "${SteamAppId:-}" ] && pgrep -x steam >/dev/null 2>&1; then
+    for _ in $(seq 1 20); do
+      if ps -eo comm=,args= | awk '$1 == "steamwebhelper" && $0 ~ /-steamid=[1-9][0-9]*/ {found=1} END {exit !found}'; then
+        break
+      fi
+      sleep 1
+    done
+  fi
+
+  if [ ! -f "${STEAM_COMPAT_DATA_PATH}/pfx/system.reg" ] && [ -f /opt/ge-compat/pfx/system.reg ]; then
+    _gp_parent="$(dirname "${STEAM_COMPAT_DATA_PATH}")"
+    mkdir -p "${_gp_parent}"
+    _gp_tmp="${STEAM_COMPAT_DATA_PATH}.init.$$"
+    rm -rf "${_gp_tmp}"
+    cp -a /opt/ge-compat "${_gp_tmp}"
+    rm -rf "${STEAM_COMPAT_DATA_PATH}"
+    mv "${_gp_tmp}" "${STEAM_COMPAT_DATA_PATH}"
+  else
+    mkdir -p "${STEAM_COMPAT_DATA_PATH}"
+  fi
+
+  exec /opt/ge-proton/proton run "$@"
+fi
+
+export WINEPREFIX="${WINEPREFIX:-/opt/wp64}"
+export WINEARCH="win64"
+export WINEESYNC=0
+export WINEFSYNC=0
+_VG_DXVK_OVERRIDES="winemenubuilder.exe,winedbg.exe,UnityCrashHandler64.exe,UnityCrashHandler32.exe=d;winhttp,version,d3d12,d3d12core,d3d11,d3d10core,d3d9,dxgi=n,b;mscoree,mshtml="
+if [ -n "${WINEDLLOVERRIDES:-}" ]; then
+  export WINEDLLOVERRIDES="${WINEDLLOVERRIDES};${_VG_DXVK_OVERRIDES}"
+else
+  export WINEDLLOVERRIDES="${_VG_DXVK_OVERRIDES}"
+fi
+
+if [ ! -f "${WINEPREFIX}/system.reg" ] || [ ! -f "${WINEPREFIX}/drive_c/windows/system32/kernel32.dll" ]; then
+  _wp_parent="$(dirname "${WINEPREFIX}")"
+  mkdir -p "${_wp_parent}"
+  _wp_tmp="${WINEPREFIX}.init.$$"
+  rm -rf "${_wp_tmp}"
+  cp -a /opt/wp64 "${_wp_tmp}"
+  rm -rf "${WINEPREFIX}"
+  mv "${_wp_tmp}" "${WINEPREFIX}"
+fi
+
+exec /usr/lib/wine/wine64 "$@"

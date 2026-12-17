@@ -62,6 +62,7 @@ docs/internal/*
 internal/
 
 # VidyaGym local artifacts & recorded runs/traces
+.game_data/
 .vidyagym/
 *.frames.npz
 **/evidence/runs/
@@ -73,8 +74,12 @@ examples/*/notes/decomp/
 examples/*/notes/*.png
 examples/*/notes/catalog_raw.txt
 
-# Training outputs & model checkpoints
+# Training outputs, experiment runs, and deployed bridge toolchains
 examples/*/train_*/
+examples/*/*_out/
+**/stage_out*/
+runs/
+**/bridge/.deps/
 *.pt
 *.pth
 *.ckpt

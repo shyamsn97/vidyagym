@@ -20,7 +20,15 @@ import numpy as np
 
 from vidyagym.gym.codec import to_wire
 from vidyagym.gym.env import ENV_INFO
-from vidyagym.gym.traces.format import frame_hash, frames_path, header, strip_pixels
+from vidyagym.gym.traces.format import (
+    agent_pixels,
+    first_pixels,
+    frame_hash,
+    frame_hashes,
+    frames_path,
+    header,
+    strip_pixels,
+)
 from vidyagym.gym.actions import ActionConfig, DiscreteActions
 from vidyagym.gym.rollout import write_png
 
@@ -217,7 +225,7 @@ class Record(_Forward):
         self.directory = Path(directory) if directory is not None else None
         if code is None:
             code_version = importlib.import_module(
-                "vidyagym.package.version"
+                "vidyagym.package.package"
             ).code_version
             try:
                 code = code_version(self.environment or "")
@@ -249,10 +257,11 @@ class Record(_Forward):
                     code=self.code,
                 )
             )
+        common = info.get("__common__", info) if isinstance(info, dict) else {}
         self._episode = {
             "start": len(self.lines),
             "seed": seed,
-            "fingerprint": info.get("fingerprint"),
+            "fingerprint": common.get("fingerprint"),
             "actions": [],
             "rewards": [],
             "success": False,
@@ -261,12 +270,12 @@ class Record(_Forward):
         line = {
             "type": "reset",
             "seed": seed,
-            "t": info.get("t", 0.0),
+            "t": common.get("t", 0.0),
             "observation": to_wire(strip_pixels(observation)),
-            "epoch": info.get("epoch"),
-            "tick": info.get("tick"),
-            "fingerprint": info.get("fingerprint"),
-            "reset": to_wire(info.get("reset", {})),
+            "epoch": common.get("epoch"),
+            "tick": common.get("tick"),
+            "fingerprint": common.get("fingerprint"),
+            "reset": to_wire(common.get("reset", {})),
             "connection": getattr(getattr(self.env.unwrapped, "adapter", None), "connections", None),
         }
         self._frame(line, observation)
@@ -278,36 +287,56 @@ class Record(_Forward):
         episode = self._episode
         if episode is None:
             return observation, reward, terminated, truncated, info
+        common = info.get("__common__", info) if isinstance(info, dict) else {}
+        if isinstance(reward, dict):
+            reward_scalar = float(sum(float(v) for v in reward.values()))
+            reward_wire: Any = {str(k): float(v) for k, v in reward.items()}
+        else:
+            reward_scalar = float(reward)
+            reward_wire = reward_scalar
+        term_all = (
+            bool(terminated.get("__all__", any(terminated.values())))
+            if isinstance(terminated, dict)
+            else bool(terminated)
+        )
+        trunc_all = (
+            bool(truncated.get("__all__", any(truncated.values())))
+            if isinstance(truncated, dict)
+            else bool(truncated)
+        )
         episode["actions"].append(to_wire(action))
-        episode["rewards"].append(float(reward))
-        reason = info.get("terminal_reason") or info.get("truncation_reason")
-        if terminated or truncated:
+        episode["rewards"].append(reward_scalar)
+        reason = common.get("terminal_reason") or common.get("truncation_reason")
+        if term_all or trunc_all:
             clean_end = bool(
-                terminated or (truncated and info.get("truncation_reason") == "time_limit")
+                term_all or (trunc_all and common.get("truncation_reason") == "time_limit")
             )
-            episode["success"] = bool(clean_end and info.get("success"))
+            success = common.get("success")
+            if isinstance(success, dict):
+                success = any(bool(v) for v in success.values())
+            episode["success"] = bool(clean_end and success)
             episode["reason"] = reason
         line = {
             "type": "step",
-            "t": info.get("t"),
+            "t": common.get("t"),
             "action": to_wire(action),
             "observation": to_wire(strip_pixels(observation)),
-            "events": info.get("events", []),
-            "epoch": info.get("epoch"),
-            "action_seq": info.get("action_seq"),
-            "tick": info.get("tick"),
-            "reward": float(reward),
-            "reward_terms": info.get("reward_terms", {}),
-            "terminated": bool(terminated),
-            "truncated": bool(truncated),
+            "events": common.get("events", []),
+            "epoch": common.get("epoch"),
+            "action_seq": common.get("action_seq"),
+            "tick": common.get("tick"),
+            "reward": reward_wire,
+            "reward_terms": common.get("reward_terms", {}),
+            "terminated": term_all,
+            "truncated": trunc_all,
             "reason": reason,
-            "error": info.get("error"),
-            "timing": info.get("timing"),
-            "info": to_wire({k: v for k, v in info.items() if k not in ENV_INFO}),
+            "error": common.get("error"),
+            "timing": common.get("timing"),
+            "info": to_wire({k: v for k, v in common.items() if k not in ENV_INFO}),
         }
         self._frame(line, observation)
         self.lines.append(line)
-        if terminated or truncated:
+        if term_all or trunc_all:
             self.save()
         return observation, reward, terminated, truncated, info
 
@@ -315,8 +344,19 @@ class Record(_Forward):
         if not self.frames:
             return
         line["frame"] = key = frame_hash(observation)
-        if self.pixels is not None and key is not None and key not in self.pixels:
-            self.pixels[key] = np.asarray(observation["pixels"], np.uint8)
+        per_agent = agent_pixels(observation)
+        if per_agent:
+            hashes = frame_hashes(observation)
+            line["frames"] = hashes
+            if self.pixels is not None:
+                for aid, px in per_agent.items():
+                    digest = hashes[aid]
+                    if digest not in self.pixels:
+                        self.pixels[digest] = np.asarray(px, np.uint8)
+            return
+        pixels = first_pixels(observation)
+        if self.pixels is not None and key is not None and key not in self.pixels and pixels is not None:
+            self.pixels[key] = np.asarray(pixels, np.uint8)
 
     def save(self) -> Path | None:
         """Save the current episode now (with `directory`); returns its file, if it had steps."""
@@ -406,13 +446,18 @@ class SaveFrames(_Forward):
     def step(self, action: Any):
         observation, reward, terminated, truncated, info = self.env.step(action)
         self._steps += 1
-        if self._steps % self.every == 0 or terminated or truncated:
+        term_done = bool(terminated.get("__all__", any(terminated.values()))) if isinstance(terminated, dict) else bool(terminated)
+        trunc_done = bool(truncated.get("__all__", any(truncated.values()))) if isinstance(truncated, dict) else bool(truncated)
+        if self._steps % self.every == 0 or term_done or trunc_done:
             self._save(observation)
         return observation, reward, terminated, truncated, info
 
     def _save(self, observation: Any) -> None:
+        pixels = first_pixels(observation)
+        if pixels is None:
+            return
         path = self.directory / f"step{self._steps:03d}.png"
-        self.saved.append(write_png(path, observation["pixels"], self.scale))
+        self.saved.append(write_png(path, pixels, self.scale))
 
 
 __all__ = [

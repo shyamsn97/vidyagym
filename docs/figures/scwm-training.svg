@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="650" viewBox="0 0 960 650" role="img" aria-labelledby="title desc">
+  <title id="title">Train the two flow models independently</title>
+  <desc id="desc">The state network predicts a flow toward normalized changes. The video network predicts flow toward frame latents using recorded pose and recent visuals. No gradients or predicted poses cross between the two training jobs.</desc>
+  <defs>
+    <style>
+      text { font-family:Arial,sans-serif; font-size:19px; fill:#162c42 }
+      .title { font-weight:bold; font-size:32px }
+      .head { font-weight:bold; font-size:22px }
+      .small { font-size:18px; fill:#455d73 }
+      .green { fill:#006b5b } .blue { fill:#4146a5 } .white { fill:white }
+      .box { fill:#fff; stroke:#bfd0d9; stroke-width:1.6 }
+      .wire { stroke:#516879; fill:none; stroke-width:2.4; marker-end:url(#tip) }
+    </style>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#516879"/></marker>
+    <g id="lane">
+      <rect class="box" width="193" height="122" rx="10"/>
+      <rect class="box" x="211" width="193" height="122" rx="10"/>
+      <path class="wire" d="M96 122V160"/>
+      <path class="wire" d="M308 122V160"/>
+      <path class="wire" d="M202 259V296"/>
+      <rect class="box" y="298" width="404" height="79" rx="10"/>
+    </g>
+  </defs>
+  <rect width="960" height="650" fill="white"/>
+  <text x="32" y="46" class="title">Two separate training jobs</text>
+  <text x="33" y="78" class="small">RoR2 pose pilot  /  Same recording, different targets. Neither job requires the other’s predictions.</text>
+  <rect x="18" y="103" width="452" height="488" rx="15" fill="#eff8f5"/>
+  <rect x="490" y="103" width="452" height="488" rx="15" fill="#f2f3fc"/>
+  <g text-anchor="middle">
+    <text x="244" y="143" class="head green">A   /   Learn motion</text>
+    <text x="716" y="143" class="head blue">B   /   Learn appearance</text>
+    <g transform="translate(42 175)">
+      <use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#lane"/>
+      <text x="96" y="31" class="head">Context</text>
+      <text x="96" y="60">Clean poses</text>
+      <text x="96" y="84">through t, actions</text>
+      <text x="96" y="108">and step duration</text>
+      <text x="308" y="31" class="head">Target</text>
+      <text x="308" y="60">Next pose delta</text>
+      <text x="308" y="84">Normalize, then</text>
+      <text x="308" y="108">mix with noise</text>
+      <rect x="0" y="162" width="404" height="97" rx="10" fill="#006b5b"/>
+      <text x="202" y="194" class="head white">State transformer</text>
+      <text x="202" y="222" class="white">Causal history + action conditioning</text>
+      <text x="202" y="246" class="white">Teacher forcing on clean history</text>
+      <text x="202" y="329" class="head green">State velocity loss</text>
+      <text x="202" y="357" class="small">Update only the transition weights</text>
+    </g>
+    <g transform="translate(514 175)">
+      <use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#lane"/>
+      <text x="96" y="31" class="head">Context</text>
+      <text x="96" y="60">Recorded poses,</text>
+      <text x="96" y="84">including t + 1,</text>
+      <text x="96" y="108">and camera ID</text>
+      <text x="308" y="31" class="head">Targets</text>
+      <text x="308" y="60">Encode RGB</text>
+      <text x="308" y="84">Mix each latent</text>
+      <text x="308" y="108">with its own noise</text>
+      <rect x="0" y="162" width="404" height="97" rx="10" fill="#4549a8"/>
+      <text x="202" y="194" class="head white">Video transformer</text>
+      <text x="202" y="222" class="white">Causal video + state cross-attention</text>
+      <text x="202" y="246" class="white">No direct action input in this test</text>
+      <text x="202" y="329" class="head blue">Latent velocity loss</text>
+      <text x="202" y="357" class="small">Update only the renderer weights</text>
+    </g>
+    <text x="480" y="628" class="small">At rollout, replace the recorded next pose in B with A’s prediction. Keep both models frozen.</text>
+  </g>
+</svg>

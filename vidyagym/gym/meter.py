@@ -103,9 +103,11 @@ class Meter:
             found.append("inference")
         if over("frame_age", t.max_frame_age()):
             found.append("frame_age")
-        intervals = [s["frame_interval"] for s in steps if s["frame_interval"]]
-        if intervals and len(intervals) / sum(intervals) < (1 - FPS_TOLERANCE) * t.min_fps():
-            found.append("fps")
+        minimum = t.min_fps()
+        if minimum is not None:
+            intervals = [s["frame_interval"] for s in steps if s["frame_interval"]]
+            if intervals and len(intervals) / sum(intervals) < (1 - FPS_TOLERANCE) * minimum:
+                found.append("fps")
         limit = t.limits.max_latency_ms
         if self.latency is not None and limit is not None and self.latency * 1000 > limit:
             found.append("latency")
